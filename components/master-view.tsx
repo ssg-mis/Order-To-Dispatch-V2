@@ -8511,6 +8511,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                 setIsDeleteDialogOpen={setIsDeleteDialogOpen}
                 openApprovalModal={(tab, item) => openApprovalModal(tab, item)}
                 setRejectDialogContext={setRejectDialogContext}
+                skuOptions={skuOptions}
               />
             </MasterCardWrapper>
           </TabsContent>
