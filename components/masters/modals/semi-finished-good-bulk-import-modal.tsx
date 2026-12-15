@@ -93,7 +93,7 @@ export function SemiFinishedGoodBulkImportModal({
 
   // Download CSV Template for Semi-Finished Goods
   const handleDownloadTemplate = () => {
-    const headers = "Semi Finished Good Name,Main UOM,Stock Group,Oil Tag,Type of Supply,GST Rate,HSN Code,SAC Code,Default Accounting Ledger,Batch Tracking Enabled,Oil Filling Per Unit,Filling Unit,Converted Kg,Packing Weight Per Main Unit,Packing Weight Unit,Standard Weight,Standard Weight Unit,Status"
+    const headers = "Semi Finished Good Name,Primary UOM,Stock Group,Oil Tag,Type of Supply,GST Rate,HSN Code,SAC Code,Default Accounting Ledger,Batch Tracking Enabled,Oil Filling Per Unit,Filling Unit,Converted Kg,Packing Weight Per Main Unit,Packing Weight Unit,Standard Weight,Standard Weight Unit,Status"
     const sampleRow = "Refined Soyabean Oil Bulk,Kg,Refined Oils,Soyabean,Goods,5%,15079010,,Raw Material Purchase,Yes,15,L,13.65,0.35,Kg,14,Kg,Active"
 
     const csvContent = "data:text/csv;charset=utf-8," + encodeURIComponent(`${headers}\n${sampleRow}\n`)
@@ -354,7 +354,7 @@ export function SemiFinishedGoodBulkImportModal({
                         <span className="px-2 py-0.5 bg-slate-100 text-slate-800 rounded font-mono text-[11px] font-semibold border border-slate-200/60">main_uom</span>
                         <span className="px-1.5 py-0.5 bg-slate-100 text-slate-500 rounded text-[10px] font-semibold border border-slate-200 shrink-0">Optional</span>
                       </div>
-                      <div className="text-slate-500 text-xs flex-1">Main UOM Unit Name or Code</div>
+                      <div className="text-slate-500 text-xs flex-1">Primary UOM Unit Name or Code</div>
                       <div className="text-slate-800 text-xs font-medium shrink-0">Kg</div>
                     </div>
 
@@ -500,7 +500,7 @@ export function SemiFinishedGoodBulkImportModal({
                       <th className="py-2.5 px-3">#</th>
                       <th className="py-2.5 px-3">Status</th>
                       <th className="py-2.5 px-3">SFG Name</th>
-                      <th className="py-2.5 px-3">Main UOM</th>
+                      <th className="py-2.5 px-3">Primary UOM</th>
                       <th className="py-2.5 px-3">Stock Group</th>
                       <th className="py-2.5 px-3">Oil Tag</th>
                       <th className="py-2.5 px-3">Supply Type</th>

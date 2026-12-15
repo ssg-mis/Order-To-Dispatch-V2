@@ -81,7 +81,7 @@ export function CdRuleBulkImportModal({
 
   // Download CSV Template for Cash Discount Master
   const handleDownloadTemplate = () => {
-    const headers = "CD Rule Code,WEF Date,Stock Category,Discount Rate (Per Main UOM),Payment Condition (Days),Status"
+    const headers = "CD Rule Code,WEF Date,Stock Category,Discount Rate (Per Primary UOM),Payment Condition (Days),Status"
     const sampleRow1 = "CD-SOYA-01,2026-04-01,Finished Goods,2.50,15,Active"
     const sampleRow2 = "CD-RAW-02,2026-04-01,Raw Materials,1.50,7,Active"
 
@@ -337,7 +337,7 @@ export function CdRuleBulkImportModal({
                         <span className="px-2 py-0.5 bg-slate-100 text-slate-800 rounded font-mono text-[11px] font-semibold border border-slate-200/60">discount_rate_per_main_uom</span>
                         <span className="px-1.5 py-0.5 bg-slate-100 text-slate-500 rounded text-[10px] font-semibold border border-slate-200 shrink-0">Optional</span>
                       </div>
-                      <div className="text-slate-500 text-xs flex-1">Discount Rate per Main UOM (₹ or %)</div>
+                      <div className="text-slate-500 text-xs flex-1">Discount Rate per Primary UOM (₹ or %)</div>
                       <div className="text-slate-800 text-xs font-medium shrink-0 font-mono">2.50</div>
                     </div>
 

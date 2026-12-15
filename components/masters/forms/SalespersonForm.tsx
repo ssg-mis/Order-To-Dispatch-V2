@@ -1,4 +1,5 @@
 "use client"
+import { LedgerGroupSelect } from "@/components/ledger-group-select"
 import { useScrollRestoration } from "@/hooks/use-scroll-restoration";
 
 import React from "react"
@@ -21,6 +22,7 @@ export interface SalespersonFormProps {
   activeGstRegStatuses: any[]
   activeGstRegTypes: any[]
   activeMsmeRegTypes: any[]
+  activeMsmeActivityTypes?: any[]
   activeFssaiLicenceTypes: any[]
   handlePartyPanBlur?: (val?: any) => void
   handlePartyGstinBlur?: (val?: any) => void
@@ -40,6 +42,7 @@ export function SalespersonForm({
   activeGstRegStatuses,
   activeGstRegTypes,
   activeMsmeRegTypes,
+  activeMsmeActivityTypes,
   activeFssaiLicenceTypes,
   handlePartyPanBlur,
   handlePartyGstinBlur,
@@ -56,15 +59,13 @@ export function SalespersonForm({
           <Users className="h-4.5 w-4.5 text-blue-600" />
           <span>Salesperson Basic Details</span>
         </Label>
-        {editingItem?.id && (
-          <SalespersonSectionalHistoryTable
+        <SalespersonSectionalHistoryTable
             section="basic"
-            salespersonId={editingItem.id}
+            salespersonId={editingItem?.id}
             salespersonName={salespersonForm.salesman_name}
             title="Salesperson History"
             onOpenView={handleOpenEffectiveDatesView((sec: any) => setSalespersonEffectiveDatesSection(sec))}
           />
-        )}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-2">
@@ -139,15 +140,7 @@ export function SalespersonForm({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-2">
           <Label htmlFor="ledger_group_id">Ledger Group</Label>
-          <Select
-            value={salespersonForm.ledger_group_id ? String(salespersonForm.ledger_group_id) : ''}
-            onValueChange={val => handleSalespersonFieldChangeAttempt('Ledger Group', 'basic', () => setSalespersonForm((prev: any) => ({ ...prev, ledger_group_id: val })))}
-          >
-            <SelectTrigger className="w-full"><SelectValue placeholder="Select ledger group" /></SelectTrigger>
-            <SelectContent>
-              {ledgerGroupOptions.map((g: any) => <SelectItem key={g.id} value={String(g.id)}>{g.group_name}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <LedgerGroupSelect options={ledgerGroupOptions} value={salespersonForm.ledger_group_id} onChange={val => handleSalespersonFieldChangeAttempt('Ledger Group', 'basic', () => setSalespersonForm((prev: any) => ({ ...prev, ledger_group_id: val })))} className="w-full" />
         </div>
       </div>
 
@@ -159,6 +152,7 @@ export function SalespersonForm({
         activeGstRegStatuses={activeGstRegStatuses}
         activeGstRegTypes={activeGstRegTypes}
         activeMsmeRegTypes={activeMsmeRegTypes}
+        activeMsmeActivityTypes={activeMsmeActivityTypes}
         activeFssaiLicenceTypes={activeFssaiLicenceTypes}
         handlePartyPanBlur={handlePartyPanBlur}
         handlePartyGstinBlur={handlePartyGstinBlur}

@@ -41,12 +41,10 @@ export function TdsRuleForm({
           <Landmark className="h-4.5 w-4.5 text-blue-600" />
           <span>TDS Rule Details</span>
         </Label>
-        {editingItem?.id && (
-          <TdsRuleSectionalHistoryTable
-            tdsRuleId={editingItem.id}
+        <TdsRuleSectionalHistoryTable
+            tdsRuleId={editingItem?.id}
             onOpenView={handleOpenEffectiveDatesView(() => setTdsRuleEffectiveDatesOpen?.(true))}
           />
-        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

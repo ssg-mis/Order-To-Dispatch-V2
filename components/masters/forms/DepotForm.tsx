@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
 import { AgentTagsPicker, AgentTag } from "@/components/masters/forms/AgentTagsPicker"
-import { FileUploadField } from "@/components/file-upload-field"
+import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-field"
 import { Warehouse, Users, FileText, MapPin, UserCheck } from "lucide-react"
 import { AddressLocationFields } from "@/components/masters/forms/AddressLocationFields"
 import { DepotSectionalHistoryTable } from "@/components/depot-sectional-history-table"
@@ -62,15 +62,13 @@ export function DepotForm({
             <Warehouse className="h-4.5 w-4.5 text-blue-600" />
             <span>Depot Basic Details</span>
           </Label>
-          {editingItem?.id && (
-            <DepotSectionalHistoryTable
+          <DepotSectionalHistoryTable
               section="basic"
-              depotId={editingItem.id}
+              depotId={editingItem?.id}
               depotName={depotForm.depot_name || ''}
               title="Depot History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setDepotEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
@@ -171,15 +169,13 @@ export function DepotForm({
             </Label>
             <p className="text-[11px] text-slate-500">Tag brokers and/or salespersons assigned to this depot (combined list, multi-select).</p>
           </div>
-          {editingItem?.id && (
-            <DepotSectionalHistoryTable
+          <DepotSectionalHistoryTable
               section="tags"
-              depotId={editingItem.id}
+              depotId={editingItem?.id}
               depotName={depotForm.depot_name || ''}
               title="Salesman / Broker Tags History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setDepotEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <AgentTagsPicker
           value={(depotForm.agent_tags || []) as AgentTag[]}
@@ -196,15 +192,13 @@ export function DepotForm({
             <FileText className="h-4.5 w-4.5 text-blue-600" />
             <span>Document Uploads</span>
           </Label>
-          {editingItem?.id && (
-            <DepotSectionalHistoryTable
+          <DepotSectionalHistoryTable
               section="documents"
-              depotId={editingItem.id}
+              depotId={editingItem?.id}
               depotName={depotForm.depot_name || ''}
               title="Document Uploads History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setDepotEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <FileUploadField
@@ -213,11 +207,8 @@ export function DepotForm({
             value={depotForm.agreement_paper_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => {
-              if (files[0]) {
-                handleDepotFieldChangeAttempt('Agreement Paper', 'documents', () => handleFileUpload(files[0], "agreement_paper_upload"))
-              }
-            }}
+            onBeforeOpen={() => confirmBeforePicker(handleDepotFieldChangeAttempt, 'Agreement Paper', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "agreement_paper_upload")}
             onRemove={() => {
               handleDepotFieldChangeAttempt('Agreement Paper', 'documents', () => handleFileRemove("agreement_paper_upload"))
             }}
@@ -228,11 +219,8 @@ export function DepotForm({
             value={depotForm.depot_owner_gst_certificate_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => {
-              if (files[0]) {
-                handleDepotFieldChangeAttempt('Depot Owner GST Certificate', 'documents', () => handleFileUpload(files[0], "depot_owner_gst_certificate_upload"))
-              }
-            }}
+            onBeforeOpen={() => confirmBeforePicker(handleDepotFieldChangeAttempt, 'Depot Owner GST Certificate', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "depot_owner_gst_certificate_upload")}
             onRemove={() => {
               handleDepotFieldChangeAttempt('Depot Owner GST Certificate', 'documents', () => handleFileRemove("depot_owner_gst_certificate_upload"))
             }}
@@ -243,11 +231,8 @@ export function DepotForm({
             value={depotForm.pan_card_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => {
-              if (files[0]) {
-                handleDepotFieldChangeAttempt('PAN Card', 'documents', () => handleFileUpload(files[0], "pan_card_upload"))
-              }
-            }}
+            onBeforeOpen={() => confirmBeforePicker(handleDepotFieldChangeAttempt, 'PAN Card', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "pan_card_upload")}
             onRemove={() => {
               handleDepotFieldChangeAttempt('PAN Card', 'documents', () => handleFileRemove("pan_card_upload"))
             }}
@@ -258,11 +243,8 @@ export function DepotForm({
             value={depotForm.aadhaar_card_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => {
-              if (files[0]) {
-                handleDepotFieldChangeAttempt('Aadhaar Card', 'documents', () => handleFileUpload(files[0], "aadhaar_card_upload"))
-              }
-            }}
+            onBeforeOpen={() => confirmBeforePicker(handleDepotFieldChangeAttempt, 'Aadhaar Card', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "aadhaar_card_upload")}
             onRemove={() => {
               handleDepotFieldChangeAttempt('Aadhaar Card', 'documents', () => handleFileRemove("aadhaar_card_upload"))
             }}
@@ -280,15 +262,13 @@ export function DepotForm({
             </Label>
             <p className="text-[11px] text-slate-500">Customer this depot is assigned to (Rent / Freight / Hamali / Royalty / Commission, ledger posting and invoice &amp; payment).</p>
           </div>
-          {editingItem?.id && (
-            <DepotSectionalHistoryTable
+          <DepotSectionalHistoryTable
               section="assigned"
-              depotId={editingItem.id}
+              depotId={editingItem?.id}
               depotName={depotForm.depot_name || ''}
               title="Assigned To History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setDepotEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="space-y-1.5 sm:max-w-md">
           <Label className="text-xs font-semibold text-slate-800">Assigned To</Label>

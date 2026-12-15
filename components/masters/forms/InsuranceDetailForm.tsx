@@ -1,4 +1,5 @@
 "use client"
+import { matchesSearch } from "@/lib/search-utils"
 import { useScrollRestoration } from "@/hooks/use-scroll-restoration";
 
 import React, { useState } from "react"
@@ -47,12 +48,10 @@ export function InsuranceDetailForm({
           <Shield className="h-4.5 w-4.5 text-blue-600" />
           <span>Insurance Policy Details</span>
         </Label>
-        {editingItem?.id && (
-          <InsuranceDetailSectionalHistoryTable
-            insuranceDetailId={editingItem.id}
+        <InsuranceDetailSectionalHistoryTable
+            insuranceDetailId={editingItem?.id}
             onOpenView={handleOpenEffectiveDatesView(() => setInsuranceDetailEffectiveDatesOpen?.(true))}
           />
-        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -230,12 +229,12 @@ export function InsuranceDetailForm({
                 </Button>
               </div>
               <div className="max-h-52 overflow-y-auto p-1.5">
-                {customerOptions.filter((c: any) => c.customer_name.toLowerCase().includes(insuranceCustomerSearch.toLowerCase())).length === 0 ? (
+                {customerOptions.filter((c: any) => matchesSearch(c.customer_name, insuranceCustomerSearch.toLowerCase())).length === 0 ? (
                   <p className="text-xs text-slate-400 text-center py-6">No customer found matching your search.</p>
                 ) : (
                   <div className="flex flex-col gap-0.5">
                     {customerOptions
-                      .filter((c: any) => c.customer_name.toLowerCase().includes(insuranceCustomerSearch.toLowerCase()))
+                      .filter((c: any) => matchesSearch(c.customer_name, insuranceCustomerSearch.toLowerCase()))
                       .map((c: any) => {
                         const checked = (insuranceDetailForm.customer_ids || []).includes(c.id)
                         return (

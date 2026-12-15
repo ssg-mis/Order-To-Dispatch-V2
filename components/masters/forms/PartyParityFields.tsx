@@ -5,7 +5,8 @@ import React from "react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Combobox } from "@/components/ui/combobox"
-import { FileUploadField } from "@/components/file-upload-field"
+import { DEFAULT_MASTER_RECORDS } from "@/lib/dropdown-masters"
+import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-field"
 import { Receipt, Building2, ShieldCheck, FileText } from "lucide-react"
 import { SalespersonSectionalHistoryTable } from "../tables/MasterHistoryTables"
 import { TransportSectionalHistoryTable } from "@/components/transport-sectional-history-table"
@@ -18,6 +19,7 @@ export interface PartyParityFieldsProps {
   activeGstRegStatuses: any[]
   activeGstRegTypes: any[]
   activeMsmeRegTypes: any[]
+  activeMsmeActivityTypes?: any[]
   activeFssaiLicenceTypes: any[]
   handlePartyPanBlur?: () => void
   handlePartyGstinBlur?: () => void
@@ -29,6 +31,8 @@ export interface PartyParityFieldsProps {
   salespersonName?: string
   onOpenSalespersonHistory?: (sec: string) => void
   isTransport?: boolean
+  /** hide the State picker here when the State already lives in a Primary Address box above (Transporter) */
+  hideState?: boolean
   transportName?: string
   onOpenTransportHistory?: (sec: string) => void
 }
@@ -41,6 +45,7 @@ export function PartyParityFields({
   activeGstRegStatuses,
   activeGstRegTypes,
   activeMsmeRegTypes,
+  activeMsmeActivityTypes,
   activeFssaiLicenceTypes,
   handlePartyPanBlur,
   handlePartyGstinBlur,
@@ -52,6 +57,7 @@ export function PartyParityFields({
   salespersonName,
   onOpenSalespersonHistory,
   isTransport,
+  hideState,
   transportName,
   onOpenTransportHistory,
 }: PartyParityFieldsProps) {
@@ -75,25 +81,26 @@ export function PartyParityFields({
             <Receipt className="h-4.5 w-4.5 text-blue-600" />
             <span>GST & Tax Details</span>
           </Label>
-          {editingItem?.id && isSalesperson && (
+          {isSalesperson && (
             <SalespersonSectionalHistoryTable
               section="gst"
-              salespersonId={editingItem.id}
+              salespersonId={editingItem?.id}
               salespersonName={salespersonName || ""}
               title="GST & Tax History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => onOpenSalespersonHistory?.(sec))}
             />
           )}
-          {editingItem?.id && isTransport && (
+          {isTransport && (
             <TransportSectionalHistoryTable
               section="gst"
-              transportId={editingItem.id}
+              transportId={editingItem?.id}
               title="GST & Tax History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => onOpenTransportHistory?.(sec))}
             />
           )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {!hideState && (
           <div className="space-y-2">
             <Label className="text-xs font-semibold text-slate-800">State</Label>
             <Combobox
@@ -109,6 +116,7 @@ export function PartyParityFields({
               searchPlaceholder="Search state..."
             />
           </div>
+          )}
           <div className="space-y-2">
             <Label className="text-xs font-semibold text-slate-800">PAN</Label>
             <Input
@@ -183,19 +191,19 @@ export function PartyParityFields({
             <Building2 className="h-4.5 w-4.5 text-blue-600" />
             <span>MSME Details</span>
           </Label>
-          {editingItem?.id && isSalesperson && (
+          {isSalesperson && (
             <SalespersonSectionalHistoryTable
               section="msme"
-              salespersonId={editingItem.id}
+              salespersonId={editingItem?.id}
               salespersonName={salespersonName || ""}
               title="MSME History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => onOpenSalespersonHistory?.(sec))}
             />
           )}
-          {editingItem?.id && isTransport && (
+          {isTransport && (
             <TransportSectionalHistoryTable
               section="msme"
-              transportId={editingItem.id}
+              transportId={editingItem?.id}
               title="MSME History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => onOpenTransportHistory?.(sec))}
             />
@@ -210,12 +218,22 @@ export function PartyParityFields({
             }} placeholder="Enter MSME registration no" />
           </div>
           <div className="space-y-2">
-            <Label className="text-xs font-semibold text-slate-800">MSME Registration Type</Label>
+            <Label className="text-xs font-semibold text-slate-800">MSME Enterprise Type</Label>
             <Combobox
               options={activeMsmeRegTypes.map((r: any) => ({ value: r.name, label: r.name }))}
               value={form.msme_registration_type ?? ""}
-              onValueChange={val => updateField('MSME Registration Type', 'msme', () => onChange({ msme_registration_type: val }))}
+              onValueChange={val => updateField('MSME Enterprise Type', 'msme', () => onChange({ msme_registration_type: val }))}
               placeholder="Select type"
+              searchPlaceholder="Search..."
+            />
+          </div>
+          <div className="space-y-2">
+            <Label className="text-xs font-semibold text-slate-800">MSME Activity Type</Label>
+            <Combobox
+              options={(activeMsmeActivityTypes && activeMsmeActivityTypes.length > 0 ? activeMsmeActivityTypes : DEFAULT_MASTER_RECORDS.msme_activity_type).map((r: any) => ({ value: r.name, label: r.name }))}
+              value={form.msme_activity_type ?? ""}
+              onValueChange={val => updateField('MSME Activity Type', 'msme', () => onChange({ msme_activity_type: val }))}
+              placeholder="Select activity type"
               searchPlaceholder="Search..."
             />
           </div>
@@ -236,19 +254,19 @@ export function PartyParityFields({
             <ShieldCheck className="h-4.5 w-4.5 text-blue-600" />
             <span>FSSAI Details</span>
           </Label>
-          {editingItem?.id && isSalesperson && (
+          {isSalesperson && (
             <SalespersonSectionalHistoryTable
               section="fssai"
-              salespersonId={editingItem.id}
+              salespersonId={editingItem?.id}
               salespersonName={salespersonName || ""}
               title="FSSAI History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => onOpenSalespersonHistory?.(sec))}
             />
           )}
-          {editingItem?.id && isTransport && (
+          {isTransport && (
             <TransportSectionalHistoryTable
               section="fssai"
-              transportId={editingItem.id}
+              transportId={editingItem?.id}
               title="FSSAI History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => onOpenTransportHistory?.(sec))}
             />
@@ -289,19 +307,19 @@ export function PartyParityFields({
             <FileText className="h-4.5 w-4.5 text-blue-600" />
             <span>Document Uploads</span>
           </Label>
-          {editingItem?.id && isSalesperson && (
+          {isSalesperson && (
             <SalespersonSectionalHistoryTable
               section="documents"
-              salespersonId={editingItem.id}
+              salespersonId={editingItem?.id}
               salespersonName={salespersonName || ""}
               title="Document Uploads History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => onOpenSalespersonHistory?.(sec))}
             />
           )}
-          {editingItem?.id && isTransport && (
+          {isTransport && (
             <TransportSectionalHistoryTable
               section="documents"
-              transportId={editingItem.id}
+              transportId={editingItem?.id}
               title="Document Uploads History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => onOpenTransportHistory?.(sec))}
             />
@@ -314,7 +332,8 @@ export function PartyParityFields({
             value={form.aadhaar_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => files[0] && updateField('Aadhaar Card', 'documents', () => handleFileUpload(files[0], "aadhaar_upload"))}
+            onBeforeOpen={() => confirmBeforePicker(updateField, 'Aadhaar Card', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "aadhaar_upload")}
             onRemove={() => updateField('Aadhaar Card', 'documents', () => handleFileRemove("aadhaar_upload"))}
           />
           <FileUploadField
@@ -323,7 +342,8 @@ export function PartyParityFields({
             value={form.pan_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => files[0] && updateField('PAN Card', 'documents', () => handleFileUpload(files[0], "pan_upload"))}
+            onBeforeOpen={() => confirmBeforePicker(updateField, 'PAN Card', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "pan_upload")}
             onRemove={() => updateField('PAN Card', 'documents', () => handleFileRemove("pan_upload"))}
           />
           <FileUploadField
@@ -332,7 +352,8 @@ export function PartyParityFields({
             value={form.gst_certificate_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => files[0] && updateField('GST Certificate', 'documents', () => handleFileUpload(files[0], "gst_certificate_upload"))}
+            onBeforeOpen={() => confirmBeforePicker(updateField, 'GST Certificate', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "gst_certificate_upload")}
             onRemove={() => updateField('GST Certificate', 'documents', () => handleFileRemove("gst_certificate_upload"))}
           />
           <FileUploadField
@@ -341,7 +362,8 @@ export function PartyParityFields({
             value={form.msme_certificate_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => files[0] && updateField('MSME Certificate', 'documents', () => handleFileUpload(files[0], "msme_certificate_upload"))}
+            onBeforeOpen={() => confirmBeforePicker(updateField, 'MSME Certificate', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "msme_certificate_upload")}
             onRemove={() => updateField('MSME Certificate', 'documents', () => handleFileRemove("msme_certificate_upload"))}
           />
           <FileUploadField
@@ -350,9 +372,22 @@ export function PartyParityFields({
             value={form.fssai_certificate_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => files[0] && updateField('FSSAI Certificate', 'documents', () => handleFileUpload(files[0], "fssai_certificate_upload"))}
+            onBeforeOpen={() => confirmBeforePicker(updateField, 'FSSAI Certificate', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "fssai_certificate_upload")}
             onRemove={() => updateField('FSSAI Certificate', 'documents', () => handleFileRemove("fssai_certificate_upload"))}
           />
+          {isTransport && (
+            <FileUploadField
+              label="Bilty Copy"
+              accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf"
+              value={form.bilty_copy_upload || ""}
+              helperText="Max file size: 20 MB"
+              uploading={false}
+              onBeforeOpen={() => confirmBeforePicker(updateField, 'Bilty Copy', 'documents')}
+              onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "bilty_copy_upload")}
+              onRemove={() => updateField('Bilty Copy', 'documents', () => handleFileRemove("bilty_copy_upload"))}
+            />
+          )}
         </div>
       </div>
     </>

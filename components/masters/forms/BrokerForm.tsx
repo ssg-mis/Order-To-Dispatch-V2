@@ -1,4 +1,5 @@
 "use client"
+import { LedgerGroupSelect } from "@/components/ledger-group-select"
 import { useScrollRestoration } from "@/hooks/use-scroll-restoration";
 
 import React from "react"
@@ -6,9 +7,11 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
-import { FileUploadField } from "@/components/file-upload-field"
-import { Briefcase, Receipt, Building2, ShieldCheck, FileText } from "lucide-react"
+import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-field"
+import { Briefcase, Receipt, Building2, ShieldCheck, FileText, Percent } from "lucide-react"
 import { STATUS_OPTIONS } from "../types"
+import { DEFAULT_MASTER_RECORDS } from "@/lib/dropdown-masters"
+import { WORKFLOW_STAGES, stageLabel } from "@/lib/workflow-stages"
 import { BrokerSectionalHistoryTable } from "../tables/MasterHistoryTables"
 
 export interface BrokerFormProps {
@@ -22,6 +25,7 @@ export interface BrokerFormProps {
   activeGstRegStatuses: any[]
   activeGstRegTypes: any[]
   activeMsmeRegTypes: any[]
+  activeMsmeActivityTypes?: any[]
   activeFssaiLicenceTypes: any[]
   handlePartyPanBlur?: (val?: any) => void
   handlePartyGstinBlur?: (val?: any) => void
@@ -41,6 +45,7 @@ export function BrokerForm({
   activeGstRegStatuses,
   activeGstRegTypes,
   activeMsmeRegTypes,
+  activeMsmeActivityTypes,
   activeFssaiLicenceTypes,
   handlePartyPanBlur,
   handlePartyGstinBlur,
@@ -59,15 +64,13 @@ export function BrokerForm({
             <Briefcase className="h-4.5 w-4.5 text-blue-600" />
             <span>Broker Basic Details</span>
           </Label>
-          {editingItem?.id && (
-            <BrokerSectionalHistoryTable
+          <BrokerSectionalHistoryTable
               section="basic"
-              brokerId={editingItem.id}
+              brokerId={editingItem?.id}
               brokerName={brokerForm.salesman_name}
               title="Broker History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setBrokerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
@@ -136,16 +139,72 @@ export function BrokerForm({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="ledger_group_id" className="text-xs font-semibold text-slate-800">Ledger Group</Label>
-            <Select
-              value={brokerForm.ledger_group_id ? String(brokerForm.ledger_group_id) : ''}
-              onValueChange={val => handleBrokerFieldChangeAttempt('Ledger Group', 'basic', () => setBrokerForm((prev: any) => ({ ...prev, ledger_group_id: val })))}
-            >
-              <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select ledger group" /></SelectTrigger>
-              <SelectContent>
-                {ledgerGroupOptions.map((g: any) => <SelectItem key={g.id} value={String(g.id)}>{g.group_name}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <LedgerGroupSelect options={ledgerGroupOptions} value={brokerForm.ledger_group_id} onChange={val => handleBrokerFieldChangeAttempt('Ledger Group', 'basic', () => setBrokerForm((prev: any) => ({ ...prev, ledger_group_id: val })))} className="w-full text-xs" />
           </div>
+        </div>
+
+      </div>
+
+      {/* Brokerage Conditions: Rs per Main UOM, by packaging type. The Main UOM is picked up automatically
+          from each item (SKU) when brokerage is calculated, so it is not entered here. */}
+      <div className="space-y-3 border-t pt-4">
+        <div className="flex items-center justify-between pb-1.5 border-b border-slate-200">
+          <div>
+            <Label className="text-slate-900 font-bold text-base flex items-center gap-2">
+              <Percent className="h-4.5 w-4.5 text-blue-600" />
+              <span>Brokerage Conditions</span>
+            </Label>
+            <p className="text-[11px] text-slate-500">Brokerage per Primary UOM. The Primary UOM is detected automatically from the item.</p>
+          </div>
+          <BrokerSectionalHistoryTable
+              section="brokerage"
+              brokerId={editingItem?.id}
+              brokerName={brokerForm.salesman_name}
+              title="Brokerage History"
+              onOpenView={handleOpenEffectiveDatesView((sec: any) => setBrokerEffectiveDatesSection(sec))}
+            />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {([
+            { id: "brokerage_retail", label: "Retail Packaging", field: "brokerage_retail_per_main_uom", history: "Retail Packaging Brokerage" },
+            { id: "brokerage_bulk", label: "Bulk Packaging", field: "brokerage_bulk_per_main_uom", history: "Bulk Packaging Brokerage" },
+          ] as const).map(f => (
+            <div key={f.id} className="space-y-1.5">
+              <Label htmlFor={f.id} className="text-xs font-semibold text-slate-800">{f.label}</Label>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-500">Rs</span>
+                <Input
+                  id={f.id}
+                  inputMode="decimal"
+                  value={(brokerForm as any)[f.field] ?? ""}
+                  onChange={e => {
+                    const val = e.target.value.replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1")
+                    handleBrokerFieldChangeAttempt(f.history, 'brokerage', () => setBrokerForm((prev: any) => ({ ...prev, [f.field]: val === "" ? null : val })))
+                  }}
+                  placeholder="0.00"
+                  className="text-xs"
+                />
+                <span className="whitespace-nowrap text-[11px] text-slate-500">per Primary UOM</span>
+              </div>
+            </div>
+          ))}
+        </div>
+        {/* 2nd condition: the stage(s) at which brokerage applies */}
+        <div className="space-y-1.5">
+          <Label className="text-xs font-semibold text-slate-800">Brokerage Stage</Label>
+          <Combobox
+            options={WORKFLOW_STAGES.map(st => ({ value: String(st.no), label: stageLabel(st) }))}
+            value={brokerForm.brokerage_stage != null ? String(brokerForm.brokerage_stage) : ""}
+            onValueChange={val =>
+              handleBrokerFieldChangeAttempt('Brokerage Stage', 'brokerage', () =>
+                setBrokerForm((prev: any) => ({ ...prev, brokerage_stage: val === "" ? null : parseInt(val, 10) })))
+            }
+            placeholder="Select stage"
+            searchPlaceholder="Search stage..."
+            emptyText="No stage found."
+            className="text-xs"
+          />
+          <p className="text-[11px] text-slate-500">Brokerage is payable to the broker once the selected stage is completed.</p>
         </div>
       </div>
 
@@ -156,15 +215,13 @@ export function BrokerForm({
             <Receipt className="h-4.5 w-4.5 text-blue-600" />
             <span>GST & Tax Details</span>
           </Label>
-          {editingItem?.id && (
-            <BrokerSectionalHistoryTable
+          <BrokerSectionalHistoryTable
               section="gst"
-              brokerId={editingItem.id}
+              brokerId={editingItem?.id}
               brokerName={brokerForm.salesman_name}
               title="GST & Tax History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setBrokerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
@@ -244,15 +301,13 @@ export function BrokerForm({
             <Building2 className="h-4.5 w-4.5 text-blue-600" />
             <span>MSME Details</span>
           </Label>
-          {editingItem?.id && (
-            <BrokerSectionalHistoryTable
+          <BrokerSectionalHistoryTable
               section="msme"
-              brokerId={editingItem.id}
+              brokerId={editingItem?.id}
               brokerName={brokerForm.salesman_name}
               title="MSME History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setBrokerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
@@ -260,12 +315,22 @@ export function BrokerForm({
             <Input className="text-xs" value={brokerForm.msme_registration_no ?? ""} onChange={e => handleBrokerFieldChangeAttempt('MSME Registration No', 'msme', () => setBrokerForm((prev: any) => ({ ...prev, msme_registration_no: e.target.value })))} placeholder="Enter MSME registration no" />
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs font-semibold text-slate-800">MSME Registration Type</Label>
+            <Label className="text-xs font-semibold text-slate-800">MSME Enterprise Type</Label>
             <Combobox
               options={activeMsmeRegTypes.map((r: any) => ({ value: r.name, label: r.name }))}
               value={brokerForm.msme_registration_type ?? ""}
-              onValueChange={val => handleBrokerFieldChangeAttempt('MSME Registration Type', 'msme', () => setBrokerForm((prev: any) => ({ ...prev, msme_registration_type: val })))}
+              onValueChange={val => handleBrokerFieldChangeAttempt('MSME Enterprise Type', 'msme', () => setBrokerForm((prev: any) => ({ ...prev, msme_registration_type: val })))}
               placeholder="Select type"
+              searchPlaceholder="Search..."
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs font-semibold text-slate-800">MSME Activity Type</Label>
+            <Combobox
+              options={(activeMsmeActivityTypes && activeMsmeActivityTypes.length > 0 ? activeMsmeActivityTypes : DEFAULT_MASTER_RECORDS.msme_activity_type).map((r: any) => ({ value: r.name, label: r.name }))}
+              value={brokerForm.msme_activity_type ?? ""}
+              onValueChange={val => handleBrokerFieldChangeAttempt('MSME Activity Type', 'msme', () => setBrokerForm((prev: any) => ({ ...prev, msme_activity_type: val })))}
+              placeholder="Select activity type"
               searchPlaceholder="Search..."
             />
           </div>
@@ -283,15 +348,13 @@ export function BrokerForm({
             <ShieldCheck className="h-4.5 w-4.5 text-blue-600" />
             <span>FSSAI Details</span>
           </Label>
-          {editingItem?.id && (
-            <BrokerSectionalHistoryTable
+          <BrokerSectionalHistoryTable
               section="fssai"
-              brokerId={editingItem.id}
+              brokerId={editingItem?.id}
               brokerName={brokerForm.salesman_name}
               title="FSSAI History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setBrokerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
@@ -322,15 +385,13 @@ export function BrokerForm({
             <FileText className="h-4.5 w-4.5 text-blue-600" />
             <span>Document Uploads</span>
           </Label>
-          {editingItem?.id && (
-            <BrokerSectionalHistoryTable
+          <BrokerSectionalHistoryTable
               section="documents"
-              brokerId={editingItem.id}
+              brokerId={editingItem?.id}
               brokerName={brokerForm.salesman_name}
               title="Document Uploads History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setBrokerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <FileUploadField
@@ -339,7 +400,8 @@ export function BrokerForm({
             value={brokerForm.aadhaar_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => files[0] && handleBrokerFieldChangeAttempt('Aadhaar Card', 'documents', () => handleFileUpload(files[0], "aadhaar_upload"))}
+            onBeforeOpen={() => confirmBeforePicker(handleBrokerFieldChangeAttempt, 'Aadhaar Card', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "aadhaar_upload")}
             onRemove={() => handleBrokerFieldChangeAttempt('Aadhaar Card', 'documents', () => handleFileRemove("aadhaar_upload"))}
           />
           <FileUploadField
@@ -348,7 +410,8 @@ export function BrokerForm({
             value={brokerForm.pan_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => files[0] && handleBrokerFieldChangeAttempt('PAN Card', 'documents', () => handleFileUpload(files[0], "pan_upload"))}
+            onBeforeOpen={() => confirmBeforePicker(handleBrokerFieldChangeAttempt, 'PAN Card', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "pan_upload")}
             onRemove={() => handleBrokerFieldChangeAttempt('PAN Card', 'documents', () => handleFileRemove("pan_upload"))}
           />
           <FileUploadField
@@ -357,7 +420,8 @@ export function BrokerForm({
             value={brokerForm.gst_certificate_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => files[0] && handleBrokerFieldChangeAttempt('GST Certificate', 'documents', () => handleFileUpload(files[0], "gst_certificate_upload"))}
+            onBeforeOpen={() => confirmBeforePicker(handleBrokerFieldChangeAttempt, 'GST Certificate', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "gst_certificate_upload")}
             onRemove={() => handleBrokerFieldChangeAttempt('GST Certificate', 'documents', () => handleFileRemove("gst_certificate_upload"))}
           />
           <FileUploadField
@@ -366,7 +430,8 @@ export function BrokerForm({
             value={brokerForm.msme_certificate_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => files[0] && handleBrokerFieldChangeAttempt('MSME Certificate', 'documents', () => handleFileUpload(files[0], "msme_certificate_upload"))}
+            onBeforeOpen={() => confirmBeforePicker(handleBrokerFieldChangeAttempt, 'MSME Certificate', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "msme_certificate_upload")}
             onRemove={() => handleBrokerFieldChangeAttempt('MSME Certificate', 'documents', () => handleFileRemove("msme_certificate_upload"))}
           />
           <FileUploadField
@@ -375,7 +440,8 @@ export function BrokerForm({
             value={brokerForm.fssai_certificate_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => files[0] && handleBrokerFieldChangeAttempt('FSSAI Certificate', 'documents', () => handleFileUpload(files[0], "fssai_certificate_upload"))}
+            onBeforeOpen={() => confirmBeforePicker(handleBrokerFieldChangeAttempt, 'FSSAI Certificate', 'documents')}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "fssai_certificate_upload")}
             onRemove={() => handleBrokerFieldChangeAttempt('FSSAI Certificate', 'documents', () => handleFileRemove("fssai_certificate_upload"))}
           />
         </div>

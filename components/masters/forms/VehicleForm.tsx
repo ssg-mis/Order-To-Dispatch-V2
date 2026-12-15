@@ -2,6 +2,8 @@
 import { useScrollRestoration } from "@/hooks/use-scroll-restoration";
 
 import React from "react"
+import { useQuery } from "@tanstack/react-query"
+import { lookupApi, type LookupType } from "@/lib/api-service"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -10,6 +12,7 @@ import { MultiCombobox } from "@/components/ui/multi-combobox"
 import { FileUploadField } from "@/components/file-upload-field"
 import { Truck, Scale, ShieldCheck, FileText, Satellite, Image as ImageIcon, Lock, Info } from "lucide-react"
 import { STATUS_OPTIONS } from "../types"
+import { RtoCodeSelect, useActiveRtoCodes } from "./RtoCodeSelect"
 import { VehicleSectionalHistoryTable } from "@/components/vehicle-sectional-history-table"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { VehicleAvgTareLink } from "@/components/vehicle-avg-tare-link"
@@ -25,6 +28,55 @@ function AutoCalculatedBadge() {
   )
 }
 
+function resolveLookupSelect(items: any[], currentValue: unknown) {
+  const activeNames: string[] = items
+    .map((item: any) => String(item?.name || "").trim())
+    .filter(Boolean)
+  const rawValue = String(currentValue || "").trim()
+  const matchedActive = activeNames.find(
+    (name: string) => name.toLowerCase() === rawValue.toLowerCase()
+  )
+  const selectValue = matchedActive || rawValue
+  return {
+    activeNames,
+    rawValue,
+    selectValue,
+    hasLegacyValue: Boolean(rawValue && !matchedActive),
+  }
+}
+
+function isPuccExemptFuel(fuelValue: unknown, fuelItems: any[]): boolean {
+  const trimmed = String(fuelValue || "").trim()
+  if (!trimmed) return false
+  const match = fuelItems.find(
+    (item: any) => String(item?.name || "").trim().toLowerCase() === trimmed.toLowerCase()
+  )
+  if (match && match.pucc_applicable !== undefined && match.pucc_applicable !== null) {
+    return (
+      match.pucc_applicable === false ||
+      match.pucc_applicable === "false" ||
+      match.pucc_applicable === 0 ||
+      match.pucc_applicable === "Not Applicable"
+    )
+  }
+  return trimmed.toLowerCase().startsWith("electric")
+}
+
+function useLookupFallback(type: LookupType, providedItems: any[]) {
+  const { data } = useQuery({
+    queryKey: ["small-masters", type],
+    queryFn: async () => {
+      const res = await lookupApi.getAll(type, { all: "true" })
+      return res.success ? (res.data.items || []).map((item: any) => ({ ...item, id: item.id ?? item.lookup_id })) : []
+    },
+    enabled: providedItems.length === 0,
+    staleTime: 0,
+  })
+  return providedItems.length > 0
+    ? providedItems
+    : (data || []).filter((r: any) => String(r?.status || "").trim().toLowerCase() === "active")
+}
+
 export interface VehicleFormProps {
   vehicleForm: any
   setVehicleForm: React.Dispatch<React.SetStateAction<any>>
@@ -35,6 +87,8 @@ export interface VehicleFormProps {
   sortedVehicleTransporters: string[]
   transporterOptions: any[]
   activeRtoCodes: any[]
+  activeVehicleTypes?: any[]
+  activeFuelTypes?: any[]
   handleFileUpload: (file: File, fieldName: string) => void
   handleFileRemove: (fieldName: string) => void
   editingItem?: any | null
@@ -52,6 +106,8 @@ export function VehicleForm({
   sortedVehicleTransporters,
   transporterOptions,
   activeRtoCodes,
+  activeVehicleTypes = [],
+  activeFuelTypes = [],
   handleFileUpload,
   handleFileRemove,
   editingItem,
@@ -59,6 +115,12 @@ export function VehicleForm({
   setVehicleEffectiveDatesSection,
 }: VehicleFormProps) {
   const handleOpenEffectiveDatesView = useScrollRestoration();
+
+  // Fallback queries so VehicleForm also renders Reference Data options when mounted outside /master (e.g. Plan Vehicle)
+  const resolvedVehicleTypes = useLookupFallback("vehicle_type", activeVehicleTypes)
+  const resolvedFuelTypes = useLookupFallback("fuel_type", activeFuelTypes)
+  const resolvedRtoCodes = useActiveRtoCodes(activeRtoCodes)
+  const isFuelPuccExempt = isPuccExemptFuel(vehicleForm.fuel_type, resolvedFuelTypes)
 
   // Passing = GVW - ULW until the vehicle has recorded trips; from then on GVW - average tare.
   const { data: tareStats } = useVehicleTareStats(editingItem?.id)
@@ -92,13 +154,11 @@ export function VehicleForm({
         <Icon className="h-4.5 w-4.5 text-blue-600" />
         <span>{title}</span>
       </Label>
-      {editingItem?.id && (
-        <VehicleSectionalHistoryTable
+      <VehicleSectionalHistoryTable
           section={section}
-          vehicleId={editingItem.id}
+          vehicleId={editingItem?.id}
           onOpenView={handleOpenEffectiveDatesView((sec: any) => setVehicleEffectiveDatesSection?.(sec))}
         />
-      )}
     </div>
   )
 
@@ -121,8 +181,8 @@ export function VehicleForm({
               value={vehicleForm.registration_no}
               onChange={e => {
                 const val = e.target.value
-                attemptChange("Registration No", "basic", () => setVehicleForm((prev: any) => ({...prev, registration_no: val})))
-                setVehicleFormErrors((prev: any) => ({...prev, registration_no: undefined}))
+                attemptChange("Registration No", "basic", () => setVehicleForm((prev: any) => ({ ...prev, registration_no: val })))
+                setVehicleFormErrors((prev: any) => ({ ...prev, registration_no: undefined }))
               }}
               placeholder="e.g. CG04JD1234"
               className={`text-xs font-medium ${vehicleFormErrors.registration_no ? 'border-red-500 focus-visible:ring-red-400' : ''}`}
@@ -132,36 +192,60 @@ export function VehicleForm({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 min-w-0">
             <Label htmlFor="vehicle_type" className="text-xs font-semibold text-slate-800">
               Vehicle Type <span className="text-red-500">*</span>
             </Label>
-            <Input
-              id="vehicle_type"
-              className={`text-xs font-medium ${vehicleFormErrors.vehicle_type ? 'border-red-500 focus-visible:ring-red-400' : ''}`}
-              value={vehicleForm.vehicle_type}
-              onChange={e => {
-                const val = e.target.value
-                attemptChange("Vehicle Type", "basic", () => setVehicleForm((prev: any) => ({...prev, vehicle_type: val})))
-                setVehicleFormErrors((prev: any) => ({...prev, vehicle_type: undefined}))
-              }}
-              placeholder="e.g. Truck"
-            />
+            {(() => {
+              const { activeNames, rawValue, selectValue, hasLegacyValue } = resolveLookupSelect(
+                resolvedVehicleTypes,
+                vehicleForm.vehicle_type
+              )
+              return (
+                <Select
+                  value={selectValue}
+                  onValueChange={(val) => {
+                    if (val === selectValue) return
+                    attemptChange("Vehicle Type", "basic", () =>
+                      setVehicleForm((prev: any) => ({ ...prev, vehicle_type: val }))
+                    )
+                    setVehicleFormErrors((prev: any) => ({ ...prev, vehicle_type: undefined }))
+                  }}
+                >
+                  <SelectTrigger
+                    id="vehicle_type"
+                    className={`w-full text-xs font-medium ${vehicleFormErrors.vehicle_type ? 'border-red-500 focus-visible:ring-red-400' : ''}`}
+                  >
+                    <SelectValue placeholder="Select vehicle type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {activeNames.map((name) => (
+                      <SelectItem key={name} value={name}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                    {hasLegacyValue && (
+                      <SelectItem value={rawValue}>{rawValue}</SelectItem>
+                    )}
+                  </SelectContent>
+                </Select>
+              )
+            })()}
             {vehicleFormErrors.vehicle_type && <p className="text-[11px] text-red-500">{vehicleFormErrors.vehicle_type}</p>}
           </div>
           <div className="space-y-1.5 min-w-0">
             <Label htmlFor="transporter" className="text-xs font-semibold text-slate-800">
-              Transporter <span className="text-red-500">*</span>
+              Primary Transporter <span className="text-red-500">*</span>
             </Label>
             <Combobox
               options={sortedVehicleTransporters.map(name => ({ value: name, label: name }))}
               value={vehicleForm.transporter}
               onValueChange={val => {
-                attemptChange("Transporter", "basic", () => setVehicleForm((prev: any) => ({...prev, transporter: val})))
-                setVehicleFormErrors((prev: any) => ({...prev, transporter: undefined}))
+                attemptChange("Transporter", "basic", () => setVehicleForm((prev: any) => ({ ...prev, transporter: val })))
+                setVehicleFormErrors((prev: any) => ({ ...prev, transporter: undefined }))
               }}
-              placeholder="Select transporter"
-              searchPlaceholder="Search transporter..."
+              placeholder="Select primary transporter"
+              searchPlaceholder="Search primary transporter..."
               className={vehicleFormErrors.transporter ? 'border-red-500' : ''}
             />
             {vehicleFormErrors.transporter && <p className="text-[11px] text-red-500">{vehicleFormErrors.transporter}</p>}
@@ -173,56 +257,60 @@ export function VehicleForm({
             <Label htmlFor="status" className="text-xs font-semibold text-slate-800">Status</Label>
             <Select
               value={vehicleForm.status}
-              onValueChange={val => attemptChange("Status", "basic", () => setVehicleForm((prev: any) => ({...prev, status: val})))}
+              onValueChange={val => attemptChange("Status", "basic", () => setVehicleForm((prev: any) => ({ ...prev, status: val })))}
             >
-              <SelectTrigger className="w-full text-xs"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select status" /></SelectTrigger>
               <SelectContent>
                 {STATUS_OPTIONS.map(opt => <SelectItem key={opt} value={opt}>{opt}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 min-w-0">
             <Label htmlFor="fuel_type" className="text-xs font-semibold text-slate-800">Fuel Type</Label>
-            <Select
-              value={vehicleForm.fuel_type || 'Diesel'}
-              onValueChange={val => attemptChange("Fuel Type", "basic", () => setVehicleForm((prev: any) => ({...prev, fuel_type: val, ...(val === 'Electrical' ? { pollution: '' } : {})})))}
-            >
-              <SelectTrigger className="w-full text-xs"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="Diesel">Diesel</SelectItem>
-                <SelectItem value="Petrol">Petrol</SelectItem>
-                <SelectItem value="Electrical">Electrical</SelectItem>
-              </SelectContent>
-            </Select>
+            {(() => {
+              const { activeNames, selectValue } = resolveLookupSelect(
+                resolvedFuelTypes,
+                vehicleForm.fuel_type
+              )
+              const matchedValue = activeNames.includes(selectValue) ? selectValue : ""
+              return (
+                <Select
+                  value={matchedValue}
+                  onValueChange={(val) => {
+                    if (val === matchedValue) return
+                    attemptChange("Fuel Type", "basic", () =>
+                      setVehicleForm((prev: any) => ({
+                        ...prev,
+                        fuel_type: val,
+                        ...(isPuccExemptFuel(val, resolvedFuelTypes) ? { pollution: '' } : {}),
+                      }))
+                    )
+                  }}
+                >
+                  <SelectTrigger id="fuel_type" className="w-full text-xs">
+                    <SelectValue placeholder="Select fuel type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {activeNames.map((name) => (
+                      <SelectItem key={name} value={name}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )
+            })()}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="space-y-1.5">
-            <Label htmlFor="rto" className="text-xs font-semibold text-slate-800">RTO</Label>
-            <Input
-              id="rto"
-              className="text-xs font-medium"
-              value={vehicleForm.rto || ''}
-              onChange={e => {
-                const val = e.target.value
-                attemptChange("RTO", "basic", () => setVehicleForm((prev: any) => ({...prev, rto: val})))
-              }}
-              placeholder="RTO"
-            />
-          </div>
-          <div className="space-y-1.5 min-w-0">
-            <Label htmlFor="rto_id" className="text-xs font-semibold text-slate-800">RTO Code (Reference)</Label>
-            <Select
-              value={vehicleForm.rto_id ? String(vehicleForm.rto_id) : ''}
-              onValueChange={val => attemptChange("RTO Code", "basic", () => setVehicleForm((prev: any) => ({...prev, rto_id: val})))}
-            >
-              <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select RTO code" /></SelectTrigger>
-              <SelectContent>
-                {activeRtoCodes.map((r: any) => <SelectItem key={r.id} value={String(r.id)}>{r.code} - {r.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
+        <div className="space-y-1.5 min-w-0">
+          <Label htmlFor="rto_id" className="text-xs font-semibold text-slate-800">RTO Code (Reference)</Label>
+          <RtoCodeSelect
+            id="rto_id"
+            value={vehicleForm.rto_id}
+            activeRtoCodes={resolvedRtoCodes}
+            onValueChange={val => attemptChange("RTO Code", "basic", () => setVehicleForm((prev: any) => ({ ...prev, rto_id: val })))}
+          />
         </div>
 
         <div className="space-y-1.5">
@@ -298,7 +386,7 @@ export function VehicleForm({
                 attemptChange("ULW (KGS)", "weights", () => {
                   const gvw = vehicleForm.gvw
                   const passing = gvw !== '' && ulw !== '' ? String(Number(gvw) - Number(ulw)) : ''
-                  setVehicleForm((prev: any) => ({...prev, ulw, passing}))
+                  setVehicleForm((prev: any) => ({ ...prev, ulw, passing }))
                 })
               }}
               placeholder="0"
@@ -321,7 +409,7 @@ export function VehicleForm({
             </Label>
             <Input id="passing" type="number" value={passingDisplay} readOnly className="bg-slate-100 text-xs font-medium cursor-not-allowed" placeholder="Auto" />
           </div>
-          {editingItem?.id && <VehicleAvgTareLink vehicleId={editingItem.id} vehicleNo={editingItem.registration_no} />}
+          {editingItem?.id && <VehicleAvgTareLink vehicleId={editingItem?.id} vehicleNo={editingItem.registration_no} />}
         </div>
       </div>
 
@@ -332,7 +420,7 @@ export function VehicleForm({
         <div className="rounded-lg border border-slate-200 p-3.5 bg-slate-50/50 space-y-3.5">
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-800">Road Tax Option</Label>
-            <Select value={roadTaxType} onValueChange={(val: 'expiry' | 'lifetime') => setRoadTaxType(val)}>
+            <Select clearable={false} value={roadTaxType} onValueChange={(val: 'expiry' | 'lifetime') => setRoadTaxType(val)}>
               <SelectTrigger className="w-full text-xs bg-white"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="expiry">Expiry Date</SelectItem>
@@ -353,7 +441,7 @@ export function VehicleForm({
                     value={vehicleForm.road_tax?.split('T')[0] || ''}
                     onChange={e => {
                       const val = e.target.value
-                      attemptChange("Road Tax Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({...prev, road_tax: val})))
+                      attemptChange("Road Tax Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({ ...prev, road_tax: val })))
                     }}
                   />
                 </div>
@@ -401,18 +489,18 @@ export function VehicleForm({
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-800 flex items-center justify-between">
               <span>Pollution Expiry</span>
-              {vehicleForm.fuel_type === 'Electrical' && (
+              {isFuelPuccExempt && (
                 <span className="text-[10px] text-slate-400 font-normal">Not applicable</span>
               )}
             </Label>
             <Input
               type="date"
               className="text-xs font-medium"
-              disabled={vehicleForm.fuel_type === 'Electrical'}
+              disabled={isFuelPuccExempt}
               value={vehicleForm.pollution?.split('T')[0] || ''}
               onChange={e => {
                 const val = e.target.value
-                attemptChange("Pollution Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({...prev, pollution: val})))
+                attemptChange("Pollution Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({ ...prev, pollution: val })))
               }}
             />
           </div>
@@ -442,7 +530,7 @@ export function VehicleForm({
               value={vehicleForm.insurance?.split('T')[0] || ''}
               onChange={e => {
                 const val = e.target.value
-                attemptChange("Insurance Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({...prev, insurance: val})))
+                attemptChange("Insurance Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({ ...prev, insurance: val })))
               }}
             />
           </div>
@@ -472,7 +560,7 @@ export function VehicleForm({
               value={vehicleForm.fitness?.split('T')[0] || ''}
               onChange={e => {
                 const val = e.target.value
-                attemptChange("Fitness Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({...prev, fitness: val})))
+                attemptChange("Fitness Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({ ...prev, fitness: val })))
               }}
             />
           </div>
@@ -503,13 +591,11 @@ export function VehicleForm({
               <span className="text-[10px] text-slate-400 font-normal">(Disabled - GVW must be &gt; 3000 KGS)</span>
             )}
           </Label>
-          {editingItem?.id && (
-            <VehicleSectionalHistoryTable
+          <VehicleSectionalHistoryTable
               section="permits"
-              vehicleId={editingItem.id}
+              vehicleId={editingItem?.id}
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setVehicleEffectiveDatesSection?.(sec))}
             />
-          )}
         </div>
 
         <div className="rounded-lg border border-slate-200 p-3.5 bg-slate-50/50 space-y-3.5">
@@ -524,7 +610,7 @@ export function VehicleForm({
                 value={vehicleForm.state_permit?.split('T')[0] || ''}
                 onChange={e => {
                   const val = e.target.value
-                  attemptChange("State Permit Expiry", "permits", () => setVehicleForm((prev: any) => ({...prev, state_permit: val})))
+                  attemptChange("State Permit Expiry", "permits", () => setVehicleForm((prev: any) => ({ ...prev, state_permit: val })))
                 }}
               />
             </div>
@@ -560,7 +646,7 @@ export function VehicleForm({
                 value={vehicleForm.national_permit?.split('T')[0] || ''}
                 onChange={e => {
                   const val = e.target.value
-                  attemptChange("National Permit Expiry", "permits", () => setVehicleForm((prev: any) => ({...prev, national_permit: val})))
+                  attemptChange("National Permit Expiry", "permits", () => setVehicleForm((prev: any) => ({ ...prev, national_permit: val })))
                 }}
               />
             </div>
@@ -595,7 +681,7 @@ export function VehicleForm({
               value={vehicleForm.gps_company || ''}
               onChange={e => {
                 const val = e.target.value
-                attemptChange("GPS Company", "gps", () => setVehicleForm((prev: any) => ({...prev, gps_company: val})))
+                attemptChange("GPS Company", "gps", () => setVehicleForm((prev: any) => ({ ...prev, gps_company: val })))
               }}
               placeholder="e.g. Trackwell"
             />
@@ -608,7 +694,7 @@ export function VehicleForm({
               value={vehicleForm.gps_type || ''}
               onChange={e => {
                 const val = e.target.value
-                attemptChange("GPS Type", "gps", () => setVehicleForm((prev: any) => ({...prev, gps_type: val})))
+                attemptChange("GPS Type", "gps", () => setVehicleForm((prev: any) => ({ ...prev, gps_type: val })))
               }}
               placeholder="e.g. OBD, hardwired"
             />
@@ -622,7 +708,7 @@ export function VehicleForm({
             value={vehicleForm.gps_api_tracking_link || ''}
             onChange={e => {
               const val = e.target.value
-              attemptChange("GPS API/Tracking Link", "gps", () => setVehicleForm((prev: any) => ({...prev, gps_api_tracking_link: val})))
+              attemptChange("GPS API/Tracking Link", "gps", () => setVehicleForm((prev: any) => ({ ...prev, gps_api_tracking_link: val })))
             }}
             placeholder="https://..."
           />
@@ -637,7 +723,7 @@ export function VehicleForm({
               value={vehicleForm.gps_valid_upto?.split('T')[0] || ''}
               onChange={e => {
                 const val = e.target.value
-                attemptChange("GPS Valid Upto", "gps", () => setVehicleForm((prev: any) => ({...prev, gps_valid_upto: val})))
+                attemptChange("GPS Valid Upto", "gps", () => setVehicleForm((prev: any) => ({ ...prev, gps_valid_upto: val })))
               }}
             />
           </div>
@@ -645,7 +731,7 @@ export function VehicleForm({
             <Label htmlFor="gps_installed_by" className="text-xs font-semibold text-slate-800">GPS Installed By</Label>
             <Select
               value={vehicleForm.gps_installed_by || ''}
-              onValueChange={val => attemptChange("GPS Installed By", "gps", () => setVehicleForm((prev: any) => ({...prev, gps_installed_by: val})))}
+              onValueChange={val => attemptChange("GPS Installed By", "gps", () => setVehicleForm((prev: any) => ({ ...prev, gps_installed_by: val })))}
             >
               <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select" /></SelectTrigger>
               <SelectContent>

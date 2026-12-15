@@ -54,6 +54,14 @@ interface ParsedRow {
   fssai_licence_type?: string
   fssai_valid_upto?: string
   status?: string
+  address_line1?: string
+  district?: string
+  sub_district?: string
+  thana?: string
+  post?: string
+  city?: string
+  pincode?: string
+  primary_address_status?: string
 }
 
 interface ValidationResult {
@@ -93,9 +101,9 @@ export function PetrolPumpBulkImportModal({
 
   // Download CSV Template for Petrol Pumps
   const handleDownloadTemplate = () => {
-    const headers = "Petrol Pump Name,Petrol Pump Code,Mobile Number,Email ID,Ledger Group,State,PAN,GSTIN,GST Registered,GST Reg Type,GST Reg WEF,MSME Reg No,MSME Reg Type,MSME Reg WEF,FSSAI No,FSSAI Licence Type,FSSAI Valid Upto,Status"
-    const sampleRow1 = "Shree Shyam Fuelling Point,PP-101,9876543210,pump@shreeshyam.com,Sundry Creditors,Rajasthan,ABCDE1234F,08ABCDE1234F1Z5,Registered,Regular,2024-01-01,UDYAM-RJ-0012345,Micro,2024-01-01,10020030040050,State Licence,2027-12-31,Active"
-    const sampleRow2 = "Highway Auto Fuel Station,,9812345678,highwayfuel@gmail.com,Sundry Creditors,Punjab,,,,,Unregistered,,,,,,Active"
+    const headers = "Petrol Pump Name,Petrol Pump Code,Mobile Number,Email ID,Ledger Group,State,PAN,GSTIN,GST Registered,GST Reg Type,GST Reg WEF,MSME Reg No,MSME Reg Type,MSME Reg WEF,FSSAI No,FSSAI Licence Type,FSSAI Valid Upto,Status,Address Line,District,Sub-District,Thana,Post,City,Pincode,Address Status"
+    const sampleRow1 = "Shree Shyam Fuelling Point,PP-101,9876543210,pump@shreeshyam.com,Sundry Creditors,Rajasthan,ABCDE1234F,08ABCDE1234F1Z5,Registered,Regular,2024-01-01,UDYAM-RJ-0012345,Micro,2024-01-01,10020030040050,State Licence,2027-12-31,Active,Station Road,Jaipur,Jaipur,Civil Lines,Jaipur HO,Jaipur,302001,Active"
+    const sampleRow2 = "Highway Auto Fuel Station,,9812345678,highwayfuel@gmail.com,Sundry Creditors,Punjab,,,,,Unregistered,,,,,,Active,,,,,,,,"
 
     const csvContent = "data:text/csv;charset=utf-8," + encodeURIComponent(`${headers}\n${sampleRow1}\n${sampleRow2}\n`)
     const link = document.createElement("a")
@@ -157,6 +165,14 @@ export function PetrolPumpBulkImportModal({
           fssai_licence_type: row[15] || "",
           fssai_valid_upto: row[16] || "",
           status: row[17] || "Active",
+          address_line1: row[18] || "",
+          district: row[19] || "",
+          sub_district: row[20] || "",
+          thana: row[21] || "",
+          post: row[22] || "",
+          city: row[23] || "",
+          pincode: row[24] || "",
+          primary_address_status: row[25] || "Active",
         }))
 
       setParsedRows(mapped)
@@ -166,6 +182,9 @@ export function PetrolPumpBulkImportModal({
         const errors: string[] = []
         if (!row.petrol_pump_name || !row.petrol_pump_name.trim()) {
           errors.push("Petrol Pump Name is required")
+        }
+        if (row.pincode && !/^[0-9]{6}$/.test(row.pincode.trim())) {
+          errors.push("Pincode must be exactly 6 digits")
         }
 
         return {
@@ -216,6 +235,14 @@ export function PetrolPumpBulkImportModal({
         fssai_licence_type: v.row.fssai_licence_type,
         fssai_valid_upto: v.row.fssai_valid_upto,
         status: v.row.status,
+        address_line1: v.row.address_line1,
+        district: v.row.district,
+        sub_district: v.row.sub_district,
+        thana: v.row.thana,
+        post: v.row.post,
+        city: v.row.city,
+        pincode: v.row.pincode,
+        primary_address_status: v.row.primary_address_status,
       }))
 
     if (validRowsToImport.length === 0) return

@@ -93,11 +93,11 @@ export function FinishedGoodsBulkImportModal({
   const handleDownloadTemplate = () => {
     const headers = [
       "Finished Good Name",
-      "Main UOM",
-      "Alternate UOM",
-      "Nos Per Main UOM",
+      "Primary UOM",
+      "Additional UOM",
+      "Nos Per Primary UOM",
       "Units",
-      "Tag for Reliance",
+      "Tag for Commitment",
       "Oil Filling Per Unit",
       "Filling Units",
       "Converted Kg",
@@ -155,11 +155,11 @@ export function FinishedGoodsBulkImportModal({
       if (cleanArr.every((cell) => !cell)) continue
 
       const sku_name = getVal(cleanArr, "finished good") || getVal(cleanArr, "sku name") || getVal(cleanArr, "item name") || getVal(cleanArr, "sku") || getVal(cleanArr, "name") || cleanArr[0] || ""
-      const main_uom = getVal(cleanArr, "main uom") || getVal(cleanArr, "uom") || "KG"
-      const alternate_uom = getVal(cleanArr, "alternate uom") || getVal(cleanArr, "alt uom") || ""
+      const main_uom = getVal(cleanArr, "primary uom") || getVal(cleanArr, "main uom") || getVal(cleanArr, "uom") || "KG"
+      const alternate_uom = getVal(cleanArr, "additional uom") || getVal(cleanArr, "alternate uom") || getVal(cleanArr, "alt uom") || ""
       const nos_per_main_uom = getVal(cleanArr, "nos per") || getVal(cleanArr, "nos") || ""
       const units = getVal(cleanArr, "units") || ""
-      const tag_name = getVal(cleanArr, "tag for reliance") || getVal(cleanArr, "tag") || ""
+      const tag_name = getVal(cleanArr, "tag for commitment") || getVal(cleanArr, "tag for reliance") || getVal(cleanArr, "tag") || ""
       const oil_filling_per_unit = getVal(cleanArr, "oil filling") || getVal(cleanArr, "filling per unit") || getVal(cleanArr, "filling") || ""
       const filling_units = getVal(cleanArr, "filling units") || ""
       const converted_kg = getVal(cleanArr, "converted kg") || getVal(cleanArr, "converted") || ""
@@ -453,7 +453,7 @@ export function FinishedGoodsBulkImportModal({
                         <span className="px-2 py-0.5 bg-slate-100 text-slate-800 rounded font-mono text-[11px] font-semibold border border-slate-200/60">tag_name</span>
                         <span className="px-1.5 py-0.5 bg-slate-100 text-slate-500 rounded text-[10px] font-semibold border border-slate-200 shrink-0">Optional</span>
                       </div>
-                      <div className="text-slate-500 text-xs flex-1">Tag for Reliance (Yes / No)</div>
+                      <div className="text-slate-500 text-xs flex-1">Tag for Commitment (Yes / No)</div>
                       <div className="text-slate-800 text-xs font-medium shrink-0">Yes</div>
                     </div>
 
@@ -650,7 +650,7 @@ export function FinishedGoodsBulkImportModal({
                     <tr>
                       <th className="p-2.5 w-12 text-center">#</th>
                       <th className="p-2.5">Finished Good Name</th>
-                      <th className="p-2.5">Main UOM</th>
+                      <th className="p-2.5">Primary UOM</th>
                       <th className="p-2.5">Alt UOM</th>
                       <th className="p-2.5">Nos/UOM</th>
                       <th className="p-2.5">SKU Weight</th>
