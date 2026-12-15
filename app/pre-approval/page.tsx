@@ -299,6 +299,26 @@ export default function PreApprovalPage() {
       .sort((a, b) => normalize(b.packing_material).length - normalize(a.packing_material).length)[0] || null;
   };
 
+  // Name match first; if the SKU Pricing master has no row named like the SKU (e.g. "HK RBO 1 LTR PP (1*12)"),
+  // match by the SKU master's own data: same pack type (PP/TIN/JAR...) and net oil = converted_kg x 1000 gm.
+  const findPricingForSkuAsync = async (skuName: string) => {
+    const byName = findPricingForSku(skuName);
+    if (byName) return byName;
+    try {
+      const res: any = await skuApi.getAll({ search: skuName, all: "true" });
+      const list = res?.data?.skuDetails || [];
+      const m = list.find((x: any) => String(x.sku_name || "").toLowerCase() === skuName.toLowerCase());
+      const netGm = parseFloat(m?.converted_kg) * 1000;
+      const unit = String(m?.units || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (!m || !(netGm > 0) || !unit) return null;
+      const cands = skuSellingPrices.filter(sp => {
+        const pm = String(sp.packing_material || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+        return pm.endsWith(unit) && Math.abs(parseFloat(sp.net_oil_in_gm) - netGm) < 0.5;
+      });
+      return cands.length === 1 ? cands[0] : null;
+    } catch { return null; }
+  };
+
   // Normalize oil type string to canonical form ("Palm Oil", "Soya Oil", "Rice Oil", "General")
   const normalizeOilType = (oilType: string): string => {
     const s = (oilType || "").toLowerCase().trim();
@@ -517,8 +537,9 @@ export default function PreApprovalPage() {
     const fetchSellingPrices = async () => {
       try {
         const response = await skuSellingPriceApi.getAll()
-        if (response.success && Array.isArray(response.data)) {
-          setSkuSellingPrices(response.data)
+        const rawList = Array.isArray(response?.data) ? response.data : (response?.data?.skus || [])
+        if (response.success && Array.isArray(rawList)) {
+          setSkuSellingPrices(rawList.filter((r: any) => (r.status ?? "Active") === "Active"))
         }
       } catch (error) {
         console.error("Failed to fetch SKU selling prices:", error)
@@ -531,9 +552,12 @@ export default function PreApprovalPage() {
   // Calculate SKU prices based on formulas
   const calculateSkuPrices = (baseRatePer15Kg: number, baseRatePer1Ltr: number, formulasResponse: any) => {
     // API directly returns array in some cases or nested in data/conversion_formulas
-    const formulas = Array.isArray(formulasResponse) 
-      ? formulasResponse 
+    const rawFormulas = Array.isArray(formulasResponse)
+      ? formulasResponse
       : (formulasResponse?.conversion_formulas || []);
+    const formulas = rawFormulas.filter(
+      (item: any) => (item.status ?? "Active") === "Active" && (item.approval_status ?? "approved") === "approved"
+    );
 
     return formulas.map((item: any) => {
       let calculatedRate = 0;
@@ -1429,11 +1453,14 @@ export default function PreApprovalPage() {
       const parentName = String(product?.productName || "").trim().toLowerCase();
       const parentRate = parseFloat(String(product?.rateOfMaterial ?? "").replace(/[₹,]/g, ""));
       if (parentName && isFinite(parentRate) && parentRate > 0) {
-        let formulas: any[] = Array.isArray(skuRates) ? skuRates : ((skuRates as any)?.conversion_formulas || []);
-        if (formulas.length === 0) {
+        let rawFormulas: any[] = Array.isArray(skuRates) ? skuRates : ((skuRates as any)?.conversion_formulas || []);
+        if (rawFormulas.length === 0) {
           const fr: any = await conversionFormulaApi.getAll({ all: "true" });
-          formulas = Array.isArray(fr?.data) ? fr.data : (fr?.data?.conversion_formulas || []);
+          rawFormulas = Array.isArray(fr?.data) ? fr.data : (fr?.data?.conversion_formulas || []);
         }
+        const formulas = rawFormulas.filter(
+          (x: any) => (x.status ?? "Active") === "Active" && (x.approval_status ?? "approved") === "approved"
+        );
         const childName = String(sku || "").trim().toLowerCase();
         const f = formulas.find((x: any) =>
           String(x.base_sku_name || "").trim().toLowerCase() === parentName &&
@@ -1450,8 +1477,8 @@ export default function PreApprovalPage() {
           // No Conversion Formula for this parent -> child pair: use SKU Pricing's VAR formula
           //   landing = (R / 1000) * net_oil_in_gm + packing_cost
           // 1) solve R from the parent's order rate, 2) evaluate the child's landing cost with that R.
-          const parentPricing = findPricingForSku(String(product?.productName || ""));
-          const childPricing = findPricingForSku(sku);
+          const parentPricing = await findPricingForSkuAsync(String(product?.productName || ""));
+          const childPricing = await findPricingForSkuAsync(sku);
           const netP = parseFloat(parentPricing?.net_oil_in_gm), packP = parseFloat(parentPricing?.packing_cost) || 0;
           const netC = parseFloat(childPricing?.net_oil_in_gm), packC = parseFloat(childPricing?.packing_cost) || 0;
           if (parentPricing && childPricing && netP > 0 && netC > 0) {
@@ -1473,6 +1500,11 @@ export default function PreApprovalPage() {
       console.warn("Direct parent->child conversion failed:", err);
     }
 
+    // A converted rate is only valid when it comes from the parent -> child pair itself (its own formula or SKU Pricing).
+    // The legacy catalog match below applies some OTHER base's formula (e.g. 1 LTR x 8.875) to the parent's rate -> wrong.
+    const legacyAllowed = !!product?._isNew || !(product?.rateOfMaterial != null && product.rateOfMaterial !== "");
+    if (!directInfo && !legacyAllowed) { rateValue = ""; }
+
     const finalRatePerLtr = extractedRatePerLtr || parseFloat(product.rate_per_ltr || product.ratePerLtr || "0");
 
     setProductRates(prev => ({
@@ -1487,8 +1519,8 @@ export default function PreApprovalPage() {
         ratePerLtr: finalRatePerLtr.toString(),
         ...(() => {
           // Converted Rate / Range only exist when the rate came from a conversion formula.
-          const conv = directInfo ? directInfo.converted : (calculatedRateResult ? parseFloat(calculatedRateResult.calculatedRate) : NaN)
-          const tol = directInfo ? directInfo.tolerance : (calculatedRateResult?.tolerancePct != null ? parseFloat(calculatedRateResult.tolerancePct) : null)
+          const conv = directInfo ? directInfo.converted : ((calculatedRateResult && legacyAllowed) ? parseFloat(calculatedRateResult.calculatedRate) : NaN)
+          const tol = directInfo ? directInfo.tolerance : (legacyAllowed && calculatedRateResult?.tolerancePct != null ? parseFloat(calculatedRateResult.tolerancePct) : null)
           const range = computeRange(conv, tol)
           return {
             convertedRate: isFinite(conv) ? conv.toFixed(2) : "",
