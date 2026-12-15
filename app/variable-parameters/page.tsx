@@ -39,6 +39,7 @@ import { useInfiniteQuery } from "@tanstack/react-query"
 import { useInView } from "react-intersection-observer"
 import { Loader2 } from "lucide-react"
 import { fmtAmount } from "@/lib/table-format"
+import { PreApprovalToleranceCard } from "@/components/pre-approval-tolerance-card"
 
 const OIL_TYPES = ["Palm Oil", "Soya Oil", "Rice Oil"] as const;
 type OilType = typeof OIL_TYPES[number];
@@ -200,6 +201,8 @@ export default function VariableParametersPage() {
                         <p className="text-xs sm:text-sm text-muted-foreground">Configure and track global rate parameters</p>
                     </div>
                 </div>
+
+                <PreApprovalToleranceCard />
 
                 <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
                     <TabsList className="grid w-full max-w-[400px] grid-cols-2 mb-6 bg-slate-100 p-1 rounded-xl h-12">

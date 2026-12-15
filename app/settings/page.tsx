@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -79,6 +80,7 @@ const PAGE_ACCESS_OPTIONS = [
   "Settings",
   "Set Turn Around Time",
   "Production",
+  "Price Level",
   "Master",
   "Inventory",
   "Reports"
@@ -264,11 +266,11 @@ export default function SettingsPage() {
     const q = searchQuery.toLowerCase().trim()
     let filtered = q
       ? users.filter(u =>
-        u.username.toLowerCase().includes(q) ||
-        (u.email || "").toLowerCase().includes(q) ||
+        matchesSearch(u.username, q) ||
+        matchesSearch((u.email || ""), q) ||
         (u.phone_no || "").includes(q) ||
-        u.role.toLowerCase().includes(q) ||
-        u.status.toLowerCase().includes(q) ||
+        matchesSearch(u.role, q) ||
+        matchesSearch(u.status, q) ||
         String(u.id).includes(q)
       )
       : [...users]
@@ -1003,6 +1005,7 @@ export default function SettingsPage() {
                     <div key={page} className="flex items-center justify-between gap-2">
                       <span className="text-sm font-light truncate">{page}</span>
                       <Select
+                        clearable={false}
                         value={getPageLevel(page)}
                         onValueChange={(val) => setPageAccessLevel(page, val as AccessLevel)}
                       >
@@ -1191,6 +1194,7 @@ export default function SettingsPage() {
                         </div>
                         {tabEnabled && (
                           <Select
+                            clearable={false}
                             value={tabLevel}
                             onValueChange={(val) => setMasterTabLevel(tab.key, val as AccessLevel)}
                           >
