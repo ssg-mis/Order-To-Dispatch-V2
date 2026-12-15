@@ -40,7 +40,7 @@ export default function PriceLevelPage() {
   const [saving, setSaving] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const { data, isLoading, isFetching } = useQuery({
+  const { data, isLoading, isFetching, isError, error } = useQuery({
     queryKey: ["depot-price-grid", date],
     queryFn: async () => {
       const res = await depotPriceApi.getGrid(date)
@@ -326,6 +326,11 @@ export default function PriceLevelPage() {
           {isLoading ? (
             <div className="flex items-center justify-center gap-2 p-20 text-xs text-slate-500">
               <Loader2 className="h-4 w-4 animate-spin" />Loading prices…
+            </div>
+          ) : isError ? (
+            <div className="flex flex-col items-center justify-center gap-1.5 p-16 text-center">
+              <p className="text-sm font-semibold text-red-600">Failed to load depot prices</p>
+              <p className="max-w-md text-xs text-slate-500">{(error as Error)?.message || "Unable to reach the server."}</p>
             </div>
           ) : (
             <table className="w-max table-fixed border-separate border-spacing-0 text-xs">
