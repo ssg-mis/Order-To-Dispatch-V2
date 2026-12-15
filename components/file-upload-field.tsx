@@ -16,6 +16,7 @@ type FileUploadFieldProps = {
   helperText?: React.ReactNode
   dropzoneHint?: React.ReactNode
   accept?: string
+  capture?: React.InputHTMLAttributes<HTMLInputElement>["capture"]
   multiple?: boolean
   disabled?: boolean
   uploading?: boolean
@@ -86,6 +87,7 @@ export function FileUploadField({
   helperText,
   dropzoneHint,
   accept,
+  capture,
   multiple,
   disabled,
   uploading,
@@ -154,6 +156,8 @@ export function FileUploadField({
         ref={inputRef}
         id={inputId}
         type="file"
+        accept={accept}
+        capture={capture}
         multiple={multiple}
         disabled={disabled}
         onChange={handleChange}

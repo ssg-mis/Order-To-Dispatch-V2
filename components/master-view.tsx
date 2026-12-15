@@ -5616,9 +5616,15 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
     matchesSearch(r?.policy_number, searchTerm)
   )
 
-  const filteredConversionFormulas = conversionFormulasList.filter((r: any) =>
-    matchesSearch(r?.conversion_formula_code, searchTerm)
-  )
+  const filteredConversionFormulas = conversionFormulasList.filter((r: any) => {
+    const baseName = r?.base_sku_name || skuOptions.find((s: any) => s.id === r?.base_item_id)?.sku_name
+    const childName = r?.child_sku_name || skuOptions.find((s: any) => s.id === r?.child_item_id)?.sku_name
+    return (
+      matchesSearch(r?.conversion_formula_code, searchTerm) ||
+      matchesSearch(baseName, searchTerm) ||
+      matchesSearch(childName, searchTerm)
+    )
+  })
 
   const filteredPriceLevels = priceLevelsList.filter((r: any) =>
     matchesSearch(r?.price_level_code, searchTerm)
@@ -8511,6 +8517,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                 setIsDeleteDialogOpen={setIsDeleteDialogOpen}
                 openApprovalModal={(tab, item) => openApprovalModal(tab, item)}
                 setRejectDialogContext={setRejectDialogContext}
+                skuOptions={skuOptions}
               />
             </MasterCardWrapper>
           </TabsContent>

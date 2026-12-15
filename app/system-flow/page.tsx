@@ -70,12 +70,12 @@ const stages = [
   {
     no: "12", title: "Gate Out", actor: "Security Gate",
     action: "Verifies documents, takes photo, marks gate out.",
+    icon: ShieldCheck, color: "#0d9488", bg: "#f0fdfa", border: "#99f6e4",
     isAutomated: false,
   },
   {
     no: "13", title: "Reach Vehicle", actor: "Company/Customer",
     action: "Marks arrival, records accidents, or handles vehicle change.",
-    action: "Capture vehicle exit time and final seal confirmation.",
     icon: Gauge, color: "#d97706", bg: "#fffbeb", border: "#fde68a",
   },
   {

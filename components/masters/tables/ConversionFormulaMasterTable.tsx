@@ -68,7 +68,7 @@ export const ConversionFormulaMasterTable: React.FC<ConversionFormulaMasterTable
         codeLabel="Code"
         getCode={(item) => item.conversion_formula_code}
         nameLabel="Base Item"
-        getName={(item) => skuOptions.find((s: any) => s.id === item.base_item_id)?.sku_name || `#${item.base_item_id}`}
+        getName={(item) => item.base_sku_name || skuOptions.find((s: any) => s.id === item.base_item_id)?.sku_name || `#${item.base_item_id}`}
         getRowKey={(item, i) => item.id ?? item.conversion_formula_code ?? i}
       />
     )
@@ -114,8 +114,8 @@ export const ConversionFormulaMasterTable: React.FC<ConversionFormulaMasterTable
                   return (
                     <TableRow key={item.conversion_formula_code} className="hover:bg-slate-50/30 transition-colors border-b border-slate-50 h-16">
                       <TableCell className="font-medium pl-6">{item.conversion_formula_code}</TableCell>
-                      <TableCell className="font-semibold text-slate-900">{baseItem?.sku_name || `#${item.base_item_id}`}</TableCell>
-                      <TableCell>{childItem?.sku_name || `#${item.child_item_id}`}</TableCell>
+                      <TableCell className="font-semibold text-slate-900">{item.base_sku_name || baseItem?.sku_name || `#${item.base_item_id}`}</TableCell>
+                      <TableCell>{item.child_sku_name || childItem?.sku_name || `#${item.child_item_id}`}</TableCell>
                       <TableCell>{(item.steps || []).length}</TableCell>
                       <TableCell>
                         <Badge variant={item.status === 'Active' ? 'default' : 'secondary'} className={item.status === 'Active' ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200 border-none' : ''}>

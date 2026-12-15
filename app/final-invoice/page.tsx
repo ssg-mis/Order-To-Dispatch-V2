@@ -426,6 +426,7 @@ export default function FinalInvoicePage() {
         title="Stage 11: Make Final Invoice"
         description="eInvoice / eWay Bill upload for now, direct generation later"
         pendingCount={pendingRows.length}
+        historyData={historyRows}
         historyContent={
           <div className="space-y-4">
             {historyLoading ? (
