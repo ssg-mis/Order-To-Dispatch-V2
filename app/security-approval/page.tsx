@@ -44,7 +44,6 @@ import { SortableTableHead } from "@/components/ui/sortable-table-head"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
 import { fmtNum, fmtDate, fmtAmount, isAmountCol } from "@/lib/table-format"
-import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 const MAX_COMPRESSED_IMAGE_BYTES = 850 * 1024
 const MAX_COMPRESSED_IMAGE_DIMENSION = 1600
@@ -98,12 +97,12 @@ async function compressImageForUpload(file: File): Promise<File> {
 }
 
 const PAGE_COLUMNS = [
-  { id: "partySoDate",       label: "DO Date" },
+  { id: "partySoDate", label: "DO Date" },
   { id: "actualDispatchDate", label: "Actual Dispatch Date" },
-  { id: "orderNo",           label: "DO Numbers" },
-  { id: "processid",         label: "Manual Sauda No." },
-  { id: "customerName",      label: "Customer Name" },
-  { id: "vehicleNo",         label: "Vehicle No." },
+  { id: "orderNo", label: "DO Numbers" },
+  { id: "processid", label: "Manual Sauda No." },
+  { id: "customerName", label: "Customer Name" },
+  { id: "vehicleNo", label: "Vehicle No." },
   { id: "orderPunchRemarks", label: "Order Punch Remarks" },
 ] as const
 type ColId = typeof PAGE_COLUMNS[number]["id"]
@@ -832,6 +831,7 @@ export default function SecurityApprovalPage() {
       setUploadData({
         biltyNo: "",
         biltyImage: null,
+        biltyImagePreview: "",
         biltyImageName: "",
         frontImage: null,
         frontImagePreview: "",
@@ -948,93 +948,93 @@ export default function SecurityApprovalPage() {
             />
           </StageListHeader>
           <CardContent className="p-0">
-          <div className="hidden overflow-x-auto md:block">
-          <Table>
-            <TableHeader className="bg-slate-50 border-b">
-              <TableRow>
-                <ColumnDragProvider columnIds={[...orderedVisibleCols.map(c => c.id), ...extraColIds]} onReorder={handleColumnReorder} disabled={!isAdmin && !isFeatureEnabled('can_reorder_columns')}>
-                  {[...tableCols.slice(0, -1)].map(col => (
-                    <StageHeadCell key={col.id} col={col} table={table} align={colAlign(col.id)} width={colAlign(col.id) === "right" ? "min-w-[125px]" : undefined} />
-                  ))}
-                  <StageHeadCell key={statusColDef.id} col={statusColDef} table={table} align="left" />
-                </ColumnDragProvider>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {sortedDisplayRows.length > 0 && (
-                <StageTotalsRow
-                  columns={[...tableCols]}
-                  totals={table.totals}
-                  count={sortedDisplayRows.length}
-                  labelColumnId={tableCols[0]?.id}
-                  unit=""
-                  format={(n, id) => (isAmountCol(id) ? fmtAmount(n, 2) : n.toFixed(4))}
-                  tones={{ actual_qty_dispatch: "blue" }}
-                  align={Object.fromEntries(tableCols.map(c => [c.id, colAlign(c.id)]))}
-                />
-              )}
-              {isPendingLoading && pendingOrders.length === 0 ? (
-                [...Array(5)].map((_, i) => (
-                  <TableRow key={i} className="opacity-40 border-b border-slate-50">
-                    {tableCols.map(c => (
-                      <TableCell key={c.id} className="p-4"><div className="h-3 w-20 bg-slate-200 animate-pulse rounded-full" /></TableCell>
-                    ))}
-                  </TableRow>
-                ))
-              ) : sortedDisplayRows.length > 0 ? (
-                sortedDisplayRows.map((group) => (
-                  <TableRow
-                    key={group._rowKey}
-                    onClick={() => handleOpenDialog(group)}
-                    className={cn("hover:bg-blue-50/30 transition-colors", group.isDisabled ? "cursor-not-allowed opacity-70" : "cursor-pointer")}
-                  >
-                    {orderedVisibleCols.map(col => renderCoreCell(group, col.id))}
-                    {extraColIds.map(colId => {
-                      return (
-                        <TableCell key={colId} className={cn("p-4", colAlign(colId) === "right" ? "text-right min-w-[125px]" : "text-left")}>
-                          {colId in NUM_DECIMALS
-                            ? <span className="text-xs text-slate-600 font-mono tabular-nums">{fmtExtra(colId, getDynamicColumnValue(group, colId))}</span>
-                            : DATE_COL_IDS.has(colId)
-                              ? <span className="text-xs text-slate-600 font-mono tabular-nums">{fmtExtra(colId, getDynamicColumnValue(group, colId))}</span>
-                              : <span className="text-xs text-slate-600">{String(getDynamicColumnValue(group, colId))}</span>}
-                        </TableCell>
-                      )
-                    })}
-                    <TableCell className="text-left p-4">
-                      {group._allProducts.some((p: any) => p.security_guard_status === 'REJECT') ? (
-                        <Badge className="bg-red-100 text-red-700 border-red-200 font-black text-[10px] uppercase">REJECTED</Badge>
-                      ) : (
-                        <Badge className="bg-orange-100 text-orange-700 border-orange-200 font-black text-[10px] uppercase">Pending Guard</Badge>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))
-              ) : (
+            <div className="hidden overflow-x-auto md:block">
+              <Table>
+                <TableHeader className="bg-slate-50 border-b">
                   <TableRow>
-                  <TableCell colSpan={orderedVisibleCols.length + 1 + extraColIds.length} className="text-center py-20">
-                    <div className="flex flex-col items-center gap-2">
-                      <ShieldAlert className="w-12 h-12 text-slate-200" />
-                      <p className="text-slate-400 font-black uppercase tracking-widest text-xs">{displayRows.length > 0 ? "No matching vehicles for the applied filters" : "No vehicles pending for security check"}</p>
-                      {displayRows.length > 0 && (
-                        <button onClick={clearAllTableFilters} className="text-xs text-blue-600 hover:underline mt-1 font-semibold normal-case tracking-normal">Clear Filters</button>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-          </div>
-          <StagePagination
-            page={pendingPage}
-            totalPages={pendingResult?.pagination?.totalPages || 1}
-            total={pendingResult?.pagination?.total || 0}
-            noun="Orders"
-            onPrev={() => setPendingPage(p => Math.max(1, p - 1))}
-            onNext={() => setPendingPage(p => p + 1)}
-            prevDisabled={pendingPage === 1 || isPendingLoading}
-            nextDisabled={pendingPage >= (pendingResult?.pagination?.totalPages || 1) || isPendingLoading}
-          />
+                    <ColumnDragProvider columnIds={[...orderedVisibleCols.map(c => c.id), ...extraColIds]} onReorder={handleColumnReorder} disabled={!isAdmin && !isFeatureEnabled('can_reorder_columns')}>
+                      {[...tableCols.slice(0, -1)].map(col => (
+                        <StageHeadCell key={col.id} col={col} table={table} align={colAlign(col.id)} width={colAlign(col.id) === "right" ? "min-w-[125px]" : undefined} />
+                      ))}
+                      <StageHeadCell key={statusColDef.id} col={statusColDef} table={table} align="left" />
+                    </ColumnDragProvider>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {sortedDisplayRows.length > 0 && (
+                    <StageTotalsRow
+                      columns={[...tableCols]}
+                      totals={table.totals}
+                      count={sortedDisplayRows.length}
+                      labelColumnId={tableCols[0]?.id}
+                      unit=""
+                      format={(n, id) => (isAmountCol(id) ? fmtAmount(n, 2) : n.toFixed(4))}
+                      tones={{ actual_qty_dispatch: "blue" }}
+                      align={Object.fromEntries(tableCols.map(c => [c.id, colAlign(c.id)]))}
+                    />
+                  )}
+                  {isPendingLoading && pendingOrders.length === 0 ? (
+                    [...Array(5)].map((_, i) => (
+                      <TableRow key={i} className="opacity-40 border-b border-slate-50">
+                        {tableCols.map(c => (
+                          <TableCell key={c.id} className="p-4"><div className="h-3 w-20 bg-slate-200 animate-pulse rounded-full" /></TableCell>
+                        ))}
+                      </TableRow>
+                    ))
+                  ) : sortedDisplayRows.length > 0 ? (
+                    sortedDisplayRows.map((group) => (
+                      <TableRow
+                        key={group._rowKey}
+                        onClick={() => handleOpenDialog(group)}
+                        className={cn("hover:bg-blue-50/30 transition-colors", group.isDisabled ? "cursor-not-allowed opacity-70" : "cursor-pointer")}
+                      >
+                        {orderedVisibleCols.map(col => renderCoreCell(group, col.id))}
+                        {extraColIds.map(colId => {
+                          return (
+                            <TableCell key={colId} className={cn("p-4", colAlign(colId) === "right" ? "text-right min-w-[125px]" : "text-left")}>
+                              {colId in NUM_DECIMALS
+                                ? <span className="text-xs text-slate-600 font-mono tabular-nums">{fmtExtra(colId, getDynamicColumnValue(group, colId))}</span>
+                                : DATE_COL_IDS.has(colId)
+                                  ? <span className="text-xs text-slate-600 font-mono tabular-nums">{fmtExtra(colId, getDynamicColumnValue(group, colId))}</span>
+                                  : <span className="text-xs text-slate-600">{String(getDynamicColumnValue(group, colId))}</span>}
+                            </TableCell>
+                          )
+                        })}
+                        <TableCell className="text-left p-4">
+                          {group._allProducts.some((p: any) => p.security_guard_status === 'REJECT') ? (
+                            <Badge className="bg-red-100 text-red-700 border-red-200 font-black text-[10px] uppercase">REJECTED</Badge>
+                          ) : (
+                            <Badge className="bg-orange-100 text-orange-700 border-orange-200 font-black text-[10px] uppercase">Pending Guard</Badge>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={orderedVisibleCols.length + 1 + extraColIds.length} className="text-center py-20">
+                        <div className="flex flex-col items-center gap-2">
+                          <ShieldAlert className="w-12 h-12 text-slate-200" />
+                          <p className="text-slate-400 font-black uppercase tracking-widest text-xs">{displayRows.length > 0 ? "No matching vehicles for the applied filters" : "No vehicles pending for security check"}</p>
+                          {displayRows.length > 0 && (
+                            <button onClick={clearAllTableFilters} className="text-xs text-blue-600 hover:underline mt-1 font-semibold normal-case tracking-normal">Clear Filters</button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+            <StagePagination
+              page={pendingPage}
+              totalPages={pendingResult?.pagination?.totalPages || 1}
+              total={pendingResult?.pagination?.total || 0}
+              noun="Orders"
+              onPrev={() => setPendingPage(p => Math.max(1, p - 1))}
+              onNext={() => setPendingPage(p => p + 1)}
+              prevDisabled={pendingPage === 1 || isPendingLoading}
+              nextDisabled={pendingPage >= (pendingResult?.pagination?.totalPages || 1) || isPendingLoading}
+            />
           </CardContent>
         </Card>
 
@@ -1061,7 +1061,7 @@ export default function SecurityApprovalPage() {
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{group.partySoDate}</span>
                     </div>
-                    
+
                     <div className="space-y-1">
                       <h4 className="text-sm font-black text-slate-800 uppercase leading-tight italic">{group.customerName}</h4>
                       <div className="flex flex-col gap-0.5">
@@ -1118,7 +1118,7 @@ export default function SecurityApprovalPage() {
 
                     {/* Dynamic columns selected by user */}
                     <div className="grid grid-cols-1 gap-y-3 pt-2">
-                      {visibleColumns.filter(colId => 
+                      {visibleColumns.filter(colId =>
                         !['partySoDate', 'actualDispatchDate', 'orderNo', 'customerName', 'vehicleNo', 'processid', 'status', 'orderPunchRemarks', 'products'].includes(colId)
                       ).map(colId => {
                         const col = ALL_COLUMNS.find(c => c.id === colId);
@@ -1160,7 +1160,6 @@ export default function SecurityApprovalPage() {
               Reviewing {selectedGroups.length} Batch(es) for final gatepass authorization
             </DialogDescription>
           </DialogHeader>
-          <div className="px-4 sm:px-6 pt-3"><StageTimestampBar label="Security Approval" /></div>
 
           {selectedGroups.length > 0 && (
             <div className="space-y-8 lg:space-y-12 mt-4 sm:mt-6">
@@ -1214,195 +1213,195 @@ export default function SecurityApprovalPage() {
                           {/* Collapsible Dispatch Details Bar */}
                           {isExpanded && (
                             <div className="bg-slate-50 border border-slate-200 rounded-xl sm:rounded-2xl p-4 md:p-6 relative shadow-inner mt-2 animate-in slide-in-from-top-2 duration-300">
-                               <div className="space-y-6">
-                                  {/* Section 1: Order Information */}
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6">
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Purpose</p>
-                                      <p className="text-xs font-bold text-slate-900">{orderDetails.deliveryPurpose || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Start/End Date</p>
-                                      <p className="text-[10px] md:text-xs font-bold text-slate-700">
-                                        {formatDate(orderDetails.startDate)} - {formatDate(orderDetails.endDate)}
-                                      </p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">DO Date</p>
-                                      <p className="text-xs font-bold text-slate-700">{orderDetails.partySoDate || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Transport</p>
-                                      <p className="text-xs font-bold text-slate-900">{orderDetails.transportType || "—"}</p>
-                                    </div>
-
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Credit</p>
-                                      <Badge className={cn("text-[10px] font-black px-2 py-0.5", orderDetails.partyCredit === 'Good' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700')}>
-                                        {orderDetails.partyCredit || "Good"}
-                                      </Badge>
-                                    </div>
-                                    <div className="sm:col-span-2 xl:col-span-1">
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Address</p>
-                                      <p className="text-[10px] font-medium text-slate-600 leading-tight break-words" title={orderDetails.address}>{orderDetails.address || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Contact</p>
-                                      <p className="text-[10px] md:text-xs font-bold text-slate-900">{orderDetails.contactPerson} ({orderDetails.whatsapp || "—"})</p>
-                                    </div>
-
-                                    <div className="sm:col-span-2">
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Broker / Advance</p>
-                                      <p className="text-xs font-bold text-slate-900 leading-none">{orderDetails.brokerName || "—"} / ₹{fmtAmount(orderDetails.advanceAmount || 0, 2)}</p>
-                                    </div>
-
-                                    <div className="sm:col-span-2">
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Order Punch Remarks</p>
-                                      <p className="text-[10px] font-medium text-slate-600 leading-tight italic">"{orderDetails.orderPunchRemarks || "No special instructions."}"</p>
-                                    </div>
-                                    <div className="sm:col-span-2">
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">PO Copy</p>
-                                      {group.uploadSo ? (
-                                        <a href={group.uploadSo} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 px-3 py-1 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition-all border border-blue-200 w-fit group shadow-sm mt-0.5">
-                                          <FileText className="h-3 w-3" />
-                                          <span className="text-[10px] font-black uppercase tracking-tight">VIEW PO</span>
-                                        </a>
-                                      ) : <p className="text-[10px] font-black text-slate-400 mt-1">NOT UPLOADED</p>}
-                                    </div>
+                              <div className="space-y-6">
+                                {/* Section 1: Order Information */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6">
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Purpose</p>
+                                    <p className="text-xs font-bold text-slate-900">{orderDetails.deliveryPurpose || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Start/End Date</p>
+                                    <p className="text-[10px] md:text-xs font-bold text-slate-700">
+                                      {formatDate(orderDetails.startDate)} - {formatDate(orderDetails.endDate)}
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">DO Date</p>
+                                    <p className="text-xs font-bold text-slate-700">{orderDetails.partySoDate || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Transport</p>
+                                    <p className="text-xs font-bold text-slate-900">{orderDetails.transportType || "—"}</p>
                                   </div>
 
-                                  <div className="h-px bg-slate-200" />
-
-                                  {/* Section 2: Dispatch Details (Documents) */}
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6">
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Truck No</p>
-                                      <p className="text-xs font-black text-blue-700 uppercase">{firstProd.truck_no || firstProd.truckNo || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Bilty No</p>
-                                      <p className="text-xs font-black text-blue-600">{firstProd.bilty_no || firstProd.biltyNo || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Transporter</p>
-                                      <p className="text-xs font-bold text-slate-700 leading-tight break-words">{firstProd.transporter_name || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Audit Status</p>
-                                      <Badge variant="outline" className={cn("text-[9px] font-black px-2 py-0.5 uppercase", firstProd.check_status === 'Approved' ? 'bg-green-50 text-green-700 border-green-200' : 'bg-orange-50 text-orange-700 border-orange-200')}>
-                                        {firstProd.check_status || "Pending"}
-                                      </Badge>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Fitness</p>
-                                      {renderPartyDetailLink(firstProd.fitness, firstProd.fitness_end_date)}
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Insurance</p>
-                                      {renderPartyDetailLink(firstProd.insurance, firstProd.insurance_end_date)}
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Pollution</p>
-                                      {renderPartyDetailLink(firstProd.polution, firstProd.pollution_end_date)}
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Tax Copy</p>
-                                      {renderPartyDetailLink(firstProd.tax_copy, firstProd.tax_end_date)}
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Permit 1</p>
-                                      {renderPartyDetailLink(firstProd.permit1, firstProd.permit1_end_date)}
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Permit 2 (Out State)</p>
-                                      {renderPartyDetailLink(firstProd.permit2_out_state, firstProd.permit2_end_date)}
-                                    </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Credit</p>
+                                    <Badge className={cn("text-[10px] font-black px-2 py-0.5", orderDetails.partyCredit === 'Good' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700')}>
+                                      {orderDetails.partyCredit || "Good"}
+                                    </Badge>
+                                  </div>
+                                  <div className="sm:col-span-2 xl:col-span-1">
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Address</p>
+                                    <p className="text-[10px] font-medium text-slate-600 leading-tight break-words" title={orderDetails.address}>{orderDetails.address || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Contact</p>
+                                    <p className="text-[10px] md:text-xs font-bold text-slate-900">{orderDetails.contactPerson} ({orderDetails.whatsapp || "—"})</p>
                                   </div>
 
-                                  <div className="h-px bg-slate-200" />
-
-                                  {/* Section 3: Vehicle & Driver Details */}
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-x-6 md:gap-y-8">
-                                    <div className="sm:col-span-2 xl:col-span-4 flex items-center gap-2 mb-[-8px]">
-                                      <div className="h-3 w-1 bg-blue-600 rounded-full" />
-                                      <p className="text-[10px] font-black uppercase tracking-widest text-blue-900/60 italic">Vehicle Specifications</p>
-                                    </div>
-                                    
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Vehicle Type</p>
-                                      <p className="text-xs font-bold text-slate-900">{firstProd.vehicle_type || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">RTO</p>
-                                      <p className="text-xs font-bold text-slate-900">{firstProd.rto || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Passing Weight</p>
-                                      <p className="text-xs font-bold text-slate-900">{firstProd.passing_weight != null && firstProd.passing_weight !== "" ? fmtNum(firstProd.passing_weight, wd) : "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Road Tax</p>
-                                      <p className="text-xs font-bold text-slate-900">{firstProd.road_tax || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">GVW</p>
-                                      <p className="text-xs font-bold text-slate-900">{firstProd.gvw || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">ULW</p>
-                                      <p className="text-xs font-bold text-slate-900">{firstProd.ulw || "—"}</p>
-                                    </div>
-
-                                    <div className="sm:col-span-2 xl:col-span-4 flex items-center gap-2 mb-[-8px] mt-2">
-                                      <div className="h-3 w-1 bg-amber-600 rounded-full" />
-                                      <p className="text-[10px] font-black uppercase tracking-widest text-amber-900/60 italic">Driver Information</p>
-                                    </div>
-
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Name</p>
-                                      <p className="text-xs font-bold text-slate-900">{firstProd.driver_name || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Contact</p>
-                                      <p className="text-xs font-bold text-slate-900">{firstProd.driver_contact_no || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">License</p>
-                                      <p className="text-xs font-bold text-slate-900">{firstProd.driving_license_no || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Valid Upto</p>
-                                      <p className="text-xs font-bold text-slate-900">{formatDate(firstProd.dl_valid_upto)}</p>
-                                    </div>
+                                  <div className="sm:col-span-2">
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Broker / Advance</p>
+                                    <p className="text-xs font-bold text-slate-900 leading-none">{orderDetails.brokerName || "—"} / ₹{fmtAmount(orderDetails.advanceAmount || 0, 2)}</p>
                                   </div>
 
-                                  <div className="h-px bg-slate-200" />
+                                  <div className="sm:col-span-2">
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Order Punch Remarks</p>
+                                    <p className="text-[10px] font-medium text-slate-600 leading-tight italic">"{orderDetails.orderPunchRemarks || "No special instructions."}"</p>
+                                  </div>
+                                  <div className="sm:col-span-2">
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">PO Copy</p>
+                                    {group.uploadSo ? (
+                                      <a href={group.uploadSo} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 px-3 py-1 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition-all border border-blue-200 w-fit group shadow-sm mt-0.5">
+                                        <FileText className="h-3 w-3" />
+                                        <span className="text-[10px] font-black uppercase tracking-tight">VIEW PO</span>
+                                      </a>
+                                    ) : <p className="text-[10px] font-black text-slate-400 mt-1">NOT UPLOADED</p>}
+                                  </div>
+                                </div>
 
-                                  {/* Section 4: Weight Details */}
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6">
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">RST No</p>
-                                      <p className="text-xs font-black text-blue-700 leading-none">#{firstProd.rst_no || firstProd.rstNo || "—"}</p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Gross / Tare / Net</p>
-                                      <p className="text-[10px] font-black text-slate-700 leading-none">
-                                        {fmtNum(firstProd.gross_weight || 0, wd)}/{fmtNum(firstProd.tare_weight || 0, wd)}/<span className="text-blue-600">{fmtNum(Number(firstProd.gross_weight || 0) - Number(firstProd.tare_weight || 0), wd)}</span>
-                                      </p>
-                                    </div>
-                                    <div>
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Diff / Extra</p>
-                                      <p className="text-xs font-black text-slate-700 leading-none">
-                                        <span className={(parseFloat(firstProd.weight_diff) || 0) < 0 ? "text-red-500" : "text-green-600"}>{fmtNum(firstProd.weight_diff || 0, wd)}</span> / {fmtNum(firstProd.extra_weight || 0, wd)}
-                                      </p>
-                                    </div>
-                                    <div className="sm:col-span-2 xl:col-span-1">
-                                      <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Reason</p>
-                                      <p className="text-[10px] font-medium text-slate-500 italic mt-1 leading-tight">{firstProd.reason_of_difference_in_weight_if_any_speacefic || "—"}</p>
-                                    </div>
+                                <div className="h-px bg-slate-200" />
+
+                                {/* Section 2: Dispatch Details (Documents) */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6">
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Truck No</p>
+                                    <p className="text-xs font-black text-blue-700 uppercase">{firstProd.truck_no || firstProd.truckNo || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Bilty No</p>
+                                    <p className="text-xs font-black text-blue-600">{firstProd.bilty_no || firstProd.biltyNo || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Transporter</p>
+                                    <p className="text-xs font-bold text-slate-700 leading-tight break-words">{firstProd.transporter_name || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Audit Status</p>
+                                    <Badge variant="outline" className={cn("text-[9px] font-black px-2 py-0.5 uppercase", firstProd.check_status === 'Approved' ? 'bg-green-50 text-green-700 border-green-200' : 'bg-orange-50 text-orange-700 border-orange-200')}>
+                                      {firstProd.check_status || "Pending"}
+                                    </Badge>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Fitness</p>
+                                    {renderPartyDetailLink(firstProd.fitness, firstProd.fitness_end_date)}
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Insurance</p>
+                                    {renderPartyDetailLink(firstProd.insurance, firstProd.insurance_end_date)}
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Pollution</p>
+                                    {renderPartyDetailLink(firstProd.polution, firstProd.pollution_end_date)}
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Tax Copy</p>
+                                    {renderPartyDetailLink(firstProd.tax_copy, firstProd.tax_end_date)}
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Permit 1</p>
+                                    {renderPartyDetailLink(firstProd.permit1, firstProd.permit1_end_date)}
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Permit 2 (Out State)</p>
+                                    {renderPartyDetailLink(firstProd.permit2_out_state, firstProd.permit2_end_date)}
+                                  </div>
+                                </div>
+
+                                <div className="h-px bg-slate-200" />
+
+                                {/* Section 3: Vehicle & Driver Details */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-x-6 md:gap-y-8">
+                                  <div className="sm:col-span-2 xl:col-span-4 flex items-center gap-2 mb-[-8px]">
+                                    <div className="h-3 w-1 bg-blue-600 rounded-full" />
+                                    <p className="text-[10px] font-black uppercase tracking-widest text-blue-900/60 italic">Vehicle Specifications</p>
+                                  </div>
+
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Vehicle Type</p>
+                                    <p className="text-xs font-bold text-slate-900">{firstProd.vehicle_type || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">RTO</p>
+                                    <p className="text-xs font-bold text-slate-900">{firstProd.rto || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Passing Weight</p>
+                                    <p className="text-xs font-bold text-slate-900">{firstProd.passing_weight != null && firstProd.passing_weight !== "" ? fmtNum(firstProd.passing_weight, wd) : "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Road Tax</p>
+                                    <p className="text-xs font-bold text-slate-900">{firstProd.road_tax || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">GVW</p>
+                                    <p className="text-xs font-bold text-slate-900">{firstProd.gvw || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">ULW</p>
+                                    <p className="text-xs font-bold text-slate-900">{firstProd.ulw || "—"}</p>
+                                  </div>
+
+                                  <div className="sm:col-span-2 xl:col-span-4 flex items-center gap-2 mb-[-8px] mt-2">
+                                    <div className="h-3 w-1 bg-amber-600 rounded-full" />
+                                    <p className="text-[10px] font-black uppercase tracking-widest text-amber-900/60 italic">Driver Information</p>
+                                  </div>
+
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Name</p>
+                                    <p className="text-xs font-bold text-slate-900">{firstProd.driver_name || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Contact</p>
+                                    <p className="text-xs font-bold text-slate-900">{firstProd.driver_contact_no || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">License</p>
+                                    <p className="text-xs font-bold text-slate-900">{firstProd.driving_license_no || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Valid Upto</p>
+                                    <p className="text-xs font-bold text-slate-900">{formatDate(firstProd.dl_valid_upto)}</p>
+                                  </div>
+                                </div>
+
+                                <div className="h-px bg-slate-200" />
+
+                                {/* Section 4: Weight Details */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6">
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">RST No</p>
+                                    <p className="text-xs font-black text-blue-700 leading-none">#{firstProd.rst_no || firstProd.rstNo || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Gross / Tare / Net</p>
+                                    <p className="text-[10px] font-black text-slate-700 leading-none">
+                                      {fmtNum(firstProd.gross_weight || 0, wd)}/{fmtNum(firstProd.tare_weight || 0, wd)}/<span className="text-blue-600">{fmtNum(Number(firstProd.gross_weight || 0) - Number(firstProd.tare_weight || 0), wd)}</span>
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Diff / Extra</p>
+                                    <p className="text-xs font-black text-slate-700 leading-none">
+                                      <span className={(parseFloat(firstProd.weight_diff) || 0) < 0 ? "text-red-500" : "text-green-600"}>{fmtNum(firstProd.weight_diff || 0, wd)}</span> / {fmtNum(firstProd.extra_weight || 0, wd)}
+                                    </p>
+                                  </div>
+                                  <div className="sm:col-span-2 xl:col-span-1">
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Reason</p>
+                                    <p className="text-[10px] font-medium text-slate-500 italic mt-1 leading-tight">{firstProd.reason_of_difference_in_weight_if_any_speacefic || "—"}</p>
                                   </div>
                                 </div>
                               </div>
+                            </div>
                           )}
 
                           {/* Simple Product Table (Always Visible) */}
@@ -1620,26 +1619,26 @@ export default function SecurityApprovalPage() {
 
 
                   <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase text-slate-500 tracking-widest">Load Checks</span>
-                    <span className="text-[10px] font-bold text-slate-500">
-                      {Object.values(uploadData.checklist).filter(Boolean).length} / {Object.values(uploadData.checklist).length} checked
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-5 gap-3">
-                    {Object.entries(uploadData.checklist).map(([key, val]) => (
-                      <div
-                        key={key}
-                        onClick={() => setUploadData(p => ({ ...p, checklist: { ...p.checklist, [key]: !val } }))}
-                        className={cn("flex items-center gap-2.5 px-3 py-3 rounded-xl border transition-all cursor-pointer min-w-0 select-none", val ? "bg-blue-600 border-blue-600 shadow-sm" : "bg-white border-slate-300 hover:border-blue-400 hover:bg-blue-50/40")}
-                      >
-                        <Checkbox id={key} checked={val} onCheckedChange={(checked) => setUploadData(p => ({ ...p, checklist: { ...p.checklist, [key]: !!checked } }))} className={cn(val ? "border-white bg-white data-[state=checked]:text-blue-600" : "")} />
-                        <Label htmlFor={key} className={cn("text-[11px] font-bold uppercase cursor-pointer tracking-wide leading-tight", val ? "text-white" : "text-slate-700")}>
-                          {({ mallLoad: "Mal Load", qtyMatch: "Qty Match", gaadiCovered: "Gaadi Covered", image: "Image", driverCond: "Driver Condition" } as Record<string, string>)[key] ?? key.replace(/([A-Z])/g, ' $1')}
-                        </Label>
-                      </div>
-                    ))}
-                  </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase text-slate-500 tracking-widest">Load Checks</span>
+                      <span className="text-[10px] font-bold text-slate-500">
+                        {Object.values(uploadData.checklist).filter(Boolean).length} / {Object.values(uploadData.checklist).length} checked
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-5 gap-3">
+                      {Object.entries(uploadData.checklist).map(([key, val]) => (
+                        <div
+                          key={key}
+                          onClick={() => setUploadData(p => ({ ...p, checklist: { ...p.checklist, [key]: !val } }))}
+                          className={cn("flex items-center gap-2.5 px-3 py-3 rounded-xl border transition-all cursor-pointer min-w-0 select-none", val ? "bg-blue-600 border-blue-600 shadow-sm" : "bg-white border-slate-300 hover:border-blue-400 hover:bg-blue-50/40")}
+                        >
+                          <Checkbox id={key} checked={val} onCheckedChange={(checked) => setUploadData(p => ({ ...p, checklist: { ...p.checklist, [key]: !!checked } }))} className={cn(val ? "border-white bg-white data-[state=checked]:text-blue-600" : "")} />
+                          <Label htmlFor={key} className={cn("text-[11px] font-bold uppercase cursor-pointer tracking-wide leading-tight", val ? "text-white" : "text-slate-700")}>
+                            {({ mallLoad: "Mal Load", qtyMatch: "Qty Match", gaadiCovered: "Gaadi Covered", image: "Image", driverCond: "Driver Condition" } as Record<string, string>)[key] ?? key.replace(/([A-Z])/g, ' $1')}
+                          </Label>
+                        </div>
+                      ))}
+                    </div>
                   </div>
 
                   <div className="space-y-2">

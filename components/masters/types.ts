@@ -85,6 +85,7 @@ export interface PartyParityFields {
   msme_activity_type?: string | null
   msme_registration_wef?: string | null
   fssai_no?: string | null
+  fssai_registration_wef?: string | null
   fssai_valid_upto?: string | null
   fssai_licence_type?: string | null
   aadhaar_number?: string | null

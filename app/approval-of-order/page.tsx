@@ -122,7 +122,7 @@ export default function ApprovalOfOrderPage() {
   
   const orderedVisibleCols = columnOrder
     .map((id) => availableCols.find((c) => c.id === id))
-    .filter((col): col is typeof PAGE_COLUMNS[0] => !!col && (visibleColumns.includes(col.id) || (activeTab === "history" && col.historyOnly)))
+    .filter((col): col is typeof PAGE_COLUMNS[0] => Boolean(col && (visibleColumns.includes(col.id) || (activeTab === "history" && col.historyOnly))))
     
   const handleColumnReorder = useCallback(
     (newVisibleOrder: string[]) => {
