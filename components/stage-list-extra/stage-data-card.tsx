@@ -8,6 +8,7 @@
  * usePersistedColumns / useColumnOrder / ColumnDragProvider machinery as Commitment Punch.
  */
 
+import { matchesSearch } from "@/lib/search-utils"
 import * as React from "react"
 import { Loader2 } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
@@ -171,7 +172,7 @@ export function StageDataCard<T>({
       if (q) {
         const hit = columns.some((c) => {
           const v = c.accessor?.(row)
-          return v !== null && v !== undefined && String(v).toLowerCase().includes(q)
+          return v !== null && v !== undefined && matchesSearch(String(v), q)
         })
         if (!hit) return false
       }

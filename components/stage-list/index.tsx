@@ -28,6 +28,8 @@ import { fmtAmount, isAmountCol } from "@/lib/table-format"
 import { fmtWeight } from "@/lib/weight-format"
 import { isWeightCol } from "@/lib/weight-col"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
+import { useAuth } from "@/hooks/use-auth"
+import { useDialogViewOnlyBanner } from "@/components/ui/dialog"
 import type { StageColDef, StageTableState } from "@/hooks/use-stage-table"
 import { ShellFiltersContext } from "@/components/workflow/shell-filters-context"
 import { useCanSortColumns } from "@/hooks/use-can-sort-columns"
@@ -160,7 +162,7 @@ export function StageFilterSelect({
   className?: string
 }) {
   return (
-    <Select value={value} onValueChange={onChange}>
+    <Select clearable={false} value={value} onValueChange={onChange}>
       <SelectTrigger className={cn("!h-8 text-xs min-w-[115px] max-w-[190px] bg-white border-slate-200 shadow-2xs truncate px-2.5 py-0", className)}>
         <SelectValue placeholder={allLabel} />
       </SelectTrigger>
@@ -687,6 +689,8 @@ export function StageDecisionFooter({
   cancelDisabled?: boolean
   approve: StageFooterAction
 }) {
+  const { isReadOnly } = useAuth()
+  useDialogViewOnlyBanner(isReadOnly)
   return (
     <div className="flex w-full flex-col gap-4 lg:flex-row lg:items-end lg:gap-6">
       <div className="min-w-0 flex-1 space-y-1.5">
@@ -767,6 +771,8 @@ export function StageActionFooter({
   /** Secondary actions first, the primary (blue) action LAST. */
   actions: (StageFooterAction & { variant?: "default" | "destructive" | "outline" })[]
 }) {
+  const { isReadOnly } = useAuth()
+  useDialogViewOnlyBanner(isReadOnly)
   return (
     <div className="flex w-full flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
       <Button variant="outline" onClick={onCancel} disabled={cancelDisabled} className="h-10">

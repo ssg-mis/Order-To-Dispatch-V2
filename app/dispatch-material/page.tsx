@@ -3,7 +3,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Input } from "@/components/ui/input"
 
 import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from "react"
-import { useRouter } from "next/navigation"
 import { Card, CardContent } from "@/components/ui/card"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFooter } from "@/components/ui/table"
@@ -23,6 +22,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { dispatchPlanningApi, customerApi, depotApi, skuApi } from "@/lib/api-service"
 import { isStaleWriteError } from "@/lib/stale-write"
+import { extractErrorMessage } from "@/lib/error-message"
 import { generateDispatchSlipPdf } from "@/lib/dispatch-slip-pdf-lazy"
 import { cn } from "@/lib/utils"
 import { OrderChargesPanel, useOrderCharges } from "@/components/order-punch/order-charges-panel"
@@ -38,6 +38,7 @@ import { fmtNum, fmtDateTime, fmtAmount, isAmountCol } from "@/lib/table-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
 import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 import {
   StageListHeader, StageToolbar, StageFilterSelect, StageColumnsMenu, StageDivider,
   StageActiveChips, StageHeadCell, StageTotalsRow, type StageTotalTone, StagePagination, StageDecisionFooter, StageActionFooter } from "@/components/stage-list"
@@ -77,7 +78,6 @@ const DISPATCH_TOTAL_TONES: Record<string, StageTotalTone> = { totalQtyBox: "blu
 
 export default function DispatchMaterialPage() {
   const queryClient = useQueryClient()
-  const router = useRouter()
   const { toast } = useToast()
   const wd = useWeightDecimals()
   const { isReadOnly, user, isAdmin, isFeatureEnabled, role } = useAuth()
@@ -774,6 +774,8 @@ export default function DispatchMaterialPage() {
 
       const successfulDispatches: any[] = []
       const failedDispatches: any[] = []
+      // "DO/26-27/0019 – Product name" so a failure can be traced to the exact line.
+      const describeItem = (it: any) => [it?.orderNo, it?.productName || it?.product_name].filter(Boolean).join(" – ") || `Order item #${it?.id}`
 
       const itemsToProcess = allProductsFromSelectedGroups.filter((p: any) => dialogSelectedProducts.includes(p._rowKey))
 
@@ -822,12 +824,12 @@ export default function DispatchMaterialPage() {
             if (response.success) {
               successfulDispatches.push({ item, dsrNumber: response.data?.dsrNumber });
             } else {
-              failedDispatches.push({ item, error: response.message || 'Unknown error' });
+              failedDispatches.push({ item, label: describeItem(item), error: extractErrorMessage(response, 'Dispatch submission failed') });
             }
           }
         } catch (error: any) {
           // Preserve error.code so stale-write (409) conflicts can be told apart below.
-          failedDispatches.push({ item, error: error?.message || error?.toString() || 'Unknown error', code: error?.code });
+          failedDispatches.push({ item, label: describeItem(item), error: extractErrorMessage(error, 'Dispatch submission failed'), code: error?.code });
         }
       }
 
@@ -845,10 +847,7 @@ export default function DispatchMaterialPage() {
 
         await refetchPending();
         queryClient.invalidateQueries({ queryKey: ["dispatch-history"] });
-
-        setTimeout(() => {
-          router.push("/plan-vehicle")
-        }, 1500)
+        // Stay on Dispatch Planning after saving - no automatic jump to Plan Vehicle.
       }
 
       // Split failures: stale-write conflicts (row already processed/moved by another
@@ -860,7 +859,7 @@ export default function DispatchMaterialPage() {
       if (staleDispatches.length > 0) {
         toast({
           title: "Already Processed",
-          description: `${staleDispatches.length} order(s) were already processed or moved by another user. Refreshing the list…`,
+          description: `${staleDispatches.map((f: any) => f.label).join(", ")}: already processed or moved to the next stage (Plan Vehicle) by another user or an earlier submit. Refreshing the list…`,
           variant: "destructive",
         });
         if (successfulDispatches.length === 0) {
@@ -871,15 +870,17 @@ export default function DispatchMaterialPage() {
 
       if (otherDispatches.length > 0) {
         toast({
-          title: "Some Dispatches Failed",
-          description: `${otherDispatches.length} dispatch(es) failed.`,
+          title: otherDispatches.length === 1 ? "Dispatch Failed" : `${otherDispatches.length} Dispatches Failed`,
+          description: otherDispatches.map((f: any) => `${f.label}: ${f.error}`).join(" | "),
           variant: "destructive",
         })
+        // Re-sync the list so the screen reflects what actually happened on the server.
+        if (successfulDispatches.length === 0) await refetchPending()
       }
     } catch (error: any) {
       toast({
         title: "Error",
-        description: error?.message || "An unexpected error occurred",
+        description: extractErrorMessage(error, "An unexpected error occurred"),
         variant: "destructive",
       });
     } finally {
@@ -920,10 +921,10 @@ export default function DispatchMaterialPage() {
             // remainder moves to Pre-Approval. Flag it so the toast can explain.
             if ((res as any).split) splitCount++;
           } else {
-            failedReverts.push({ orderId, message: res.message });
+            failedReverts.push({ orderId, message: extractErrorMessage(res, "Failed to revert item") });
           }
         } catch (err: any) {
-          failedReverts.push({ orderId, message: err.message });
+          failedReverts.push({ orderId, message: extractErrorMessage(err, "Failed to revert item") });
         }
       }
 
@@ -963,7 +964,7 @@ export default function DispatchMaterialPage() {
     } catch (error: any) {
       toast({
         title: "Error",
-        description: error?.message || "An unexpected error occurred during revert",
+        description: extractErrorMessage(error, "An unexpected error occurred during revert"),
         variant: "destructive",
       });
     } finally {
@@ -1004,10 +1005,10 @@ export default function DispatchMaterialPage() {
           if (res.success) {
             successfulCancels.push(orderId);
           } else {
-            failedCancels.push({ orderId, message: res.message });
+            failedCancels.push({ orderId, message: extractErrorMessage(res, "Failed to cancel item") });
           }
         } catch (err: any) {
-          failedCancels.push({ orderId, message: err.message });
+          failedCancels.push({ orderId, message: extractErrorMessage(err, "Failed to cancel item") });
         }
       }
 
@@ -1040,7 +1041,7 @@ export default function DispatchMaterialPage() {
     } catch (error: any) {
       toast({
         title: "Error",
-        description: error?.message || "An unexpected error occurred during cancellation",
+        description: extractErrorMessage(error, "An unexpected error occurred during cancellation"),
         variant: "destructive",
       });
     } finally {
@@ -1081,10 +1082,10 @@ export default function DispatchMaterialPage() {
         await refetchPending();
         queryClient.invalidateQueries({ queryKey: ["dispatch-history"] });
       } else {
-        toast({ title: "Error", description: res.message || "Failed to preclose", variant: "destructive" });
+        toast({ title: "Error", description: extractErrorMessage(res, "Failed to preclose"), variant: "destructive" });
       }
     } catch (err: any) {
-      toast({ title: "Error", description: err.message || "An unexpected error occurred", variant: "destructive" });
+      toast({ title: "Error", description: extractErrorMessage(err, "An unexpected error occurred"), variant: "destructive" });
     } finally {
       setIsProcessing(false);
     }
@@ -1627,6 +1628,7 @@ export default function DispatchMaterialPage() {
               Review order details and set dispatch quantities for products.
             </DialogDescription>
           </DialogHeader>
+          <StageTimestampBar label="Dispatch Material" />
 
           <div className="space-y-6 sm:space-y-8 mt-4 min-w-0">
             <div className="space-y-6 sm:space-y-12 mt-4 sm:mt-6 min-w-0">
@@ -1810,7 +1812,7 @@ export default function DispatchMaterialPage() {
                               <div>
                                 <span className="font-bold text-slate-800">1. Total Pieces (Packing Multiplier):</span>
                                 <p className="font-mono text-[10px] bg-slate-50 p-1.5 rounded border border-slate-200 text-slate-700 mt-0.5">
-                                  Total Pieces = Plan Qty × Nos per Main UOM
+                                  Total Pieces = Plan Qty × Nos per Primary UOM
                                 </p>
                                 <span className="text-[10px] text-slate-500 italic">E.g., 250 Boxes × 12 = 3,000 pcs</span>
                               </div>
@@ -1939,6 +1941,7 @@ export default function DispatchMaterialPage() {
                                   <TableCell className="px-4 py-3 text-center">
                                     <div className="flex items-center justify-center gap-1.5">
                                       <Select
+                                        clearable={false}
                                         value={currentTransfer}
                                         onValueChange={(val) => {
                                           setDispatchDetails((prev) => {
@@ -2189,7 +2192,7 @@ export default function DispatchMaterialPage() {
                                   </div>
                                   <div className="space-y-2">
                                     <Label className="text-[10px] font-black uppercase text-slate-400">Delivery From</Label>
-                                    <Select value={dispatchDetails[rowKey]?.deliveryFrom || "in-stock"} onValueChange={(val) => setDispatchDetails((prev) => ({ ...prev, [rowKey]: { ...prev[rowKey], deliveryFrom: val } }))}>
+                                    <Select clearable={false} value={dispatchDetails[rowKey]?.deliveryFrom || "in-stock"} onValueChange={(val) => setDispatchDetails((prev) => ({ ...prev, [rowKey]: { ...prev[rowKey], deliveryFrom: val } }))}>
                                       <SelectTrigger className="h-9 text-xs font-bold"><SelectValue placeholder="Source" /></SelectTrigger>
                                       <SelectContent>
                                         <SelectItem value="in-stock" className="text-xs">In Stock</SelectItem>
@@ -2201,6 +2204,7 @@ export default function DispatchMaterialPage() {
                                     <Label className="text-[10px] font-black uppercase text-slate-400">Transfer</Label>
                                     <div className="flex items-center gap-2">
                                       <Select
+                                        clearable={false}
                                         value={dispatchDetails[rowKey]?.transfer || prod.transfer || "no"}
                                         onValueChange={(val) => {
                                           setDispatchDetails((prev) => {

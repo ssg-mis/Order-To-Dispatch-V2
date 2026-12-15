@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import { Card, CardContent } from "@/components/ui/card"
 import { useAuth } from "@/hooks/use-auth"
@@ -25,6 +26,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { BarChart3, CheckCircle, ChevronDown, FileText, IndianRupee, Loader2, ReceiptText, ShieldAlert, ShieldCheck } from "lucide-react"
@@ -32,6 +34,7 @@ import { collectionApi } from "@/lib/api-service"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { cn } from "@/lib/utils"
 import { fmtDate, fmtNum, fmtAmount, isAmountCol } from "@/lib/table-format"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 type View = "receivable" | "disputed" | "all"
 
@@ -93,6 +96,7 @@ const emptyForm = () => ({
   amountReceived: "",
   tdsDeducted: "",
   cdGiven: "",
+  cdExceptionReason: "",
   paymentMode: "NEFT",
   referenceNo: "",
   remarks: "",
@@ -278,7 +282,13 @@ export default function CollectionPage() {
     (parseFloat(formData.amountReceived) || 0) + (parseFloat(formData.tdsDeducted) || 0) + (parseFloat(formData.cdGiven) || 0)
   const hasNegative = [formData.amountReceived, formData.tdsDeducted, formData.cdGiven].some((v) => v !== "" && parseFloat(v) < 0)
   const overPayment = entryTotal > selectedPending + 0.01
-  const canSave = !isProcessing && !hasNegative && !overPayment && entryTotal > 0 && formData.amountReceived !== ""
+  // CD eligibility exception: some bill line is past its payment-condition days and the CD given is more than the
+  // master allows. A reason is mandatory and the receipt goes to admin for approval.
+  const cdLate = !!suggestion?.cd?.lines?.some((l: any) => !l.eligible)
+  const cdAllowedNow = Math.max(0, Number(suggestion?.cd?.suggested_cd) || 0)
+  const cdException = cdLate && (parseFloat(formData.cdGiven) || 0) - cdAllowedNow > 0.01
+  const cdReasonMissing = cdException && !formData.cdExceptionReason.trim()
+  const canSave = !isProcessing && !hasNegative && !overPayment && entryTotal > 0 && formData.amountReceived !== "" && !cdReasonMissing
 
   const toggleSelectItem = (id: number) => {
     setSelectedItems((prev) => (prev.includes(id) ? [] : [id])) // single select: one bill at a time
@@ -300,6 +310,7 @@ export default function CollectionPage() {
   }
 
   const handleSubmit = async () => {
+    if (isReadOnly) return
     if (selectedItems.length === 0) return
     if (!canSave) {
       toast({ title: "Validation Error", description: "Check the amounts entered.", variant: "destructive" })
@@ -314,7 +325,9 @@ export default function CollectionPage() {
         cdRuleId: suggestion?.cd?.rule_id ?? undefined,
       })
       if (response.success) {
-        toast({ title: "Receipt Added", description: "Successfully processed collection." })
+        toast((response as any).pending_approval
+          ? { title: "Sent for admin approval", description: response.message }
+          : { title: "Receipt Added", description: "Successfully processed collection." })
         await refreshAll()
         setIsDialogOpen(false)
         setSelectedItems([])
@@ -343,13 +356,14 @@ export default function CollectionPage() {
     return rows.filter((r) =>
       RCPT_COLS.every((c) => {
         const q = (rcptFilters[c.id] || "").trim().toLowerCase()
-        return !q || c.text(r).toLowerCase().includes(q)
+        return !q || matchesSearch(c.text(r), q)
       })
     )
   }, [receiptsData, rcptFilters])
 
   // ---- Dispute ----
   const handleDispute = async () => {
+    if (isReadOnly) return
     if (!disputeFor) return
     const resolving = disputeFor.collection_status === "Disputed"
     if (!disputeRemarks.trim()) {
@@ -382,7 +396,7 @@ export default function CollectionPage() {
   const COLS = 12
 
   // ---- Stage list tables (per-column search / sort / totals) ----
-  const { isAdmin, isFeatureEnabled } = useAuth()
+  const { isAdmin, isFeatureEnabled, isReadOnly } = useAuth()
   const [visibleColumns, setVisibleColumns] = usePersistedColumns("collection", PEND_COLUMN_IDS)
   const [columnOrder, setColumnOrder] = useColumnOrder("collection", PEND_COLUMN_IDS)
   const orderedVisibleCols = useMemo(
@@ -400,7 +414,7 @@ export default function CollectionPage() {
     (r: any) => {
       if (pendingStatus !== "ALL" && (r.collection_status || "Pending") !== pendingStatus) return false
       const q = pendingSearch.trim().toLowerCase()
-      if (q && !PEND_COLUMNS.some((c) => String(c.accessor?.(r) ?? "").toLowerCase().includes(q))) return false
+      if (q && !PEND_COLUMNS.some((c) => matchesSearch(String(c.accessor?.(r) ?? ""), q))) return false
       return true
     },
     [pendingStatus, pendingSearch]
@@ -417,7 +431,7 @@ export default function CollectionPage() {
     (r: any) => {
       if (historyStatus !== "ALL" && (r.collection_status || "Pending") !== historyStatus) return false
       const q = historySearch.trim().toLowerCase()
-      if (q && !HIST_COLUMNS.some((c) => String(c.accessor?.(r) ?? "").toLowerCase().includes(q))) return false
+      if (q && !HIST_COLUMNS.some((c) => matchesSearch(String(c.accessor?.(r) ?? ""), q))) return false
       return true
     },
     [historyStatus, historySearch]
@@ -831,6 +845,8 @@ export default function CollectionPage() {
               </DialogTitle>
               <DialogDescription className="sr-only">Record a payment receipt against this invoice</DialogDescription>
             </DialogHeader>
+            <StageTimestampBar label="Collection" />
+
 
             {selectedInvoice && (
               <div className="space-y-6 mt-6 min-w-0">
@@ -1022,6 +1038,22 @@ export default function CollectionPage() {
                           )}
                         </p>
                       )}
+                      {cdException && (
+                        <div className="mt-2 space-y-2 rounded-md border border-red-200 bg-red-50 p-3">
+                          <p className="text-xs font-semibold text-red-700">
+                            CD exceeds the master: this bill is {suggestion.cd.days_elapsed} day(s) from the From Date, over the
+                            {" "}{suggestion.cd.lines.find((l: any) => !l.eligible)?.payment_condition_days}-day payment condition.
+                            CD beyond the master (₹{money((parseFloat(formData.cdGiven) || 0) - cdAllowedNow)}) needs admin approval.
+                          </p>
+                          <Label className="text-xs text-red-800">Reason for giving CD anyway *</Label>
+                          <Textarea
+                            className="min-h-[70px] bg-white text-sm"
+                            placeholder="Why is CD being given beyond the payment-condition days?"
+                            value={formData.cdExceptionReason}
+                            onChange={(e) => setFormData((p) => ({ ...p, cdExceptionReason: e.target.value }))}
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1106,7 +1138,16 @@ export default function CollectionPage() {
                         {/* CD */}
                         <div className="rounded-lg border bg-white p-4">
                           <p className="mb-2 border-b pb-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">CD Calculation</p>
-                          <CalcRow label="Days since invoice date" value={`${suggestion.cd.days_elapsed} day(s)`} />
+                          {suggestion.cd.lines[0] && (
+                            <>
+                              <CalcRow label={`From Date — ${suggestion.cd.lines[0].from_date_label}`} value={fmtDate(suggestion.cd.lines[0].from_date)} />
+                              <CalcRow label={`To Date — ${suggestion.cd.lines[0].to_date_label}`} value={fmtDate(suggestion.cd.lines[0].to_date)} />
+                              {suggestion.cd.lines[0].from_date_missing && (
+                                <p className="py-1 text-[11px] text-amber-700">Selected stage date is not recorded yet — invoice date used.</p>
+                              )}
+                            </>
+                          )}
+                          <CalcRow label="Days between From and To Date" value={`${suggestion.cd.days_elapsed} day(s)`} />
                           {suggestion.cd.lines.map((l: any, i: number) => (
                             <div key={i} className="border-b border-dashed py-2 last:border-b-0">
                               <div className="flex items-start justify-between gap-3 text-xs">
@@ -1181,7 +1222,8 @@ export default function CollectionPage() {
                     </>
                   ),
                   onClick: handleSubmit,
-                  disabled: !canSave,
+                  disabled: isReadOnly || !canSave,
+                  title: isReadOnly ? "View Only Access" : undefined,
                   className: "bg-blue-600 hover:bg-blue-700 min-w-[150px]",
                 }]}
               />
@@ -1354,6 +1396,7 @@ export default function CollectionPage() {
               <DialogDescription className="sr-only">Record the reason for changing the dispute status of this bill</DialogDescription>
             </DialogHeader>
 
+
             {disputeFor && (
               <div className="space-y-6 mt-6 min-w-0">
                 <div className="border-2 border-slate-100 rounded-xl sm:rounded-3xl overflow-hidden bg-white shadow-sm min-w-0">
@@ -1417,7 +1460,8 @@ export default function CollectionPage() {
                     </>
                   ),
                   onClick: handleDispute,
-                  disabled: isProcessing || !disputeRemarks.trim(),
+                  disabled: isReadOnly || isProcessing || !disputeRemarks.trim(),
+                  title: isReadOnly ? "View Only Access" : undefined,
                   className: "bg-blue-600 hover:bg-blue-700 min-w-[150px]",
                 }]}
               />

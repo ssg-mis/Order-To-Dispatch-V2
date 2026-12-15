@@ -33,6 +33,7 @@ import { ColumnToggleContent } from "@/components/ui/column-toggle-content"
 import { makeInvoiceApi, orderApi, skuApi, petrolPumpApi, insuranceDetailApi } from "@/lib/api-service"
 import { Combobox } from "@/components/ui/combobox"
 import { isStaleWriteError } from "@/lib/stale-write"
+import { extractErrorMessage, formatBatchFailureMessage } from "@/lib/error-message"
 import { cn } from "@/lib/utils"
 import { OrderChargesPanel, useOrderCharges } from "@/components/order-punch/order-charges-panel"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
@@ -49,6 +50,7 @@ import { RateInclusiveTaxPopover } from "@/components/workflow/rate-inclusive-ta
 import { RateWithoutGstHeading } from "@/components/workflow/rate-without-gst-heading"
 import { GstTaxRows } from "@/components/workflow/gst-tax-rows"
 import { rateWithoutGstText, summarizeGst, sumTaxable, taxableOf } from "@/lib/gst"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 /**
  * The invoice total shown in the GST Breakdown (taxable + GST + ledger charges, rounded). Make Invoice's
@@ -422,19 +424,45 @@ export default function MakeInvoicePage() {
       // Normalize vehicle no: trim, uppercase, and remove ALL spaces for consistent grouping
       const vehicleNo = (order.truck_no || "—").trim().toUpperCase().replace(/\s+/g, '')
 
-      // Stage 9 grouping: Vehicle No. + Actual Dispatch date + Customer ID + Address.
-      // Orders keep no address ID (the address is stored as text on the order), so the delivery address
-      // (falling back to ship / billing address), normalised, identifies the address. The party name only
-      // stands in for the Customer ID when an order has none.
+      // Stage 9 grouping: Vehicle No. + Actual Dispatch date + Customer ID + Address
+      // + Order Through condition (Direct / Broker / Salesperson) + Broker ID + Salesperson ID.
+      // Orders keep no address ID (stored as text on the order), so normalized delivery/ship/billing address identifies it.
       const customerKey = order.customer_id != null && order.customer_id !== "" ? `C${order.customer_id}` : `N${partyName}`
       const addressKey = String(order.customer_delivery_address || order.ship_address || order.customer_address || "—")
         .trim().toUpperCase().replace(/\s+/g, ' ')
-      const groupKey = `${vehicleNo}|${actual1Str}|${customerKey}|${addressKey}`;
+
+      const rawThrough = String(order.is_order_through || order.order_through || "").trim().toLowerCase()
+      const hasBroker = order.broker_id != null && order.broker_id !== ""
+      const hasSalesperson = order.salesperson_id != null && order.salesperson_id !== ""
+      const throughBucket =
+        rawThrough === "direct" ? "DIRECT"
+        : rawThrough === "broker" ? "BROKER"
+        : rawThrough === "salesperson" ? "SALESPERSON"
+        : hasBroker ? "BROKER"
+        : hasSalesperson ? "SALESPERSON"
+        : "DIRECT"
+
+      // Direct orders club together under DIRECT; Broker orders club by broker_id; Salesperson orders club by salesperson_id.
+      const brokerKey = throughBucket === "DIRECT"
+        ? "B-"
+        : (hasBroker ? `B${order.broker_id}` : `NB${String(order.broker_name || "").trim().toUpperCase() || "-"}`)
+      const salespersonKey = throughBucket === "DIRECT"
+        ? "S-"
+        : (hasSalesperson ? `S${order.salesperson_id}` : `NS${String(order.salesperson_name || "").trim().toUpperCase() || "-"}`)
+
+      const groupKey = `${vehicleNo}|${actual1Str}|${customerKey}|${addressKey}|${throughBucket}|${brokerKey}|${salespersonKey}`;
+
+      const orderThroughDisplay =
+        throughBucket === "DIRECT" ? "Direct"
+        : throughBucket === "BROKER" ? (order.broker_name ? `Broker: ${order.broker_name}` : "Broker")
+        : (order.salesperson_name ? `Salesperson: ${order.salesperson_name}` : "Salesperson")
 
       if (!grouped[groupKey]) {
         grouped[groupKey] = {
           _rowKey: groupKey,
           customerName: partyName,
+          orderThroughBucket: throughBucket,
+          orderThroughDisplay,
           doNumberList: new Set<string>(),
           _allProducts: [],
           _ordersMap: {}, // Still keep map structure for compatibility with existing dialog logic
@@ -463,8 +491,9 @@ export default function MakeInvoicePage() {
           paymentTerms: order.payment_terms || "—",
           advanceAmount: order.advance_amount || 0,
           isBroker: order.is_order_through_broker || false,
-          isOrderThrough: order.is_order_through || "—",
+          isOrderThrough: order.is_order_through || (throughBucket === "DIRECT" ? "Direct" : throughBucket === "BROKER" ? "Broker" : "Salesperson"),
           brokerName: order.broker_name || "—",
+          salespersonName: order.salesperson_name || "—",
           partyCredit: order.party_credit_status || "Good",
           totalAmount: order.total_amount_with_gst || "—",
           oilType: order.oil_type || "—",
@@ -956,11 +985,11 @@ export default function MakeInvoicePage() {
           if (response.success) {
             successfulSubmissions.push(product);
           } else {
-            failedSubmissions.push({ product, error: response.message });
+            failedSubmissions.push({ product, error: extractErrorMessage(response, "Invoice creation failed") });
           }
         } catch (err: any) {
           console.error(`[INVOICE] Failed for ID ${product.id}`, err);
-          failedSubmissions.push({ product, error: err.message, code: err?.code });
+          failedSubmissions.push({ product, error: extractErrorMessage(err, "Invoice creation failed"), code: err?.code });
         }
       }
 
@@ -1001,8 +1030,8 @@ export default function MakeInvoicePage() {
 
       if (otherFailures.length > 0) {
         toast({
-          title: "Partial Failure",
-          description: `Failed to process ${otherFailures.length} items.`,
+          title: successfulSubmissions.length > 0 ? "Partial Failure" : "Invoice Creation Failed",
+          description: formatBatchFailureMessage(otherFailures.length, "item(s)", otherFailures.map((f: any) => f.error)),
           variant: "destructive"
         })
       }
@@ -1011,7 +1040,7 @@ export default function MakeInvoicePage() {
       console.error("Batch submit error:", error);
       toast({
         title: "Error",
-        description: "An unexpected error occurred during submission.",
+        description: extractErrorMessage(error, "An unexpected error occurred during submission."),
         variant: "destructive",
       })
     } finally {
@@ -1219,7 +1248,16 @@ export default function MakeInvoicePage() {
                           </div>
                         </TableCell>
                       )
-                      if (id === "customerName") return <TableCell key={id} className="px-4 text-left text-xs text-slate-600">{group.customerName}</TableCell>
+                      if (id === "customerName") return (
+                        <TableCell key={id} className="px-4 text-left text-xs text-slate-600">
+                          <div className="flex flex-col gap-0.5">
+                            <span>{group.customerName}</span>
+                            {group.orderThroughDisplay && (
+                              <span className="text-[10px] font-semibold text-slate-500">{group.orderThroughDisplay}</span>
+                            )}
+                          </div>
+                        </TableCell>
+                      )
                       if (id === "vehicleNo") return <TableCell key={id} className="px-4 text-left"><span className="text-xs text-slate-600">{group.vehicleNo}</span></TableCell>
                       if (id === "orderPunchRemarks") return (
                         <TableCell key={id} className="px-4 text-left">
@@ -1416,6 +1454,7 @@ export default function MakeInvoicePage() {
                 Create Invoice - {selectedGroups.length > 1 ? `${selectedGroups.length} Parties` : selectedGroups[0]?.customerName}
               </DialogTitle>
             </DialogHeader>
+            <StageTimestampBar label="Invoice" />
 
             {selectedGroups.length > 0 && (
               <div className="space-y-6 mt-6 min-w-0">
@@ -1499,8 +1538,15 @@ export default function MakeInvoicePage() {
                                       <p className="text-sm font-semibold text-slate-900 leading-tight break-words">{orderDetails.contactPerson || "—"} ({orderDetails.whatsapp || "—"})</p>
                                     </div>
                                     <div>
-                                      <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mb-1 leading-none">Broker / Advance</p>
-                                      <p className="text-sm font-semibold text-slate-900 leading-none">{orderDetails.brokerName || "—"} / ₹{fmtAmount(orderDetails.advanceAmount || 0, 2)}</p>
+                                      <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mb-1 leading-none">Order Through / Advance</p>
+                                      <p className="text-sm font-semibold text-slate-900 leading-none">
+                                        {orderDetails.isOrderThrough === "Broker"
+                                          ? `Broker (${orderDetails.brokerName || "—"})`
+                                          : orderDetails.isOrderThrough === "Salesperson"
+                                            ? `Salesperson (${orderDetails.salespersonName || "—"})`
+                                            : "Direct"}{" "}
+                                        / ₹{fmtAmount(orderDetails.advanceAmount || 0, 2)}
+                                      </p>
                                     </div>
 
                                     <div className="md:col-span-2">

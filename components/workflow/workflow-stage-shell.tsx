@@ -14,6 +14,7 @@ import { ShellFiltersContext } from "@/components/workflow/shell-filters-context
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { AsyncCombobox } from "@/components/ui/async-combobox"
+import { DropdownClearButton, handleDropdownClearKeyDown } from "@/components/ui/dropdown-clear-button"
 import { customerApi } from "@/lib/api-service"
 import { cn } from "@/lib/utils"
 import { Check, ChevronsUpDown } from "lucide-react"
@@ -104,6 +105,11 @@ export const FIELD_GROUPS: Record<string, number> = {
   permit1_end_date: 4, permit2_end_date: 4, actual_qty_dispatch: 4,
   actual_dispatch_user: 4, extra_weight: 4,
   reason_of_difference_in_weight_if_any_speacefic: 4,
+  freight_rate_type: 4, freight_amount: 4, cd_amount: 4,
+  advance_bhada_bank: 4, advance_bhada_diesel_advance: 4, advance_bhada_cash: 4,
+  plan_vehicle_registration_no: 4, plan_vehicle_transporter_name: 4, plan_vehicle_driver_name: 4,
+  plan_vehicle_freight_rate_type: 4, plan_vehicle_freight_amount: 4, plan_vehicle_cd_amount: 4, plan_vehicle_final_rate: 4,
+  plan_vehicle_advance_bank: 4, plan_vehicle_advance_diesel: 4, plan_vehicle_advance_cash: 4,
 
   // Level 5: Security Approval (Stage 8)
   bilty_no: 5, bilty_image: 5, vehicle_image_attachemrnt: 5, security_guard_status: 5,
@@ -198,6 +204,22 @@ export const FIELD_LABELS: Record<string, string> = {
   order_punch_user: "Order Punch Doer",
   pre_approval_user: "Pre-Approval Doer",
   order_approval_user: "Approval Doer",
+  freight_rate_type: "Freight Rate Type",
+  freight_amount: "Fixed Bhada / Bhada Rate (Per MT)",
+  cd_amount: "CD Amount",
+  advance_bhada_bank: "Advance Bhada - Bank",
+  advance_bhada_diesel_advance: "Advance Bhada - Diesel",
+  advance_bhada_cash: "Advance Bhada - Cash",
+  plan_vehicle_registration_no: "Planned Vehicle No.",
+  plan_vehicle_transporter_name: "Planned Transporter",
+  plan_vehicle_driver_name: "Planned Driver",
+  plan_vehicle_freight_rate_type: "Planned Freight Rate Type",
+  plan_vehicle_freight_amount: "Planned Fixed Bhada / Bhada Rate (Per MT)",
+  plan_vehicle_cd_amount: "Planned CD Amount",
+  plan_vehicle_final_rate: "Planned Final Rate",
+  plan_vehicle_advance_bank: "Planned Advance Bhada - Bank",
+  plan_vehicle_advance_diesel: "Planned Advance Bhada - Diesel",
+  plan_vehicle_advance_cash: "Planned Advance Bhada - Cash",
 }
 
 // Within each stage group, order fields alphabetically, except Doer (whoever
@@ -309,62 +331,91 @@ export function WorkflowStageShell({
                 variant="outline"
                 role="combobox"
                 aria-expanded={partySearchOpen}
+                onKeyDown={(e) =>
+                  handleDropdownClearKeyDown(
+                    e,
+                    Boolean(filters.partyName && filters.partyName !== "all"),
+                    () => {
+                      updateFilter("partyName", "")
+                      setPartySearchOpen(false)
+                    }
+                  )
+                }
                 className="w-full !h-8 justify-between bg-white px-2.5 text-xs font-medium border-slate-200 shadow-2xs"
               >
-                <span className="truncate">
+                <span className="min-w-0 flex-1 truncate text-left">
                   {filters.partyName === "all" || !filters.partyName
                     ? "All Parties"
                     : filters.partyName}
                 </span>
-                <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
+                <span className="flex shrink-0 items-center gap-1">
+                  {filters.partyName && filters.partyName !== "all" && (
+                    <DropdownClearButton onClear={() => updateFilter("partyName", "")} />
+                  )}
+                  <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 opacity-50" />
+                </span>
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-[300px] p-0" align="start">
-              <Command>
-                <CommandInput placeholder="Search parties..." />
-                <CommandList>
-                  <CommandEmpty>No party found.</CommandEmpty>
-                  <CommandGroup>
-                    <CommandItem
-                      value="__all__"
-                      onSelect={() => {
-                        updateFilter("partyName", "all")
-                        setPartySearchOpen(false)
-                      }}
-                    >
-                      <Check
-                        className={cn(
-                          "mr-2 h-4 w-4",
-                          filters.partyName === "all" ? "opacity-100" : "opacity-0"
-                        )}
-                      />
-                      All Parties
-                    </CommandItem>
-                    {partyNames.map((name, idx) => (
+            <PopoverContent
+              className="w-[300px] p-0"
+              align="start"
+              onKeyDown={(e) =>
+                  handleDropdownClearKeyDown(
+                    e,
+                    Boolean(filters.partyName && filters.partyName !== "all"),
+                    () => {
+                      updateFilter("partyName", "")
+                      setPartySearchOpen(false)
+                    }
+                  )
+                }
+              >
+                <Command>
+                  <CommandInput placeholder="Search parties..." />
+                  <CommandList>
+                    <CommandEmpty>No party found.</CommandEmpty>
+                    <CommandGroup>
                       <CommandItem
-                        key={`party-${idx}-${name}`}
-                        value={name}
-                        onSelect={(currentValue) => {
-                          updateFilter("partyName", currentValue === filters.partyName ? "" : currentValue)
+                        value="__all__"
+                        onSelect={() => {
+                          updateFilter("partyName", "all")
                           setPartySearchOpen(false)
                         }}
                       >
                         <Check
                           className={cn(
                             "mr-2 h-4 w-4",
-                            filters.partyName === name ? "opacity-100" : "opacity-0"
+                            filters.partyName === "all" ? "opacity-100" : "opacity-0"
                           )}
                         />
-                        {name}
+                        All Parties
                       </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </CommandList>
-              </Command>
-            </PopoverContent>
+                      {partyNames.map((name, idx) => (
+                        <CommandItem
+                          key={`party-${idx}-${name}`}
+                          value={name}
+                          onSelect={(currentValue) => {
+                            updateFilter("partyName", currentValue === filters.partyName ? "" : currentValue)
+                            setPartySearchOpen(false)
+                          }}
+                        >
+                          <Check
+                            className={cn(
+                              "mr-2 h-4 w-4",
+                              filters.partyName === name ? "opacity-100" : "opacity-0"
+                            )}
+                          />
+                          {name}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
           </Popover>
         ) : (
           <AsyncCombobox
+            clearable={Boolean(filters.partyName && filters.partyName !== "all")}
             placeholder="Select Party Name"
             searchPlaceholder="Search parties..."
             value={filters.partyName}
@@ -427,7 +478,7 @@ export function WorkflowStageShell({
             {showStatusFilter && (
               <div className="space-y-1">
                 <Label className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Status</Label>
-                <Select value={filters.status} onValueChange={(val) => updateFilter("status", val)}>
+                <Select clearable={Boolean(filters.status && filters.status !== "all")} value={filters.status} onValueChange={(val) => updateFilter("status", val)}>
                   <SelectTrigger className="!h-8 w-full border-slate-200 bg-white px-2.5 py-0 text-xs">
                     <SelectValue placeholder="All Status" />
                   </SelectTrigger>
@@ -510,60 +561,60 @@ export function WorkflowStageShell({
     <SidebarInset>
       <div className="p-3 sm:px-6 sm:py-3 space-y-2 sm:space-y-3 w-full">
         <ShellFiltersContext.Provider value={{ claimedBy, claim, release, node: filterControls, actionsEl, setActionsEl }}>
-        <Tabs
-          value={tab}
-          className="w-full"
-          onValueChange={(val) => patchView({ tab: val as "pending" | "history" })}
-        >
-        <div className="flex justify-between items-center">
-          <div className="flex items-center gap-3">
-            <SidebarTrigger className="-ml-1" />
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{title}</h1>
-              <p className="text-xs sm:text-sm text-muted-foreground">{description}</p>
+          <Tabs
+            value={tab}
+            className="w-full"
+            onValueChange={(val) => patchView({ tab: val as "pending" | "history" })}
+          >
+            <div className="flex justify-between items-center">
+              <div className="flex items-center gap-3">
+                <SidebarTrigger className="-ml-1" />
+                <div>
+                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{title}</h1>
+                  <p className="text-xs sm:text-sm text-muted-foreground">{description}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                {headerActions}
+                <TabsList className="grid w-[260px] grid-cols-2 bg-muted/50 p-1 rounded-lg h-9">
+                  <TabsTrigger value="pending" className="rounded-md text-xs py-1">
+                    Pending Tasks
+                  </TabsTrigger>
+                  <TabsTrigger value="history" className="rounded-md text-xs py-1">
+                    Stage History
+                  </TabsTrigger>
+                </TabsList>
+                <Badge variant="outline" className="px-3 py-1 text-xs bg-primary/5 text-primary border-primary/20">
+                  {pendingCount} Pending Items
+                </Badge>
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-3">
-          {headerActions}
-          <TabsList className="grid w-[260px] grid-cols-2 bg-muted/50 p-1 rounded-lg h-9">
-            <TabsTrigger value="pending" className="rounded-md text-xs py-1">
-              Pending Tasks
-            </TabsTrigger>
-            <TabsTrigger value="history" className="rounded-md text-xs py-1">
-              Stage History
-            </TabsTrigger>
-          </TabsList>
-          <Badge variant="outline" className="px-3 py-1 text-xs bg-primary/5 text-primary border-primary/20">
-            {pendingCount} Pending Items
-          </Badge>
-          </div>
-        </div>
 
 
-          {!claimedBy && (
-            <div className="mb-3 flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-xl border border-slate-200 bg-slate-100/80 px-4 py-3 text-xs shadow-xs">
-              {filterControls}
-            </div>
-          )}
-
-          <TabsContent value="pending" className="space-y-2">
-            {children}
-          </TabsContent>
-
-          <TabsContent value="history">
-            {historyContent ? (
-              <div className="mt-4">{historyContent}</div>
-            ) : (
-              <Card className="border-none shadow-sm overflow-hidden">
-                {isHistoryLoading ? (
-                  <div className="p-8 text-center text-muted-foreground">Loading history…</div>
-                ) : (
-                  <div className="p-8 text-center text-muted-foreground">No history records found.</div>
-                )}
-              </Card>
+            {!claimedBy && (
+              <div className="mb-3 flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-xl border border-slate-200 bg-slate-100/80 px-4 py-3 text-xs shadow-xs">
+                {filterControls}
+              </div>
             )}
-          </TabsContent>
-        </Tabs>
+
+            <TabsContent value="pending" className="space-y-2">
+              {children}
+            </TabsContent>
+
+            <TabsContent value="history">
+              {historyContent ? (
+                <div className="mt-4">{historyContent}</div>
+              ) : (
+                <Card className="border-none shadow-sm overflow-hidden">
+                  {isHistoryLoading ? (
+                    <div className="p-8 text-center text-muted-foreground">Loading history…</div>
+                  ) : (
+                    <div className="p-8 text-center text-muted-foreground">No history records found.</div>
+                  )}
+                </Card>
+              )}
+            </TabsContent>
+          </Tabs>
         </ShellFiltersContext.Provider>
       </div>
     </SidebarInset>

@@ -301,7 +301,7 @@ export default function InventoryPage() {
         {/* Depot filter */}
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-slate-500 whitespace-nowrap">Depo</span>
-          <Select value={selectedDepo} onValueChange={handleDepoChange} disabled={skuWiseMode}>
+          <Select clearable={false} value={selectedDepo} onValueChange={handleDepoChange} disabled={skuWiseMode}>
             <SelectTrigger className="h-9 w-48 text-sm">
               <SelectValue placeholder="All Depots" />
             </SelectTrigger>
@@ -317,7 +317,7 @@ export default function InventoryPage() {
         {/* Product filter */}
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-slate-500 whitespace-nowrap">Product</span>
-          <Select value={selectedProduct} onValueChange={handleProductChange} disabled={skuWiseMode}>
+          <Select clearable={false} value={selectedProduct} onValueChange={handleProductChange} disabled={skuWiseMode}>
             <SelectTrigger className="h-9 w-56 text-sm">
               <SelectValue placeholder="All Products" />
             </SelectTrigger>

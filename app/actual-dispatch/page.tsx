@@ -4,6 +4,7 @@ import React, { useEffect, useState, useMemo, useCallback, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { Card } from "@/components/ui/card"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 import { CardContent } from "@/components/ui/card"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
 import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
@@ -24,7 +25,8 @@ import { FileUploadField } from "@/components/file-upload-field"
 import { Separator } from "@/components/ui/separator"
 import { Settings2, ChevronDown, ChevronUp, Truck, Weight, CheckCircle2, XCircle, FileText, ExternalLink, Printer, Download, ArrowUpDown, ArrowUp, ArrowDown, Info, Eye, Image as ImageIcon } from "lucide-react"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { actualDispatchApi, skuApi, orderApi, depotApi, vehicleMasterApi, transportMasterApi, driverMasterApi, draftApi, gateInApi } from "@/lib/api-service"
+import { actualDispatchApi, skuApi, orderApi, depotApi, vehicleMasterApi, transportMasterApi, driverMasterApi, draftApi, gateInApi, lookupApi } from "@/lib/api-service"
+import { resolveDriverValidUptoField, driverValidUptoLabel } from "@/lib/dropdown-masters"
 import { isStaleWriteError } from "@/lib/stale-write"
 import { generateDispatchSlipPdf } from "@/lib/dispatch-slip-pdf-lazy"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -40,6 +42,8 @@ import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
 import { fmtNum, fmtAmount, isAmountCol } from "@/lib/table-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
 import { getOriginalImageUrl } from "@/lib/original-image-url"
+import { calculateFreightFinalRate, calculateTotalBhada } from "@/lib/freight-calc"
+import { extractErrorMessage, formatBatchFailureMessage } from "@/lib/error-message"
 
 function formatDate(dateStr: string) {
   if (!dateStr) return "—";
@@ -140,6 +144,8 @@ function groupOrdersByBaseDo(orders: any[], depoFilter: string): any[] {
         plan_vehicle_driver_name: order.plan_vehicle_driver_name ?? internalOrder.plan_vehicle_driver_name ?? null,
         plan_vehicle_freight_rate_type: order.plan_vehicle_freight_rate_type ?? internalOrder.plan_vehicle_freight_rate_type ?? null,
         plan_vehicle_freight_amount: order.plan_vehicle_freight_amount ?? internalOrder.plan_vehicle_freight_amount ?? null,
+        plan_vehicle_cd_amount: order.plan_vehicle_cd_amount ?? internalOrder.plan_vehicle_cd_amount ?? null,
+        plan_vehicle_final_rate: order.plan_vehicle_final_rate ?? internalOrder.plan_vehicle_final_rate ?? null,
         plan_vehicle_advance_bank: order.plan_vehicle_advance_bank ?? internalOrder.plan_vehicle_advance_bank ?? null,
         plan_vehicle_advance_diesel: order.plan_vehicle_advance_diesel ?? internalOrder.plan_vehicle_advance_diesel ?? null,
         plan_vehicle_advance_cash: order.plan_vehicle_advance_cash ?? internalOrder.plan_vehicle_advance_cash ?? null,
@@ -252,11 +258,8 @@ export default function ActualDispatchPage() {
     if (!isDialogOpen) return
     const opened = new Date()
     formOpenedAtRef.current = opened.getTime()
-    setNowTick(opened.getTime())
     setDocRefDate(localDateStr(opened))
     setDispatchTime(localTimeStr(opened))
-    const t = setInterval(() => setNowTick(Date.now()), 1000)
-    return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDialogOpen])
   const [isGateInPopupOpen, setIsGateInPopupOpen] = useState(false)
@@ -311,23 +314,14 @@ export default function ActualDispatchPage() {
       .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }))
   ), [driverMaster])
 
-  // TEMP: manual override for the Actual Dispatch Date while historical dates get
-  // backfilled — remove this and docRefDate once no longer needed.
-  const [docRefDate, setDocRefDate] = useState<string>(() => new Date().toISOString().split("T")[0])
-
-  // Actual Dispatch Date & Time: the date (docRefDate) plus this time. A fresh form starts at "now".
   const localDateStr = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
   const localTimeStr = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
+  // User-selectable Actual Dispatch Date ("YYYY-MM-DD", defaults to today's local calendar date).
+  const [docRefDate, setDocRefDate] = useState<string>(() => localDateStr(new Date()))
   const [dispatchTime, setDispatchTime] = useState<string>(() => localTimeStr(new Date()))
   // When the form was opened + a live clock. Actual Dispatch Date & Time shows "now" and is stamped at
   // Confirm; Actual Completion is how long the user has taken since opening the form.
   const formOpenedAtRef = useRef<number>(Date.now())
-  const [nowTick, setNowTick] = useState<number>(() => Date.now())
-  const fmtDuration = (ms: number) => {
-    const total = Math.max(0, Math.floor(ms / 1000))
-    const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), sec = total % 60
-    return h > 0 ? `${h} hr ${m} min ${sec} sec` : m > 0 ? `${m} min ${sec} sec` : `${sec} sec`
-  }
 
   // Read-only reference to the vehicle/transporter/freight already confirmed at
   // Plan Vehicle (Stage 5) — Actual Dispatch no longer re-collects or re-validates
@@ -342,8 +336,37 @@ export default function ActualDispatchPage() {
       driverName: g.plan_vehicle_driver_name || null,
       freightRateType: g.plan_vehicle_freight_rate_type || null,
       freightAmount: g.plan_vehicle_freight_amount ?? null,
+      cdAmount: g.plan_vehicle_cd_amount ?? null,
+      plannedFinalRate: g.plan_vehicle_final_rate ?? null,
     };
   }, [selectedGroups]);
+
+  const rstNetWeightKg = useMemo(() => {
+    const gross = parseFloat(loadData.grossWeight)
+    const tare = parseFloat(loadData.tareWeight)
+    if (loadData.grossWeight === "" || loadData.tareWeight === "" || isNaN(gross) || isNaN(tare)) return 0
+    return Math.max(0, gross - tare)
+  }, [loadData.grossWeight, loadData.tareWeight])
+
+  const computedActualFinalRate = useMemo(
+    () =>
+      calculateFreightFinalRate({
+        freightRateType: planVehicleInfo.freightRateType,
+        freightAmount: planVehicleInfo.freightAmount,
+        cdAmount: planVehicleInfo.cdAmount,
+      }),
+    [planVehicleInfo.freightRateType, planVehicleInfo.freightAmount, planVehicleInfo.cdAmount]
+  )
+
+  const computedActualTotalBhada = useMemo(
+    () =>
+      calculateTotalBhada({
+        freightRateType: planVehicleInfo.freightRateType,
+        finalRate: computedActualFinalRate || planVehicleInfo.plannedFinalRate,
+        weightKg: rstNetWeightKg,
+      }),
+    [planVehicleInfo.freightRateType, computedActualFinalRate, planVehicleInfo.plannedFinalRate, rstNetWeightKg]
+  )
 
   // Vehicle master record for the registration confirmed at Plan Vehicle. The Vehicle Setup
   // card below shows its details and (read-only) digital documents straight from master.
@@ -353,6 +376,14 @@ export default function ActualDispatchPage() {
   }, [vehicleMaster, planVehicleInfo.registrationNo]);
 
   const planVehicleType = planVehicleRecord?.vehicle_type || "";
+
+  const { data: vehicleTypeLookups = [] } = useQuery({
+    queryKey: ["small-masters", "vehicle_type"],
+    queryFn: async () => {
+      const res = await lookupApi.getAll('vehicle_type', { all: "true" })
+      return res.success ? (res.data?.items || []) : []
+    },
+  })
 
   const vehicleOptions = useMemo(() => (
     vehicleMaster
@@ -366,7 +397,7 @@ export default function ActualDispatchPage() {
     const v: any = planVehicleRecord || {};
     const toDate = (d: any) => (d ? new Date(d).toISOString().split('T')[0] : "");
     const isLifetimeTax = !!(v.life_time_tax || v.life_time_tax_image);
-    const isElectric = v.fuel_type === 'Electrical';
+    const isElectric = String(v.fuel_type || '').trim().toLowerCase().startsWith('electric');
     const gvwOk = Number(v.gvw) > 3000;
     const gvwNote = gvwOk ? '' : '(Disabled: GVW must be > 3000 KGS)';
     return [
@@ -1043,9 +1074,8 @@ export default function ActualDispatchPage() {
       // possibly stale saved draft.
       const { drivers: freshDrivers } = await fetchMasterData();
 
-      // TEMP: reset the manual expiry-check reference date to today on every
-      // dialog open, so a backdated value doesn't leak into an unrelated dispatch.
-      setDocRefDate(new Date().toISOString().split("T")[0])
+      // Default Actual Dispatch Date to today's local date on each dialog open (draft restore overrides if present).
+      setDocRefDate(localDateStr(new Date()))
 
       setSelectedGroups(targetGroups)
       // Default: Select ALL products in all selected groups
@@ -1433,10 +1463,11 @@ export default function ActualDispatchPage() {
       if (allSuccess) {
         toast({ title: "Draft Saved", description: "Your progress has been saved. You can resume later." });
       } else {
-        toast({ title: "Save Failed", description: "Could not save draft.", variant: "destructive" });
+        const reason = results.find((r: any) => !r.success)?.message;
+        toast({ title: "Save Failed", description: reason || "Could not save draft.", variant: "destructive" });
       }
     } catch (error: any) {
-      toast({ title: "Save Failed", description: error?.message || "Could not save draft.", variant: "destructive" });
+      toast({ title: "Save Failed", description: extractErrorMessage(error, "Could not save draft."), variant: "destructive" });
     } finally {
       setIsSavingDraft(false);
     }
@@ -1511,6 +1542,9 @@ export default function ActualDispatchPage() {
       if (loadData.checkStatus === "Reject" && !loadData.reason.trim()) {
         validationErrors.push("Weight Difference Reason is required for load rejection");
       }
+      if (!docRefDate) {
+        validationErrors.push("Actual Dispatch Date is required");
+      }
     }
 
     if (validationErrors.length > 0) {
@@ -1564,12 +1598,9 @@ export default function ActualDispatchPage() {
           const payload = {
             actualQtyDispatch: numOrUndef(confirmedQty ?? item.qtyToDispatch),
             actualQty: numOrUndef(loadData.actualQty) ?? numOrUndef(confirmedQty),
-            // Manually-entered Actual Dispatch Date (docRefDate, "YYYY-MM-DD").
-            // Persisted as the source-of-truth dispatch date. Temporary until
-            // historical dates are fully backfilled.
+            // Option 1: keep exact server submission timestamp (actualDispatchAt) for TAT & Time Delayed,
+            // while sending actualDispatchDate (and X-Stage-Date via StageTimestampBar) + formOpenedAt separately.
             actualDispatchDate: docRefDate || null,
-            // When the dispatch actually happened: the moment of confirming. Plus when the form was
-            // opened, so the server can record how long the user took.
             actualDispatchAt: new Date().toISOString(),
             formOpenedAt: new Date(formOpenedAtRef.current).toISOString(),
 
@@ -1594,9 +1625,13 @@ export default function ActualDispatchPage() {
 
             reasonOfWeightDifference: loadData.reason || undefined,
 
-            // Freight Rate Type/Amount are read-only reference at this stage —
-            // omitted so this sparse patch leaves Plan Vehicle's values in place.
+            // Freight Rate Type/Amount/CD stay read-only from Plan Vehicle, while Final Rate
+            // is recomputed from RST net weight (Gross - Tare) when Rate Type is Bhada Rate.
             // The 3 advance amounts stay editable and are always sent.
+            freightRateType: planVehicleInfo.freightRateType || undefined,
+            freightAmount: numOrUndef(planVehicleInfo.freightAmount),
+            cdAmount: numOrUndef(planVehicleInfo.cdAmount),
+            finalRate: numOrUndef(computedActualFinalRate || planVehicleInfo.plannedFinalRate),
             advanceBhadaBank: numOrUndef(loadData.cash_bank),
             advanceBhadaDieselAdvance: numOrUndef(loadData.diesel_advance),
             advanceBhadaCash: numOrUndef(loadData.bhada),
@@ -1613,9 +1648,9 @@ export default function ActualDispatchPage() {
           console.error('[SUBMISSION ERROR] Details:', {
             dsrNumber,
             error: error,
-            message: error?.message || (error?.response?.data?.message) || 'Unknown error'
+            message: extractErrorMessage(error, 'Unknown error')
           });
-          failedDispatches.push({ item, error: error?.message || 'Unknown error', code: error?.code });
+          failedDispatches.push({ item, error: extractErrorMessage(error, 'Unknown error'), code: error?.code });
         }
       }
 
@@ -1684,15 +1719,15 @@ export default function ActualDispatchPage() {
 
       if (otherFailures.length > 0) {
         toast({
-          title: "Partial Success",
-          description: `${otherFailures.length} item(s) failed during one of the stages.`,
+          title: successfulDispatches.length > 0 ? "Partial Success" : "Dispatch Failed",
+          description: formatBatchFailureMessage(otherFailures.length, "item(s)", otherFailures.map((f: any) => f.error)),
           variant: "destructive",
         })
       }
     } catch (error: any) {
       toast({
         title: "Error",
-        description: error?.message || "An unexpected error occurred",
+        description: extractErrorMessage(error, "An unexpected error occurred"),
         variant: "destructive",
       });
     } finally {
@@ -2232,27 +2267,7 @@ export default function ActualDispatchPage() {
               </button>
             </div>
 
-            {/* Actual Dispatch Date & Time (when the user dispatched) / Actual Completion (time the user took) */}
-            <div className="flex flex-wrap items-center justify-end gap-x-6 gap-y-2 mb-4">
-              <div className="flex items-center gap-2">
-                <Label className="text-[9px] font-black uppercase text-slate-400 tracking-widest leading-none whitespace-nowrap">Actual Dispatch Date &amp; Time</Label>
-                <Input
-                  readOnly
-                  className="h-8 w-[170px] text-[11px] border-slate-200 rounded-lg px-2 font-bold bg-slate-50 text-slate-600 tabular-nums"
-                  title="Set automatically at the moment you confirm the dispatch"
-                  value={new Date(nowTick).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", "")}
-                />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="text-[9px] font-black uppercase text-slate-400 tracking-widest leading-none whitespace-nowrap">Actual Completion (Time Taken)</Label>
-                <Input
-                  readOnly
-                  className="h-8 w-[150px] text-[11px] border-slate-200 rounded-lg px-2 font-bold bg-slate-50 text-slate-600 tabular-nums"
-                  title="How long you have taken since opening this form; fixed when you confirm"
-                  value={fmtDuration(nowTick - formOpenedAtRef.current)}
-                />
-              </div>
-            </div>
+            <StageTimestampBar label="Actual Dispatch" dateValue={docRefDate} onDateChange={setDocRefDate} />
 
             {/* Gate-In Images Popup */}
             {isGateInPopupOpen && gateInData && (
@@ -2855,15 +2870,19 @@ export default function ActualDispatchPage() {
                             <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Valid Upto</p>
                             <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{formatDate(driverData.valid_upto) || '---'}</p>
                           </div>
-                          {/* Trans Valid Upto for Truck/Tanker/Pickup/Hiva/Trailer, LMV Valid Upto otherwise (review Section 10) */}
-                          <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                            <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">
-                              {['Truck', 'Tanker', 'Pickup', 'Hiva', 'Trailer'].includes(planVehicleType) ? 'Trans Valid Upto' : 'LMV Valid Upto'}
-                            </p>
-                            <p className="text-[11px] font-black text-slate-700 uppercase leading-none">
-                              {formatDate(['Truck', 'Tanker', 'Pickup', 'Hiva', 'Trailer'].includes(planVehicleType) ? driverData.trans_valid_upto : driverData.lmv_valid_upto) || '---'}
-                            </p>
-                          </div>
+                          {(() => {
+                            const validField = resolveDriverValidUptoField(planVehicleType, vehicleTypeLookups)
+                            return (
+                              <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
+                                <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">
+                                  {driverValidUptoLabel(validField)}
+                                </p>
+                                <p className="text-[11px] font-black text-slate-700 uppercase leading-none">
+                                  {formatDate(driverData[validField]) || '---'}
+                                </p>
+                              </div>
+                            )
+                          })()}
                           {/* Driver licence photo sits in the empty cell to the right of Trans/LMV Valid Upto */}
                           {(() => {
                             const selectedDriverObj = driverName ? driverMaster.find((d: any) => d.driver_name === driverName) : null
@@ -3080,9 +3099,9 @@ export default function ActualDispatchPage() {
 
                       {/* Freight Rate Type/Amount: read-only reference confirmed at Plan
                           Vehicle — not editable here, only the advance amounts below are. */}
-                      {planVehicleInfo.transporterName && !['Company Vehicle', 'Party Vehicle'].includes(planVehicleInfo.transporterName) && (
+                      {planVehicleInfo.transporterName && !['Company Vehicle', 'Party Vehicle', 'Attached Vehicle'].includes(planVehicleInfo.transporterName) && (
                         <div className="space-y-6 animate-in fade-in zoom-in-95 duration-300">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                             <div className="space-y-1.5">
                               <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1 italic font-serif leading-none">Freight Rate Type</Label>
                               <div className="h-10 flex items-center px-3 border-2 border-slate-200 rounded-xl font-bold bg-slate-50 text-slate-700">
@@ -3097,7 +3116,37 @@ export default function ActualDispatchPage() {
                                 {planVehicleInfo.freightAmount != null ? `₹${fmtAmount(planVehicleInfo.freightAmount)}` : '---'}
                               </div>
                             </div>
+                            <div className="space-y-1.5">
+                              <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1 italic font-serif leading-none">
+                                {planVehicleInfo.freightRateType === 'Bhada Rate' ? 'CD Amount (Per MT)' : 'CD Amount'}
+                              </Label>
+                              <div className="h-10 flex items-center px-3 border-2 border-slate-200 rounded-xl font-bold bg-slate-50 text-slate-700">
+                                {planVehicleInfo.cdAmount != null ? `₹${fmtAmount(planVehicleInfo.cdAmount)}` : '---'}
+                              </div>
+                            </div>
+                            <div className="space-y-1.5">
+                              <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1 italic font-serif leading-none">
+                                {planVehicleInfo.freightRateType === 'Bhada Rate' ? 'Final Rate (Per MT) (Auto)' : 'Final Rate (Auto)'}
+                              </Label>
+                              <div className="h-10 flex items-center px-3 border-2 border-slate-200 rounded-xl font-bold bg-slate-50 text-slate-700">
+                                {(computedActualFinalRate || planVehicleInfo.plannedFinalRate != null)
+                                  ? `₹${fmtAmount(computedActualFinalRate || planVehicleInfo.plannedFinalRate)}`
+                                  : '---'}
+                              </div>
+                            </div>
                           </div>
+                          {planVehicleInfo.freightRateType === 'Bhada Rate' && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs">
+                              <span className="font-bold text-indigo-900">
+                                Total Bhada (Final Rate Per MT × RST Net Wt / 1000)
+                              </span>
+                              <span className="font-black text-indigo-700">
+                                {computedActualTotalBhada
+                                  ? `₹${fmtAmount(computedActualTotalBhada)} (${fmtNum(rstNetWeightKg, wd)} KG)`
+                                  : 'Enter Gross & Tare Wt'}
+                              </span>
+                            </div>
+                          )}
 
                           {/* Advance Bhada Section */}
                           <div className="space-y-4 pt-4 border-t-2 border-slate-100">
@@ -3119,7 +3168,7 @@ export default function ActualDispatchPage() {
                                 />
                               </div>
                               <div className="space-y-1.5">
-                                <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Diesel Advance</Label>
+                                <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Diesel</Label>
                                 <Input
                                   type="number"
                                   step="0.01"
@@ -3130,7 +3179,7 @@ export default function ActualDispatchPage() {
                                 />
                               </div>
                               <div className="space-y-1.5">
-                                <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Cash Advance</Label>
+                                <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Cash</Label>
                                 <Input
                                   type="number"
                                   step="0.01"

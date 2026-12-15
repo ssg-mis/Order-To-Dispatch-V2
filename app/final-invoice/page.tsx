@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import * as React from "react"
 import { useState, useMemo, useCallback } from "react"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
@@ -25,6 +26,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2 } from "lucide-react"
 import { fmtNum, fmtDate, fmtAmount, isAmountCol } from "@/lib/table-format"
 import { cn } from "@/lib/utils"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 const FINAL_INVOICE_COLS: StageColDef<any>[] = [
   { id: "customer_name", label: "Customer", accessor: (r) => r.customer_name || "" },
@@ -82,7 +84,7 @@ function FinalInvoiceTable({
     (r: any) => {
       if (customerFilter !== "ALL" && (r.customer_name || "") !== customerFilter) return false
       const q = quickSearch.trim().toLowerCase()
-      if (q && ![r.customer_name, r.invoice_no, r.vehicle_no].join(" ").toLowerCase().includes(q)) return false
+      if (q && !matchesSearch([r.customer_name, r.invoice_no, r.vehicle_no].join(" "), q)) return false
       return true
     },
     [customerFilter, quickSearch]
@@ -222,7 +224,7 @@ const PAGE_SIZE = 25
 export default function FinalInvoicePage() {
   const queryClient = useQueryClient()
   const { toast } = useToast()
-  const { user } = useAuth()
+  const { user, isReadOnly } = useAuth()
 
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [selectedRow, setSelectedRow] = useState<any>(null)
@@ -276,6 +278,10 @@ export default function FinalInvoicePage() {
   const handleViewDetails = (row: any) => openDetails(row, true)
 
   const handleFileUpload = async (file: File, fileKey: string, nameKey: string) => {
+    if (isReadOnly) {
+      toast({ title: "View only", description: "View only access: files cannot be uploaded.", variant: "destructive" })
+      return
+    }
     setIsUploading(prev => ({ ...prev, [fileKey]: true }))
     try {
       const response = await orderApi.uploadFile(file)
@@ -293,6 +299,7 @@ export default function FinalInvoicePage() {
   }
 
   const handleSubmit = async () => {
+    if (isReadOnly) return
     if (!selectedRow) return
     setIsProcessing(true)
     try {
@@ -489,6 +496,8 @@ export default function FinalInvoicePage() {
               {viewOnly ? "Final Invoice Details" : "Upload Final Documents"} - {selectedRow?.invoice_no}
             </DialogTitle>
           </DialogHeader>
+          <StageTimestampBar label="Final Invoice" />
+
 
           {selectedRow && (
             <div className="space-y-6 mt-6 min-w-0">
@@ -642,7 +651,8 @@ export default function FinalInvoicePage() {
                 ...(!viewOnly ? [{
                   label: <>{isProcessing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}{isProcessing ? "Submitting..." : "Submit Documents"}</>,
                   onClick: handleSubmit,
-                  disabled: isProcessing || !formData.eInvoiceFileName || !formData.eWayBillFileName,
+                  disabled: isReadOnly || isProcessing || !formData.eInvoiceFileName || !formData.eWayBillFileName,
+                  title: isReadOnly ? "View Only Access" : undefined,
                 }] : []),
               ]}
             />

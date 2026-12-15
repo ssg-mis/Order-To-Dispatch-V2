@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils"
 import { fmtDate, fmtNum } from "@/lib/table-format"
 import { fmtWeight } from "@/lib/weight-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 const PAGE_SIZE = 25
 
@@ -368,7 +369,7 @@ export default function UnloadReturnedStockPage() {
     >
       <div className="space-y-4">
         <StageActionBar>
-          <Button onClick={openDialog} disabled={!selected || isReadOnly} className="bg-blue-600 hover:bg-blue-700">
+          <Button onClick={openDialog} disabled={!selected} className="bg-blue-600 hover:bg-blue-700">
             <PackageOpen className="mr-2 h-4 w-4" />
             Unload Returned Stock
           </Button>
@@ -415,6 +416,7 @@ export default function UnloadReturnedStockPage() {
               </DialogTitle>
               <DialogDescription className="sr-only">Confirm the returned quantity received, its condition and where the good stock is restocked</DialogDescription>
             </DialogHeader>
+            <StageTimestampBar label="Unload Returned Stock" />
 
             {selected && (
               <div className="mt-6 min-w-0 space-y-6">

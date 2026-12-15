@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import React, { useEffect, useState, useMemo, useCallback, useRef } from "react"
 import { Card, CardContent } from "@/components/ui/card"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
@@ -17,6 +18,7 @@ import { FileUploadField } from "@/components/file-upload-field"
 import { Truck, Weight, Printer, Download, ChevronLeft, ChevronRight, Calendar as CalendarIconLucide, Pencil, Plus, Search, Clock, Check, ChevronsUpDown, Loader2, Eye, ExternalLink, FileCheck, FileX, FileText, ImageIcon } from "lucide-react"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { planVehicleApi, actualDispatchApi, customerApi, skuApi, orderApi, depotApi, vehicleMasterApi, transportMasterApi, driverMasterApi, commonApi, lookupApi, stateApi } from "@/lib/api-service"
+import { resolveDriverValidUptoField, driverValidUptoLabel } from "@/lib/dropdown-masters"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { VehicleForm } from "@/components/masters/forms/VehicleForm"
@@ -39,10 +41,15 @@ import { usePersistedFilters } from "@/hooks/use-persisted-filters"
 import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
 import {
   StageListHeader, StageToolbar, StageFilterSelect, StageColumnsMenu, StageDivider,
-  StageActiveChips, StageSortIcon, type StageTotalTone, StageActionBar, StagePagination, StageDecisionFooter, StageActionFooter } from "@/components/stage-list"
+  StageActiveChips, StageSortIcon, type StageTotalTone, StageActionBar, StagePagination, StageDecisionFooter, StageActionFooter
+} from "@/components/stage-list"
 import { SortableTableHead } from "@/components/ui/sortable-table-head"
 import { fmtNum } from "@/lib/table-format"
+import { calculateFreightFinalRate, calculateTotalBhada } from "@/lib/freight-calc"
+import { extractErrorMessage, formatBatchFailureMessage } from "@/lib/error-message"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
+import { WithdrawEditButton } from "@/components/masters/PendingEditBadge"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 function formatDate(dateStr: string) {
   if (!dateStr) return "—";
@@ -145,14 +152,14 @@ function groupOrdersByBaseDo(orders: any[], depoFilter: string): any[] {
 }
 
 const PAGE_COLUMNS = [
-  { id: "partySoDate",     label: "DO Date" },
-  { id: "orderNo",         label: "DO Number" },
-  { id: "processId",       label: "Manual Sauda No." },
-  { id: "customerName",    label: "Customer Name" },
-  { id: "depoName",        label: "Depot" },
-  { id: "qtyToDispatch",   label: "Qty to Dispatch" },
-  { id: "deliveryFrom",    label: "Delivery From" },
-  { id: "status",          label: "Status" },
+  { id: "partySoDate", label: "DO Date" },
+  { id: "orderNo", label: "DO Number" },
+  { id: "processId", label: "Manual Sauda No." },
+  { id: "customerName", label: "Customer Name" },
+  { id: "depoName", label: "Depot" },
+  { id: "qtyToDispatch", label: "Qty to Dispatch" },
+  { id: "deliveryFrom", label: "Delivery From" },
+  { id: "status", label: "Status" },
 ] as const
 type PlanColId = typeof PAGE_COLUMNS[number]["id"]
 
@@ -184,8 +191,8 @@ const driverApprovalState = (d: any): DriverApprovalState =>
   (d.approval_status === 'pending' || d.approvalStatus === 'pending')
     ? 'pending'
     : Boolean(d.has_pending_edit || d.hasPendingEdit || d.pending_changes || d.pendingChanges)
-    ? 'edit_pending'
-    : 'approved'
+      ? 'edit_pending'
+      : 'approved'
 const DRIVER_BADGE_LABEL: Record<DriverApprovalState, string> = { pending: 'Pending Approval', edit_pending: 'Edit Pending', approved: 'Approved' }
 const DRIVER_BADGE_CLASS: Record<DriverApprovalState, string> = {
   pending: 'bg-amber-50 text-amber-700 border-amber-300',
@@ -455,16 +462,27 @@ export default function PlanVehiclePage() {
   const [vehicleModalForm, setVehicleModalForm] = useState<any>(initialVehicleForm)
   const [vehicleModalErrors, setVehicleModalErrors] = useState<Record<string, string>>({})
 
-  // RTO Codes for vehicle modal
+  // RTO Codes for vehicle modal (shared cache key with ReferenceDataTab)
   const { data: rtoCodeData } = useQuery({
-    queryKey: ["lookup-rto_code"],
+    queryKey: ["small-masters", "rto_code"],
     queryFn: async () => {
-      const res = await lookupApi.getAll('rto_code', { page: 1, limit: 1000, all: "true" })
+      const res = await lookupApi.getAll('rto_code', { all: "true" })
       return res.success ? (res.data.items || []).map((item: any) => ({ ...item, id: item.id ?? item.lookup_id })) : []
     },
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
   })
-  const activeRtoCodes = useMemo(() => (rtoCodeData || []).filter((r: any) => r.status === 'Active'), [rtoCodeData])
+  const activeRtoCodes = useMemo(
+    () => (rtoCodeData || []).filter((r: any) => String(r?.status || '').trim().toLowerCase() === 'active'),
+    [rtoCodeData]
+  )
+
+  const { data: vehicleTypeLookups = [] } = useQuery({
+    queryKey: ["small-masters", "vehicle_type"],
+    queryFn: async () => {
+      const res = await lookupApi.getAll('vehicle_type', { all: "true" })
+      return res.success ? (res.data?.items || []) : []
+    },
+  })
 
   // Sorted vehicle transporters for VehicleForm
   const sortedVehicleTransporters = useMemo<string[]>(() => {
@@ -476,7 +494,7 @@ export default function PlanVehiclePage() {
       a.localeCompare(b, undefined, { sensitivity: "base", numeric: true })
     )
 
-    const builtIns = ["Company Vehicle", "Party Vehicle"]
+    const builtIns = ["Company Vehicle", "Party Vehicle", "Attached Vehicle"]
     const rest = sorted.filter((n) => !builtIns.includes(n))
     return [...builtIns, ...rest]
   }, [transporterMaster])
@@ -489,9 +507,9 @@ export default function PlanVehiclePage() {
     if (vehicleSearchTerm.trim()) {
       const q = vehicleSearchTerm.trim().toLowerCase()
       list = list.filter(v =>
-        (v.registration_no || '').toLowerCase().includes(q) ||
-        (v.vehicle_type || '').toLowerCase().includes(q) ||
-        (v.transporter || '').toLowerCase().includes(q)
+        matchesSearch((v.registration_no || ''), q) ||
+        matchesSearch((v.vehicle_type || ''), q) ||
+        matchesSearch((v.transporter || ''), q)
       )
     }
     return list.sort((a, b) => (a.registration_no || '').localeCompare(b.registration_no || '', undefined, { sensitivity: 'base', numeric: true }))
@@ -529,6 +547,7 @@ export default function PlanVehiclePage() {
     const rows: { name: string; record: any | null }[] = [
       { name: "Company Vehicle", record: null },
       { name: "Party Vehicle", record: null },
+      { name: "Attached Vehicle", record: null },
       ...transporterAll
         .filter(t => t.transporter_name && (t.status === 'Active' || t.approval_status === 'pending'))
         .map(t => ({ name: t.transporter_name as string, record: t })),
@@ -1106,12 +1125,14 @@ export default function PlanVehiclePage() {
   }
 
   const selectTransporter = (v: string) => {
-    const isNormal = !['Company Vehicle', 'Party Vehicle'].includes(v);
+    const isNormal = !['Company Vehicle', 'Party Vehicle', 'Attached Vehicle'].includes(v);
     setFreightData(p => ({
       ...p,
       transporterName: v,
       freightRateType: isNormal ? p.freightRateType : "",
       freightAmount: isNormal ? p.freightAmount : "",
+      cdAmount: isNormal ? p.cdAmount : "",
+      finalRate: isNormal ? p.finalRate : "",
       cash_bank: isNormal ? p.cash_bank : "",
       diesel_advance: isNormal ? p.diesel_advance : "",
       bhada: isNormal ? p.bhada : ""
@@ -1167,6 +1188,26 @@ export default function PlanVehiclePage() {
       .filter((prod: any) => dialogSelectedProducts.includes(prod._rowKey))
       .reduce((total, prod) => total + calculateGrossWeight(prod.productName, prod.qtyToDispatch), 0)
   }, [selectedGroups, dialogSelectedProducts, skus])
+
+  const computedFinalRate = useMemo(
+    () =>
+      calculateFreightFinalRate({
+        freightRateType: freightData.freightRateType,
+        freightAmount: freightData.freightAmount,
+        cdAmount: freightData.cdAmount,
+      }),
+    [freightData.freightRateType, freightData.freightAmount, freightData.cdAmount]
+  )
+
+  const computedEstTotalBhada = useMemo(
+    () =>
+      calculateTotalBhada({
+        freightRateType: freightData.freightRateType,
+        finalRate: computedFinalRate,
+        weightKg: totalPackingWeightFromSku,
+      }),
+    [freightData.freightRateType, computedFinalRate, totalPackingWeightFromSku]
+  )
 
   // Payload limit for the overload check: passing weight = GVW - baseline tare, where the
   // baseline is the average tare recorded on this vehicle's earlier dispatches (its ULW on
@@ -1355,7 +1396,7 @@ export default function PlanVehiclePage() {
       tax_end_date: (!isLifetimeTax && selectedV.road_tax) ? new Date(selectedV.road_tax).toISOString().split('T')[0] : "",
       is_lifetime_tax: isLifetimeTax,
       fuel_type: selectedV.fuel_type || "",
-      pollution_end_date: selectedV.fuel_type === 'Electrical' ? "" : (selectedV.pollution ? new Date(selectedV.pollution).toISOString().split('T')[0] : ""),
+      pollution_end_date: String(selectedV.fuel_type || '').trim().toLowerCase().startsWith('electric') ? "" : (selectedV.pollution ? new Date(selectedV.pollution).toISOString().split('T')[0] : ""),
       permit1_end_date: selectedV.state_permit ? new Date(selectedV.state_permit).toISOString().split('T')[0] : "",
       permit2_end_date: selectedV.national_permit ? new Date(selectedV.national_permit).toISOString().split('T')[0] : "",
       fitness: selectedV.fitness_image || "",
@@ -1553,7 +1594,7 @@ export default function PlanVehiclePage() {
         advanceBhadaBank: numOrUndef(freightData.cash_bank),
         advanceBhadaDieselAdvance: numOrUndef(freightData.diesel_advance),
         advanceBhadaCash: numOrUndef(freightData.bhada),
-        finalRate: numOrUndef(freightData.finalRate),
+        finalRate: numOrUndef(computedFinalRate),
 
         userId: user?.id || null,
       };
@@ -1566,8 +1607,7 @@ export default function PlanVehiclePage() {
           successfulItems.push(item);
         } catch (error: any) {
           console.error('[PLAN VEHICLE SUBMISSION ERROR]', { dispatchId, error });
-          const fieldErrors = Array.isArray(error?.errors) ? error.errors.map((e: any) => e?.message).filter(Boolean).join('; ') : ''
-          failedItems.push({ item, error: [error?.message, fieldErrors].filter(Boolean).join(' — ') || 'Unknown error', code: error?.code });
+          failedItems.push({ item, error: extractErrorMessage(error, 'Vehicle plan failed'), code: error?.code });
         }
       }
 
@@ -1602,15 +1642,15 @@ export default function PlanVehiclePage() {
 
       if (otherFailures.length > 0) {
         toast({
-          title: "Partial Success",
-          description: `${otherFailures.length} item(s) failed to save. ${otherFailures[0]?.error || ''}`.trim(),
+          title: successfulItems.length > 0 ? "Partial Success" : "Vehicle Plan Failed",
+          description: formatBatchFailureMessage(otherFailures.length, "item(s)", otherFailures.map((f: any) => f.error)),
           variant: "destructive",
         })
       }
     } catch (error: any) {
       toast({
         title: "Error",
-        description: error?.message || "An unexpected error occurred",
+        description: extractErrorMessage(error, "An unexpected error occurred"),
         variant: "destructive",
       });
     } finally {
@@ -1656,7 +1696,7 @@ export default function PlanVehiclePage() {
           if (doc.key === 'permit2_out_state' || doc.key === 'permit2_end_date') continue;
           if ((doc.key === 'permit1' || doc.key === 'permit1_end_date') && !isPermitApplicable) continue;
           if (doc.key === 'tax_end_date' && vehicleData.is_lifetime_tax) continue;
-          if ((doc.key === 'polution' || doc.key === 'pollution_end_date') && vehicleData.fuel_type === 'Electrical') continue;
+          if ((doc.key === 'polution' || doc.key === 'pollution_end_date') && String(vehicleData.fuel_type || '').trim().toLowerCase().startsWith('electric')) continue;
 
           if (!val) {
             const message = `${doc.label} is missing for this vehicle. Please upload/fill it before confirming the vehicle plan for BANARI.`;
@@ -1888,7 +1928,7 @@ export default function PlanVehiclePage() {
           >
             Plan Vehicle ({selectedOrders.length})
           </Button>
-                </StageActionBar>
+        </StageActionBar>
 
         {availableDepots.length > 0 && (
           <div className="mt-4 mb-2">
@@ -1946,103 +1986,103 @@ export default function PlanVehiclePage() {
             />
           </StageListHeader>
           <CardContent className="p-0">
-          <div className="overflow-x-auto">
-          <Table>
-            <StageTableHeaderRows
-              columns={orderedVisibleCols.map(c => PLAN_TABLE_COLUMNS.find(t => t.id === c.id)!)}
-              table={table}
-              leading={
-                <Checkbox
-                  checked={tableRows.length > 0 && tableRows.every((row: any) => selectedOrders.includes(row._rowKey))}
-                  onCheckedChange={toggleSelectAll}
+            <div className="overflow-x-auto">
+              <Table>
+                <StageTableHeaderRows
+                  columns={orderedVisibleCols.map(c => PLAN_TABLE_COLUMNS.find(t => t.id === c.id)!)}
+                  table={table}
+                  leading={
+                    <Checkbox
+                      checked={tableRows.length > 0 && tableRows.every((row: any) => selectedOrders.includes(row._rowKey))}
+                      onCheckedChange={toggleSelectAll}
+                    />
+                  }
+                  alwaysShowTotals
+                  onReorder={handleColumnReorder}
+                  dragDisabled={!isAdmin && !isFeatureEnabled('can_reorder_columns')}
                 />
-              }
-              alwaysShowTotals
-              onReorder={handleColumnReorder}
-              dragDisabled={!isAdmin && !isFeatureEnabled('can_reorder_columns')}
-            />
-            <TableBody>
-              {isPendingLoading && pendingOrders.length === 0 ? (
-                [...Array(5)].map((_, i) => (
-                  <TableRow key={i} className="opacity-40 border-b border-slate-50">
-                    <TableCell className="text-left px-4 py-4"><div className="h-4 w-4 bg-slate-200 animate-pulse rounded" /></TableCell>
-                    {[...Array(orderedVisibleCols.length)].map((__, j) => (
-                      <TableCell key={j} className="py-4"><div className="h-3 w-16 bg-slate-200 animate-pulse rounded-full mx-auto" /></TableCell>
-                    ))}
-                  </TableRow>
-                ))
-              ) : tableRows.length > 0 ? (
-                tableRows.map((row: any) => {
-                  const rowKey = row._rowKey;
-                  const firstProd = row._allProducts?.[0] || {};
-                  return (
-                    <TableRow key={rowKey} className={selectedOrders.includes(rowKey) ? "bg-blue-50/50" : ""}>
-                      <TableCell className="text-left px-4">
-                        <Checkbox
-                          checked={selectedOrders.includes(rowKey)}
-                          onCheckedChange={() => toggleSelectOrder(rowKey)}
-                        />
+                <TableBody>
+                  {isPendingLoading && pendingOrders.length === 0 ? (
+                    [...Array(5)].map((_, i) => (
+                      <TableRow key={i} className="opacity-40 border-b border-slate-50">
+                        <TableCell className="text-left px-4 py-4"><div className="h-4 w-4 bg-slate-200 animate-pulse rounded" /></TableCell>
+                        {[...Array(orderedVisibleCols.length)].map((__, j) => (
+                          <TableCell key={j} className="py-4"><div className="h-3 w-16 bg-slate-200 animate-pulse rounded-full mx-auto" /></TableCell>
+                        ))}
+                      </TableRow>
+                    ))
+                  ) : tableRows.length > 0 ? (
+                    tableRows.map((row: any) => {
+                      const rowKey = row._rowKey;
+                      const firstProd = row._allProducts?.[0] || {};
+                      return (
+                        <TableRow key={rowKey} className={selectedOrders.includes(rowKey) ? "bg-blue-50/50" : ""}>
+                          <TableCell className="text-left px-4">
+                            <Checkbox
+                              checked={selectedOrders.includes(rowKey)}
+                              onCheckedChange={() => toggleSelectOrder(rowKey)}
+                            />
+                          </TableCell>
+                          {orderedVisibleCols.map(col => {
+                            switch (col.id) {
+                              case "partySoDate":
+                                return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600 text-right tabular-nums">{row.partySoDate || "—"}</TableCell>
+                              case "orderNo":
+                                return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-blue-700 font-bold">{row.orderNo || "—"}</TableCell>
+                              case "processId":
+                                return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600">{row.processId || "—"}</TableCell>
+                              case "customerName":
+                                return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600">{row.customerName || "—"}</TableCell>
+                              case "depoName":
+                                return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600">{row.depoName || "—"}</TableCell>
+                              case "qtyToDispatch":
+                                return (
+                                  <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600 text-right font-mono tabular-nums">
+                                    {row._productCount > 1 && <span className="mr-2 text-[10px] text-slate-400 font-sans">({row._productCount} items)</span>}
+                                    {fmtNum(row.qtyToDispatch)}
+                                  </TableCell>
+                                )
+                              case "deliveryFrom":
+                                return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600">{firstProd.deliveryFrom || "—"}</TableCell>
+                              case "status":
+                                return (
+                                  <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs">
+                                    <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-100 border-blue-200">Ready to Plan</Badge>
+                                  </TableCell>
+                                )
+                            }
+                          })}
+                        </TableRow>
+                      )
+                    })
+                  ) : displayRows.length > 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={orderedVisibleCols.length + 1} className="text-center py-12 text-muted-foreground">
+                        <p className="font-medium text-slate-500">No matching records found</p>
+                        <button onClick={clearAllFilters} className="text-xs text-blue-600 hover:underline mt-1 font-semibold">Clear Filters</button>
                       </TableCell>
-                      {orderedVisibleCols.map(col => {
-                        switch (col.id) {
-                          case "partySoDate":
-                            return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600 text-right tabular-nums">{row.partySoDate || "—"}</TableCell>
-                          case "orderNo":
-                            return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-blue-700 font-bold">{row.orderNo || "—"}</TableCell>
-                          case "processId":
-                            return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600">{row.processId || "—"}</TableCell>
-                          case "customerName":
-                            return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600">{row.customerName || "—"}</TableCell>
-                          case "depoName":
-                            return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600">{row.depoName || "—"}</TableCell>
-                          case "qtyToDispatch":
-                            return (
-                              <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600 text-right font-mono tabular-nums">
-                                {row._productCount > 1 && <span className="mr-2 text-[10px] text-slate-400 font-sans">({row._productCount} items)</span>}
-                                {fmtNum(row.qtyToDispatch)}
-                              </TableCell>
-                            )
-                          case "deliveryFrom":
-                            return <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs text-slate-600">{firstProd.deliveryFrom || "—"}</TableCell>
-                          case "status":
-                            return (
-                              <TableCell key={col.id} className="whitespace-nowrap px-4 text-xs">
-                                <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-100 border-blue-200">Ready to Plan</Badge>
-                              </TableCell>
-                            )
-                        }
-                      })}
                     </TableRow>
-                  )
-                })
-              ) : displayRows.length > 0 ? (
-                <TableRow>
-                  <TableCell colSpan={orderedVisibleCols.length + 1} className="text-center py-12 text-muted-foreground">
-                    <p className="font-medium text-slate-500">No matching records found</p>
-                    <button onClick={clearAllFilters} className="text-xs text-blue-600 hover:underline mt-1 font-semibold">Clear Filters</button>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                <TableRow>
-                  <TableCell colSpan={orderedVisibleCols.length + 1} className="text-center py-8 text-muted-foreground">
-                    No orders pending vehicle planning
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-          </div>
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={orderedVisibleCols.length + 1} className="text-center py-8 text-muted-foreground">
+                        No orders pending vehicle planning
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
 
-          <StagePagination
-            page={displayRows.length > 0 ? pendingPage : 0}
-            totalPages={pendingResult?.pagination?.totalPages || 1}
-            total={displayRows.length}
-            noun="Items"
-            onPrev={() => setPendingPage(p => Math.max(1, p - 1))}
-            onNext={() => setPendingPage(p => p + 1)}
-            prevDisabled={pendingPage === 1 || displayRows.length === 0}
-            nextDisabled={displayRows.length === 0 || pendingPage >= (pendingResult?.pagination?.totalPages || 1)}
-          />
+            <StagePagination
+              page={displayRows.length > 0 ? pendingPage : 0}
+              totalPages={pendingResult?.pagination?.totalPages || 1}
+              total={displayRows.length}
+              noun="Items"
+              onPrev={() => setPendingPage(p => Math.max(1, p - 1))}
+              onNext={() => setPendingPage(p => p + 1)}
+              prevDisabled={pendingPage === 1 || displayRows.length === 0}
+              nextDisabled={displayRows.length === 0 || pendingPage >= (pendingResult?.pagination?.totalPages || 1)}
+            />
           </CardContent>
         </Card>
       </div>
@@ -2061,6 +2101,7 @@ export default function PlanVehiclePage() {
                 Consolidate the selected DOs, assign a vehicle/transporter, and confirm to generate the Gate Pass.
               </DialogDescription>
             </DialogHeader>
+            <StageTimestampBar label="Plan Vehicle" />
 
             {selectedGroups.length > 0 && (
               <div className="space-y-8 mt-6">
@@ -2109,10 +2150,10 @@ export default function PlanVehiclePage() {
                             />
                           </TableHead>
                           <TableHead className="px-4 whitespace-nowrap">Customer / DO</TableHead>
+                          <TableHead className="px-4 whitespace-nowrap">Manual Sauda No</TableHead>
                           <TableHead className="px-4 whitespace-nowrap">Product Name</TableHead>
                           <TableHead className="px-4 whitespace-nowrap text-right min-w-[120px]">Planned Qty</TableHead>
                           <TableHead className="px-4 whitespace-nowrap">UOM</TableHead>
-                          <TableHead className="px-4 whitespace-nowrap">Delivery From</TableHead>
                           <TableHead className="px-4 whitespace-nowrap text-right min-w-[170px]">Planned Gross Wt (KG)</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -2133,10 +2174,10 @@ export default function PlanVehiclePage() {
                                   <span className="text-[10px] font-bold text-slate-700">{prod.orderNo || "—"}</span>
                                 </div>
                               </TableCell>
+                              <TableCell className="px-4 font-bold text-[11px] text-slate-800 whitespace-nowrap">{prod.manual_sauda_no || prod.manualSaudaNo || "—"}</TableCell>
                               <TableCell className="px-4 font-bold text-[11px] text-slate-900">{prod.productName || "—"}</TableCell>
                               <TableCell className="px-4 text-[11px] font-black text-right font-mono tabular-nums text-blue-700">{fmtNum(prod.qtyToDispatch)}</TableCell>
                               <TableCell className="px-4 text-[10px] font-bold uppercase text-slate-500">{prod.uom || "—"}</TableCell>
-                              <TableCell className="px-4 text-[10px] font-black uppercase text-slate-400 tracking-tighter">{prod.deliveryFrom}</TableCell>
                               <TableCell className="px-4 text-right">
                                 <span className="font-black text-sm text-purple-700 font-mono tabular-nums">{fmtNum(calculateGrossWeight(prod.productName, prod.qtyToDispatch), wd)}</span>
                               </TableCell>
@@ -2185,14 +2226,14 @@ export default function PlanVehiclePage() {
                                     (selectedVehicleObj.approval_status === 'pending' || selectedVehicleObj.approvalStatus === 'pending')
                                       ? "bg-amber-50 text-amber-700 border-amber-300"
                                       : Boolean(selectedVehicleObj.has_pending_edit || selectedVehicleObj.hasPendingEdit || selectedVehicleObj.pending_changes || selectedVehicleObj.pendingChanges)
-                                      ? "bg-blue-50 text-blue-700 border-blue-300"
-                                      : "bg-emerald-50 text-emerald-700 border-emerald-300"
+                                        ? "bg-blue-50 text-blue-700 border-blue-300"
+                                        : "bg-emerald-50 text-emerald-700 border-emerald-300"
                                   )}>
                                     {(selectedVehicleObj.approval_status === 'pending' || selectedVehicleObj.approvalStatus === 'pending')
                                       ? 'Pending Approval'
                                       : Boolean(selectedVehicleObj.has_pending_edit || selectedVehicleObj.hasPendingEdit || selectedVehicleObj.pending_changes || selectedVehicleObj.pendingChanges)
-                                      ? 'Edit Pending'
-                                      : 'Approved'}
+                                        ? 'Edit Pending'
+                                        : 'Approved'}
                                   </Badge>
                                 )}
                               </div>
@@ -2217,7 +2258,10 @@ export default function PlanVehiclePage() {
                                 type="button"
                                 variant="outline"
                                 size="sm"
+                                disabled={isReadOnly}
+                                title={isReadOnly ? "View Only Access" : "Add Vehicle"}
                                 onClick={() => {
+                                  if (isReadOnly) return
                                   setVehicleDropdownOpen(false)
                                   handleOpenAddVehicleModal()
                                 }}
@@ -2303,21 +2347,26 @@ export default function PlanVehiclePage() {
                                             </div>
                                           </div>
 
-                                          <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="sm"
-                                            title="Edit / Modify Vehicle"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setVehicleDropdownOpen(false);
-                                              handleOpenEditVehicleModal(veh);
-                                            }}
-                                            className="h-6 px-2 text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 rounded gap-1 shrink-0"
-                                          >
-                                            <Pencil className="h-3 w-3" />
-                                            <span>Edit</span>
-                                          </Button>
+                                          <div className="flex items-center gap-1.5 shrink-0">
+                                            {hasPendingEdit && !isPending && !isReadOnly && <WithdrawEditButton item={veh} master="vehicle-master" />}
+                                            <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="sm"
+                                              title={isReadOnly ? "View Only Access" : hasPendingEdit || isPending ? "Edit pending approval - this vehicle can be edited again once it is approved, rejected or withdrawn" : "Edit / Modify Vehicle"}
+                                              disabled={isReadOnly || hasPendingEdit || isPending}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                if (isReadOnly || hasPendingEdit || isPending) return;
+                                                setVehicleDropdownOpen(false);
+                                                handleOpenEditVehicleModal(veh);
+                                              }}
+                                              className="h-6 px-2 text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 rounded gap-1 shrink-0"
+                                            >
+                                              <Pencil className="h-3 w-3" />
+                                              <span>Edit</span>
+                                            </Button>
+                                          </div>
                                         </CommandItem>
                                       );
                                     })}
@@ -2376,7 +2425,10 @@ export default function PlanVehiclePage() {
                                 type="button"
                                 variant="outline"
                                 size="sm"
+                                disabled={isReadOnly}
+                                title={isReadOnly ? "View Only Access" : "Add Driver"}
                                 onClick={() => {
+                                  if (isReadOnly) return
                                   setDriverDropdownOpen(false)
                                   handleOpenAddDriverModal()
                                 }}
@@ -2387,7 +2439,7 @@ export default function PlanVehiclePage() {
                               </Button>
                             </div>
 
-                            <Command filter={(value, search) => value.toLowerCase().includes(search.trim().toLowerCase()) ? 1 : 0}>
+                            <Command filter={(value, search) => matchesSearch(value, search.trim().toLowerCase()) ? 1 : 0}>
                               <CommandInput placeholder="Search driver name, mobile, licence..." className="h-9 text-xs" />
                               <CommandList className="max-h-[280px] overflow-y-auto overscroll-contain">
                                 <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">No driver found.</CommandEmpty>
@@ -2399,6 +2451,7 @@ export default function PlanVehiclePage() {
                                       const isSelected = drv.driver_name === driverName
                                       const st = driverApprovalState(drv)
                                       const isPending = st === 'pending'
+                                      const hasPendingEdit = st === 'edit_pending'
 
                                       return (
                                         <CommandItem
@@ -2436,21 +2489,26 @@ export default function PlanVehiclePage() {
                                             </div>
                                           </div>
 
-                                          <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="sm"
-                                            title="Edit / Modify Driver"
-                                            onClick={(e) => {
-                                              e.stopPropagation()
-                                              setDriverDropdownOpen(false)
-                                              handleOpenEditDriverModal(drv)
-                                            }}
-                                            className="h-6 px-2 text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 rounded gap-1 shrink-0"
-                                          >
-                                            <Pencil className="h-3 w-3" />
-                                            <span>Edit</span>
-                                          </Button>
+                                          <div className="flex items-center gap-1.5 shrink-0">
+                                            {hasPendingEdit && !isReadOnly && <WithdrawEditButton item={drv} master="driver-master" />}
+                                            <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="sm"
+                                              title={isReadOnly ? "View Only Access" : hasPendingEdit || isPending ? "Edit pending approval - this driver can be edited again once it is approved, rejected or withdrawn" : "Edit / Modify Driver"}
+                                              disabled={isReadOnly || hasPendingEdit || isPending}
+                                              onClick={(e) => {
+                                                e.stopPropagation()
+                                                if (isReadOnly || hasPendingEdit || isPending) return
+                                                setDriverDropdownOpen(false)
+                                                handleOpenEditDriverModal(drv)
+                                              }}
+                                              className="h-6 px-2 text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 rounded gap-1 shrink-0"
+                                            >
+                                              <Pencil className="h-3 w-3" />
+                                              <span>Edit</span>
+                                            </Button>
+                                          </div>
                                         </CommandItem>
                                       )
                                     })}
@@ -2463,97 +2521,102 @@ export default function PlanVehiclePage() {
 
                       <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 lg:gap-x-4 lg:col-span-2">
                         <div className="grid grid-cols-2 gap-2">
-                        <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                          <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Type</p>
-                          <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{vehicleData.vehicle_type || '---'}</p>
-                        </div>
-                        <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                          <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">RTO</p>
-                          <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{vehicleData.rto || '---'}</p>
-                        </div>
-                        <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                          <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Pass Wt</p>
-                          <p className={cn("text-[11px] font-black uppercase leading-none", isOverloaded ? "text-red-600" : "text-primary")}>
-                            {passingWt > 0 ? passingWt.toFixed(wd) : (0).toFixed(wd)} KG
-                          </p>
-                        </div>
-                        <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                          <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">GVW</p>
-                          <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{vehicleData.gvw ? fmtNum(vehicleData.gvw, wd) : '---'} KG</p>
-                        </div>
-                        <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                          <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">ULW</p>
-                          <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{vehicleData.ulw ? fmtNum(vehicleData.ulw, wd) : '---'} KG</p>
-                        </div>
-                        <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                          <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Avg Tare Wt</p>
-                          <p className="text-[11px] font-black text-slate-700 uppercase leading-none">
-                            {vehicleTareStats && vehicleTareStats.count > 0
-                              ? <>{Number(vehicleTareStats.avgTare).toFixed(wd)} KG <span className="text-[9px] font-semibold text-slate-400 normal-case">({vehicleTareStats.count} trip{vehicleTareStats.count > 1 ? 's' : ''})</span></>
-                              : <>--- <span className="text-[9px] font-semibold text-slate-400 normal-case">{vehicleData.registration_no ? '(first trip, ULW used)' : ''}</span></>}
-                          </p>
-                        </div>
+                          <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
+                            <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Type</p>
+                            <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{vehicleData.vehicle_type || '---'}</p>
+                          </div>
+                          <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
+                            <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">RTO</p>
+                            <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{vehicleData.rto || '---'}</p>
+                          </div>
+                          <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
+                            <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Pass Wt</p>
+                            <p className={cn("text-[11px] font-black uppercase leading-none", isOverloaded ? "text-red-600" : "text-primary")}>
+                              {passingWt > 0 ? passingWt.toFixed(wd) : (0).toFixed(wd)} KG
+                            </p>
+                          </div>
+                          <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
+                            <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">GVW</p>
+                            <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{vehicleData.gvw ? fmtNum(vehicleData.gvw, wd) : '---'} KG</p>
+                          </div>
+                          <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
+                            <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">ULW</p>
+                            <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{vehicleData.ulw ? fmtNum(vehicleData.ulw, wd) : '---'} KG</p>
+                          </div>
+                          <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
+                            <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Avg Tare Wt</p>
+                            <p className="text-[11px] font-black text-slate-700 uppercase leading-none">
+                              {vehicleTareStats && vehicleTareStats.count > 0
+                                ? <>{Number(vehicleTareStats.avgTare).toFixed(wd)} KG <span className="text-[9px] font-semibold text-slate-400 normal-case">({vehicleTareStats.count} trip{vehicleTareStats.count > 1 ? 's' : ''})</span></>
+                                : <>--- <span className="text-[9px] font-semibold text-slate-400 normal-case">{vehicleData.registration_no ? '(first trip, ULW used)' : ''}</span></>}
+                            </p>
+                          </div>
                         </div>
                         <div className="space-y-2">
-                        <div className="grid grid-cols-2 gap-2">
-                        <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                          <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Contact</p>
-                          <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{driverData.contact_no || '---'}</p>
-                        </div>
-                        <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                          <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">License No</p>
-                          <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{driverData.license_no || '---'}</p>
-                        </div>
-                        <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                          <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Valid Upto</p>
-                          <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{formatDate(driverData.valid_upto) || '---'}</p>
-                        </div>
-                        <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                          <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">
-                            {['Truck', 'Tanker', 'Pickup', 'Hiva', 'Trailer'].includes(vehicleData.vehicle_type) ? 'Trans Valid Upto' : 'LMV Valid Upto'}
-                          </p>
-                          <p className="text-[11px] font-black text-slate-700 uppercase leading-none">
-                            {formatDate(['Truck', 'Tanker', 'Pickup', 'Hiva', 'Trailer'].includes(vehicleData.vehicle_type) ? driverData.trans_valid_upto : driverData.lmv_valid_upto) || '---'}
-                          </p>
-                        </div>
-                        </div>
-                        {(() => {
-                          const dlUrl: string | null = driverName ? (selectedDriverObj?.dl_upload || null) : null
-                          const dlIsPdf = !!dlUrl && dlUrl.toLowerCase().split('?')[0].endsWith('.pdf')
-                          return (
-                            <div
-                              onClick={() => dlUrl && window.open(dlUrl, "_blank")}
-                              title={dlUrl ? "Click to view Driver Licence" : undefined}
-                              className={cn(
-                                "h-[72px] bg-white border-2 rounded-xl px-3 flex items-center gap-3 shadow-sm",
-                                dlUrl ? "border-slate-100 cursor-pointer hover:border-slate-300 transition-colors" : "border-dashed border-slate-200"
-                              )}
-                            >
-                              <div className="h-12 w-16 shrink-0 rounded-md border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden">
-                                {dlUrl ? (
-                                  dlIsPdf ? (
-                                    <FileText className="h-6 w-6 text-rose-600" />
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
+                              <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Contact</p>
+                              <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{driverData.contact_no || '---'}</p>
+                            </div>
+                            <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
+                              <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">License No</p>
+                              <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{driverData.license_no || '---'}</p>
+                            </div>
+                            <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
+                              <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Valid Upto</p>
+                              <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{formatDate(driverData.valid_upto) || '---'}</p>
+                            </div>
+                            {(() => {
+                              const validField = resolveDriverValidUptoField(vehicleData.vehicle_type, vehicleTypeLookups)
+                              return (
+                                <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
+                                  <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">
+                                    {driverValidUptoLabel(validField)}
+                                  </p>
+                                  <p className="text-[11px] font-black text-slate-700 uppercase leading-none">
+                                    {formatDate(driverData[validField]) || '---'}
+                                  </p>
+                                </div>
+                              )
+                            })()}
+                          </div>
+                          {(() => {
+                            const dlUrl: string | null = driverName ? (selectedDriverObj?.dl_upload || null) : null
+                            const dlIsPdf = !!dlUrl && dlUrl.toLowerCase().split('?')[0].endsWith('.pdf')
+                            return (
+                              <div
+                                onClick={() => dlUrl && window.open(dlUrl, "_blank")}
+                                title={dlUrl ? "Click to view Driver Licence" : undefined}
+                                className={cn(
+                                  "h-[72px] bg-white border-2 rounded-xl px-3 flex items-center gap-3 shadow-sm",
+                                  dlUrl ? "border-slate-100 cursor-pointer hover:border-slate-300 transition-colors" : "border-dashed border-slate-200"
+                                )}
+                              >
+                                <div className="h-12 w-16 shrink-0 rounded-md border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden">
+                                  {dlUrl ? (
+                                    dlIsPdf ? (
+                                      <FileText className="h-6 w-6 text-rose-600" />
+                                    ) : (
+                                      <img src={dlUrl} alt="Driver Licence" className="h-full w-full object-cover" />
+                                    )
                                   ) : (
-                                    <img src={dlUrl} alt="Driver Licence" className="h-full w-full object-cover" />
-                                  )
-                                ) : (
-                                  <ImageIcon className="h-5 w-5 text-slate-300" />
+                                    <ImageIcon className="h-5 w-5 text-slate-300" />
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Driver Licence</p>
+                                  <p className="text-[11px] font-black text-slate-700 uppercase leading-none truncate">
+                                    {!driverName ? "Select driver" : dlUrl ? (dlIsPdf ? "PDF Document" : "Licence Image") : "Not Uploaded"}
+                                  </p>
+                                </div>
+                                {dlUrl && (
+                                  <span className="text-[10px] text-slate-500 flex items-center gap-1 font-medium shrink-0">
+                                    <Eye className="h-3 w-3 text-primary" /> View <ExternalLink className="h-2.5 w-2.5" />
+                                  </span>
                                 )}
                               </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Driver Licence</p>
-                                <p className="text-[11px] font-black text-slate-700 uppercase leading-none truncate">
-                                  {!driverName ? "Select driver" : dlUrl ? (dlIsPdf ? "PDF Document" : "Licence Image") : "Not Uploaded"}
-                                </p>
-                              </div>
-                              {dlUrl && (
-                                <span className="text-[10px] text-slate-500 flex items-center gap-1 font-medium shrink-0">
-                                  <Eye className="h-3 w-3 text-primary" /> View <ExternalLink className="h-2.5 w-2.5" />
-                                </span>
-                              )}
-                            </div>
-                          )
-                        })()}
+                            )
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -2572,7 +2635,7 @@ export default function PlanVehiclePage() {
                       {vehicleNumber.trim() && (
                         <div className="flex flex-wrap items-center gap-2 mb-3">
                           <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Route</span>
-                          <Select value={routeOverride} onValueChange={(v) => setRouteOverride(v as "auto" | "national" | "within")}>
+                          <Select clearable={false} value={routeOverride} onValueChange={(v) => setRouteOverride(v as "auto" | "national" | "within")}>
                             <SelectTrigger className="h-8 w-48 text-xs font-bold border-slate-200 bg-white">
                               <SelectValue />
                             </SelectTrigger>
@@ -2611,7 +2674,7 @@ export default function PlanVehiclePage() {
                             { key: 'fitness', fileKey: 'fitness_file_name', dateKey: 'fitness_end_date', label: 'Fitness', applicable: true },
                             { key: 'insurance', fileKey: 'insurance_file_name', dateKey: 'insurance_end_date', label: 'Insurance', applicable: true },
                             { key: 'tax_copy', fileKey: 'tax_file_name', dateKey: 'tax_end_date', label: 'Tax Copy', applicable: true },
-                            { key: 'polution', fileKey: 'pollution_file_name', dateKey: 'pollution_end_date', label: 'Pollution', applicable: vehicleData.fuel_type !== 'Electrical' },
+                            { key: 'polution', fileKey: 'pollution_file_name', dateKey: 'pollution_end_date', label: 'Pollution', applicable: !String(vehicleData.fuel_type || '').trim().toLowerCase().startsWith('electric') },
                             { key: 'permit1', fileKey: 'permit1_file_name', dateKey: 'permit1_end_date', label: 'State Permit', applicable: Number(vehicleData.gvw) > 3000 },
                             { key: 'permit2_out_state', fileKey: 'permit2_file_name', dateKey: 'permit2_end_date', label: 'National / Other State Permit', applicable: !routeNeedsConfirm && isInterState && Number(vehicleData.gvw) > 3000 },
                           ] as const).map(doc => {
@@ -2629,8 +2692,8 @@ export default function PlanVehiclePage() {
                                 !doc.applicable
                                   ? "opacity-45 grayscale bg-slate-50 border-slate-200"
                                   : docUrl
-                                  ? "border-slate-200 hover:border-slate-300 transition-colors"
-                                  : "border-dashed border-slate-300"
+                                    ? "border-slate-200 hover:border-slate-300 transition-colors"
+                                    : "border-dashed border-slate-300"
                               )}>
                                 {/* Header: Label + Status Badge */}
                                 <div className="flex items-center justify-between gap-1.5">
@@ -2722,9 +2785,9 @@ export default function PlanVehiclePage() {
                                     <div className={cn(
                                       "flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs border transition-colors",
                                       !dateVal ? "bg-slate-50 border-slate-200/80 text-slate-400" :
-                                      isExpired ? "bg-red-50/70 border-red-200 text-red-700" :
-                                      isExpiringSoon ? "bg-amber-50/70 border-amber-200 text-amber-700" :
-                                      "bg-slate-50 border-slate-200/80 text-slate-800"
+                                        isExpired ? "bg-red-50/70 border-red-200 text-red-700" :
+                                          isExpiringSoon ? "bg-amber-50/70 border-amber-200 text-amber-700" :
+                                            "bg-slate-50 border-slate-200/80 text-slate-800"
                                     )}>
                                       <span className="text-[10px] font-bold text-slate-500 uppercase flex items-center gap-1">
                                         <CalendarIconLucide className="h-3 w-3 text-slate-400 shrink-0" />
@@ -2826,7 +2889,10 @@ export default function PlanVehiclePage() {
                                 type="button"
                                 variant="outline"
                                 size="sm"
+                                disabled={isReadOnly}
+                                title={isReadOnly ? "View Only Access" : "Add Transporter"}
                                 onClick={() => {
+                                  if (isReadOnly) return
                                   setTransporterDropdownOpen(false)
                                   handleOpenAddTransporterModal()
                                 }}
@@ -2837,7 +2903,7 @@ export default function PlanVehiclePage() {
                               </Button>
                             </div>
 
-                            <Command filter={(value, search) => value.toLowerCase().includes(search.trim().toLowerCase()) ? 1 : 0}>
+                            <Command filter={(value, search) => matchesSearch(value, search.trim().toLowerCase()) ? 1 : 0}>
                               <CommandInput placeholder="Search by name, city, state, GST, mobile or contact person..." className="h-9 text-xs" />
                               <CommandList className="max-h-[280px] overflow-y-auto overscroll-contain">
                                 <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">No transporter found.</CommandEmpty>
@@ -2846,6 +2912,7 @@ export default function PlanVehiclePage() {
                                     const isSelected = name === freightData.transporterName
                                     const st = record ? driverApprovalState(record) : null
                                     const isPending = st === 'pending'
+                                    const hasPendingEdit = st === 'edit_pending'
 
                                     return (
                                       <CommandItem
@@ -2885,21 +2952,26 @@ export default function PlanVehiclePage() {
                                         </div>
 
                                         {record && (
-                                          <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="sm"
-                                            title="Edit / Modify Transporter"
-                                            onClick={(e) => {
-                                              e.stopPropagation()
-                                              setTransporterDropdownOpen(false)
-                                              handleOpenEditTransporterModal(record)
-                                            }}
-                                            className="h-6 px-2 text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 rounded gap-1 shrink-0"
-                                          >
-                                            <Pencil className="h-3 w-3" />
-                                            <span>Edit</span>
-                                          </Button>
+                                          <div className="flex items-center gap-1.5 shrink-0">
+                                            {hasPendingEdit && !isReadOnly && <WithdrawEditButton item={record} master="transport-master" />}
+                                            <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="sm"
+                                              title={isReadOnly ? "View Only Access" : hasPendingEdit || isPending ? "Edit pending approval - this transporter can be edited again once it is approved, rejected or withdrawn" : "Edit / Modify Transporter"}
+                                              disabled={isReadOnly || hasPendingEdit || isPending}
+                                              onClick={(e) => {
+                                                e.stopPropagation()
+                                                if (isReadOnly || hasPendingEdit || isPending) return
+                                                setTransporterDropdownOpen(false)
+                                                handleOpenEditTransporterModal(record)
+                                              }}
+                                              className="h-6 px-2 text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 rounded gap-1 shrink-0"
+                                            >
+                                              <Pencil className="h-3 w-3" />
+                                              <span>Edit</span>
+                                            </Button>
+                                          </div>
                                         )}
                                       </CommandItem>
                                     )
@@ -2925,12 +2997,12 @@ export default function PlanVehiclePage() {
                       </div>
                     </div>
 
-                    {freightData.transporterName && !['Company Vehicle', 'Party Vehicle'].includes(freightData.transporterName) && (
+                    {freightData.transporterName && !['Company Vehicle', 'Party Vehicle', 'Attached Vehicle'].includes(freightData.transporterName) && (
                       <div className="space-y-6 pt-4 border-t border-slate-200 animate-in fade-in zoom-in-95 duration-300">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                           <div className="space-y-1.5">
                             <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Freight Rate Type <span className="text-red-500">*</span></Label>
-                            <Select value={freightData.freightRateType} onValueChange={(v) => setFreightData(p => ({ ...p, freightRateType: v }))}>
+                            <Select value={freightData.freightRateType} onValueChange={(v) => setFreightData(p => ({ ...p, freightRateType: v, ...(v ? {} : { freightAmount: "" }) }))}>
                               <SelectTrigger className="h-12 data-[size=default]:h-12 w-full border-2 border-slate-200 rounded-xl font-bold bg-white">
                                 <SelectValue placeholder="Select Type" />
                               </SelectTrigger>
@@ -2955,7 +3027,9 @@ export default function PlanVehiclePage() {
                             </div>
                           )}
                           <div className="space-y-1.5">
-                            <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">CD Amount <span className="text-slate-400 font-normal normal-case">(Optional)</span></Label>
+                            <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">
+                              {freightData.freightRateType === 'Bhada Rate' ? 'CD Amount (Per MT)' : 'CD Amount'} <span className="text-slate-400 font-normal normal-case">(Optional)</span>
+                            </Label>
                             <Input
                               type="number" step="0.01"
                               className="h-12 border-2 border-slate-200 rounded-xl font-bold bg-white"
@@ -2965,14 +3039,26 @@ export default function PlanVehiclePage() {
                             />
                           </div>
                           <div className="space-y-1.5">
-                            <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Final Rate <span className="text-slate-400 font-normal normal-case">(Optional)</span></Label>
+                            <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">
+                              {freightData.freightRateType === 'Bhada Rate' ? 'Final Rate (Per MT)' : 'Final Rate'} <span className="text-slate-400 font-normal normal-case">(Auto)</span>
+                            </Label>
                             <Input
-                              type="number" step="0.01"
-                              className="h-12 border-2 border-slate-200 rounded-xl font-bold bg-white"
+                              type="number"
+                              step="0.01"
+                              readOnly
+                              tabIndex={-1}
+                              className="h-12 border-2 border-slate-200 rounded-xl font-bold bg-slate-50 text-slate-700 cursor-not-allowed"
                               placeholder="0.00"
-                              value={freightData.finalRate}
-                              onChange={(e) => setFreightData(p => ({ ...p, finalRate: e.target.value }))}
+                              value={computedFinalRate}
                             />
+                            {freightData.freightRateType === 'Bhada Rate' && (
+                              <p className="ml-1 text-[10px] font-medium text-slate-500">
+                                {computedEstTotalBhada
+                                  ? `Est. Total Bhada (Planned Wt ${fmtNum(totalPackingWeightFromSku, wd)} KG): ₹${fmtNum(Number(computedEstTotalBhada), 2)} • `
+                                  : ''}
+                                Final Total Bhada is calculated from RST Net Wt at Actual Dispatch.
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -2988,12 +3074,12 @@ export default function PlanVehiclePage() {
                                 value={freightData.cash_bank} onChange={(e) => setFreightData(p => ({ ...p, cash_bank: e.target.value }))} />
                             </div>
                             <div className="space-y-1.5">
-                              <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Diesel Advance</Label>
+                              <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Diesel</Label>
                               <Input type="number" step="0.01" className="h-12 border-2 border-slate-200 rounded-xl font-bold bg-white" placeholder="0.00"
                                 value={freightData.diesel_advance} onChange={(e) => setFreightData(p => ({ ...p, diesel_advance: e.target.value }))} />
                             </div>
                             <div className="space-y-1.5">
-                              <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Cash Advance</Label>
+                              <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Cash</Label>
                               <Input type="number" step="0.01" className="h-12 border-2 border-slate-200 rounded-xl font-bold bg-white" placeholder="0.00"
                                 value={freightData.bhada} onChange={(e) => setFreightData(p => ({ ...p, bhada: e.target.value }))} />
                             </div>

@@ -39,6 +39,7 @@ import { TransitLossModal } from "@/components/transit-loss-modal"
 import { FileText, FileDown, Users, FileSpreadsheet, CalendarDays, Boxes, Landmark } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 const API = process.env.NEXT_PUBLIC_API_URL || "/api/v1"
 
@@ -405,10 +406,14 @@ export default function ReportsPage() {
                 className="pl-8 h-9 text-sm rounded-xl border-slate-200 bg-slate-50" />
             </div>
             {/* Oil Type */}
-            <select value={filterOilType} onChange={e => setFilterOilType(e.target.value)}
-              className="h-9 px-3 text-sm rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-400/30">
-              {OIL_TYPES.map(t => <option key={t}>{t}</option>)}
-            </select>
+            <Select value={filterOilType} onValueChange={(v) => setFilterOilType(v || "All")} clearable={false}>
+              <SelectTrigger className="h-9 w-auto rounded-xl border-slate-200 bg-slate-50 px-3 text-sm font-medium text-slate-700">
+                <SelectValue placeholder="Oil type" />
+              </SelectTrigger>
+              <SelectContent>
+                {OIL_TYPES.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+              </SelectContent>
+            </Select>
             {/* SKU */}
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />

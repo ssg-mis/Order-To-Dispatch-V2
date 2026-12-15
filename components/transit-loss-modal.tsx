@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useMemo, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
@@ -60,7 +61,7 @@ export function TransitLossModal({ open, onOpenChange }: { open: boolean; onOpen
   const shownRows = useMemo(
     () => (report?.rows || []).filter((r) => LOSS_COLS.every((c) => {
       const q = (filters[c.id] || "").trim().toLowerCase()
-      return !q || c.text(r).toLowerCase().includes(q)
+      return !q || matchesSearch(c.text(r), q)
     })),
     [report, filters]
   )
