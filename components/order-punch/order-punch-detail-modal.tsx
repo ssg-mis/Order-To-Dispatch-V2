@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useState, useEffect, useCallback, useMemo } from "react"
 import { useSearchParams } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
@@ -19,6 +20,7 @@ import { RefreshCw, Settings2, Pencil, X, FileText } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/hooks/use-auth"
 import { orderApi } from "@/lib/api-service"
+import { extractErrorMessage } from "@/lib/error-message"
 import { usePersistedColumns } from "@/hooks/use-persisted-columns"
 import { useColumnOrder } from "@/hooks/use-column-order"
 import { usePersistedSort } from "@/hooks/use-persisted-sort"
@@ -64,6 +66,7 @@ function stage3Badge(status: string | null | undefined) {
     s === "Approved" ? "bg-emerald-50 text-emerald-700 border-emerald-200" :
     s === "Rejected" ? "bg-red-50 text-red-700 border-red-200" :
     s === "Required Modification" ? "bg-amber-50 text-amber-700 border-amber-200" :
+    s === "Saved" ? "bg-blue-50 text-blue-700 border-blue-200" :
     "bg-slate-50 text-slate-600 border-slate-200"
   return <Badge variant="outline" className={variant}>{s}</Badge>
 }
@@ -86,9 +89,9 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
     try {
       const res = await orderApi.getById(orderId)
       if (res.success) setOrder(res.data)
-      else toast({ title: "Not found", description: "This order could not be found.", variant: "destructive" })
-    } catch {
-      toast({ title: "Error", description: "Failed to load order details.", variant: "destructive" })
+      else toast({ title: "Not found", description: extractErrorMessage(res, "This order could not be found."), variant: "destructive" })
+    } catch (error: any) {
+      toast({ title: "Error", description: extractErrorMessage(error, "Failed to load order details."), variant: "destructive" })
     } finally {
       setIsLoading(false)
     }
@@ -121,7 +124,7 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
           ? (row.approval_status === "true" ? "Approved" : row.approval_status === "false" ? "Rejected" : row.approval_status || "Pending")
           : row[id]
         const hay = NUMBER_ITEM_COLS.has(id) ? fmtNum(raw, decOf(id)) : String(raw ?? "")
-        return hay.toLowerCase().includes(v.toLowerCase().trim())
+        return matchesSearch(hay, v.toLowerCase().trim())
       })
     )
   }, [items, columnFilters, wd])

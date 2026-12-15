@@ -1,10 +1,13 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useState, useEffect, useCallback, useMemo } from "react"
+import { useOnDataChanged } from "@/hooks/use-on-data-changed"
 import { useRouter } from "next/navigation"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
 import {
   Table,
   TableBody,
@@ -17,11 +20,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { OrderPunchForm } from "@/components/order-punch/order-punch-form"
 import { OrderPunchDetailModal } from "@/components/order-punch/order-punch-detail-modal"
 import { ModifyOrderDialog } from "@/components/order-punch/modify-order-dialog"
-import { Plus, RefreshCw, Pencil, CheckCircle2, Calendar as CalendarIconLucide } from "lucide-react"
+import { WhatsAppOrderPopup, buildOrderWhatsAppMessage } from "@/components/order-punch/whatsapp-order-popup"
+import { Plus, RefreshCw, Pencil, CheckCircle2, MessageSquare, Calendar as CalendarIconLucide } from "lucide-react"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/hooks/use-auth"
 import { orderApi } from "@/lib/api-service"
+import { extractErrorMessage } from "@/lib/error-message"
 import { usePersistedColumns } from "@/hooks/use-persisted-columns"
 import { useColumnOrder } from "@/hooks/use-column-order"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
@@ -73,9 +78,226 @@ const STAGE_COLS: StageColDef<any>[] = PAGE_COLUMNS.map((c) => ({
   accessor: (r: any) => r[c.id],
   total: NUMBER_COLS.has(c.id),
 }))
+type OrderStatusMeta = {
+  label: string
+  badgeClass: string
+  tooltip: string
+  lockReason: string
+}
+
+function getOrderStatusMeta(row: any): OrderStatusMeta {
+  const gate = String(row.gate_state || "").toLowerCase()
+  const st = String(row.stage3_status || "").toLowerCase()
+
+  if (row.is_saved || st === "saved" || gate === "saved") {
+    return {
+      label: "SAVED",
+      badgeClass: "bg-blue-100 text-blue-700 hover:bg-blue-200/80",
+      tooltip: "Saved draft in Order Punch. Edit details or confirm when ready.",
+      lockReason: "",
+    }
+  }
+  if (st === "required modification" || gate === "required_modification") {
+    return {
+      label: "MODIFICATION REQ.",
+      badgeClass: "bg-amber-100 text-amber-800 hover:bg-amber-200/80",
+      tooltip: "Returned from Stage 3 Approval for modification.",
+      lockReason: "",
+    }
+  }
+  if (gate === "rejected" || st === "rejected") {
+    return {
+      label: "REJECTED",
+      badgeClass: "bg-rose-100 text-rose-700 hover:bg-rose-200/80",
+      tooltip: "Rejected in Stage 3 (auto-hides 48h after decision).",
+      lockReason: "Rejected orders cannot be modified.",
+    }
+  }
+  if (gate === "pre_approval") {
+    return {
+      label: "IN PRE-APPROVAL",
+      badgeClass: "bg-amber-100 text-amber-700 hover:bg-amber-200/80",
+      tooltip: "Currently pending in Stage 2: Pre-Approval.",
+      lockReason: "In Pre-Approval — cannot modify until reviewed.",
+    }
+  }
+  if (gate === "in_approval") {
+    return {
+      label: "IN APPROVAL",
+      badgeClass: "bg-indigo-100 text-indigo-700 hover:bg-indigo-200/80",
+      tooltip: "Currently pending in Stage 3: Approval of Order.",
+      lockReason: "In Approval — only orders marked 'Required Modification' can be modified.",
+    }
+  }
+  if (gate === "approved" || st === "approved") {
+    return {
+      label: "APPROVED",
+      badgeClass: "bg-emerald-100 text-emerald-700 hover:bg-emerald-200/80",
+      tooltip: "Approved in Stage 3 (auto-hides 48h after decision).",
+      lockReason: "Approved orders cannot be modified.",
+    }
+  }
+  if (gate === "dispatch_planning") {
+    return {
+      label: "AT DISPATCH PLANNING",
+      badgeClass: "bg-sky-100 text-sky-700 hover:bg-sky-200/80",
+      tooltip: "Currently in Stage 4: Dispatch Planning.",
+      lockReason: "Already at Dispatch Planning — cannot modify here.",
+    }
+  }
+  if (gate === "plan_vehicle") {
+    return {
+      label: "AT PLAN VEHICLE",
+      badgeClass: "bg-sky-100 text-sky-700 hover:bg-sky-200/80",
+      tooltip: "Currently in Stage 5: Plan Vehicle.",
+      lockReason: "Already at Plan Vehicle — cannot modify here.",
+    }
+  }
+  if (gate === "gate_in") {
+    return {
+      label: "AT GATE IN",
+      badgeClass: "bg-cyan-100 text-cyan-800 hover:bg-cyan-200/80",
+      tooltip: "Vehicle planned — currently waiting at Stage 6: Gate In.",
+      lockReason: "Already at Gate In — cannot modify here.",
+    }
+  }
+  if (gate === "actual_dispatch") {
+    return {
+      label: "AT ACTUAL DISPATCH",
+      badgeClass: "bg-cyan-100 text-cyan-800 hover:bg-cyan-200/80",
+      tooltip: "Gate In done — currently in Stage 7: Actual Dispatch.",
+      lockReason: "Already at Actual Dispatch — cannot modify here.",
+    }
+  }
+  if (gate === "security_approval") {
+    return {
+      label: "AT SECURITY GUARD",
+      badgeClass: "bg-violet-100 text-violet-700 hover:bg-violet-200/80",
+      tooltip: "Currently waiting at Stage 8: Security Guard Approval.",
+      lockReason: "Already at Security Guard Approval — cannot modify here.",
+    }
+  }
+  if (gate === "make_invoice") {
+    return {
+      label: "AT MAKE INVOICE",
+      badgeClass: "bg-purple-100 text-purple-700 hover:bg-purple-200/80",
+      tooltip: "Currently waiting at Stage 9: Make Invoice (Proforma).",
+      lockReason: "Already at Make Invoice — cannot modify here.",
+    }
+  }
+  if (gate === "check_invoice") {
+    return {
+      label: "AT CHECK INVOICE",
+      badgeClass: "bg-purple-100 text-purple-700 hover:bg-purple-200/80",
+      tooltip: "Currently waiting at Stage 10: Check Invoice.",
+      lockReason: "Already at Check Invoice — cannot modify here.",
+    }
+  }
+  if (gate === "final_invoice") {
+    return {
+      label: "AT FINAL INVOICE",
+      badgeClass: "bg-fuchsia-100 text-fuchsia-700 hover:bg-fuchsia-200/80",
+      tooltip: "Currently waiting at Stage 11: Make Final Invoice.",
+      lockReason: "Already at Make Final Invoice — cannot modify here.",
+    }
+  }
+  if (gate === "gate_out") {
+    return {
+      label: "AT GATE OUT",
+      badgeClass: "bg-teal-100 text-teal-800 hover:bg-teal-200/80",
+      tooltip: "Currently waiting at Stage 12: Gate Out.",
+      lockReason: "Already at Gate Out — cannot modify here.",
+    }
+  }
+  if (gate === "reach_vehicle") {
+    return {
+      label: "AT REACH VEHICLE",
+      badgeClass: "bg-teal-100 text-teal-800 hover:bg-teal-200/80",
+      tooltip: "Gated out — currently in transit at Stage 13: Reach Vehicle.",
+      lockReason: "Already in transit (Reach Vehicle) — cannot modify here.",
+    }
+  }
+  if (gate === "unloading") {
+    return {
+      label: "AT UNLOADING",
+      badgeClass: "bg-emerald-100 text-emerald-700 hover:bg-emerald-200/80",
+      tooltip: "Vehicle reached — currently at Stage 14: Unloading.",
+      lockReason: "Already at Unloading — cannot modify here.",
+    }
+  }
+  if (gate === "damage_adjustment") {
+    return {
+      label: "AT DAMAGE ADJ.",
+      badgeClass: "bg-orange-100 text-orange-700 hover:bg-orange-200/80",
+      tooltip: "Currently at Stage 15: Damage Adjustment.",
+      lockReason: "Already at Damage Adjustment — cannot modify here.",
+    }
+  }
+  if (gate === "collection") {
+    return {
+      label: "AT COLLECTION",
+      badgeClass: "bg-emerald-100 text-emerald-800 hover:bg-emerald-200/80",
+      tooltip: "Delivered / invoiced — pending in Stage 16: Collection.",
+      lockReason: "Already at Collection — cannot modify here.",
+    }
+  }
+  if (gate === "unloaded") {
+    return {
+      label: "UNLOADED",
+      badgeClass: "bg-emerald-100 text-emerald-700 hover:bg-emerald-200/80",
+      tooltip: "Material unloaded.",
+      lockReason: "Already unloaded — cannot modify here.",
+    }
+  }
+  if (gate === "reached") {
+    return {
+      label: "REACHED (PENDING UNLOAD)",
+      badgeClass: "bg-teal-100 text-teal-700 hover:bg-teal-200/80",
+      tooltip: "Vehicle reached destination; pending unloading.",
+      lockReason: "Already reached destination — cannot modify here.",
+    }
+  }
+  if (gate === "gated_out") {
+    return {
+      label: "GATED OUT",
+      badgeClass: "bg-teal-100 text-teal-700 hover:bg-teal-200/80",
+      tooltip: "Vehicle has gated out.",
+      lockReason: "Already gated out — cannot modify here.",
+    }
+  }
+  if (gate === "in_dispatch") {
+    return {
+      label: "IN DISPATCH",
+      badgeClass: "bg-teal-100 text-teal-700 hover:bg-teal-200/80",
+      tooltip: "Order already has dispatch / gate movement entries.",
+      lockReason: "Already in Dispatch — cannot modify here.",
+    }
+  }
+  if (gate === "no_gate") {
+    return {
+      label: "UNQUEUED",
+      badgeClass: "bg-slate-100 text-slate-600 hover:bg-slate-200/80",
+      tooltip: "No Pre-Approval, Approval, or Dispatch stage entry exists for this order.",
+      lockReason: "Order is not queued in an editable stage.",
+    }
+  }
+  return {
+    label: "IN PROGRESS",
+    badgeClass: "bg-slate-100 text-slate-700 hover:bg-slate-200/80",
+    tooltip: "Order is moving through downstream workflow stages.",
+    lockReason: "Only Saved orders or orders marked 'Required Modification' can be modified.",
+  }
+}
+
 const TOTAL_TONES: Record<string, string> = { total_qty_box: "emerald", total_qty_kgs: "blue", total_order_amount: "purple" }
-const MODIFY_COL: StageColDef<any> = { id: "__modify", label: "Modify", type: "text", noFilter: true, noSort: true }
-const COL_CLASS: Record<string, string> = { ...PAGE_COL_WIDTH, __modify: "w-16" }
+const STATUS_COL: StageColDef<any> = {
+  id: "__status",
+  label: "Status",
+  type: "text",
+  accessor: (r: any) => getOrderStatusMeta(r).label,
+}
+const MODIFY_COL: StageColDef<any> = { id: "__modify", label: "Actions", type: "text", noFilter: true, noSort: true }
+const COL_CLASS: Record<string, string> = { ...PAGE_COL_WIDTH, __status: "min-w-[155px]", __modify: "w-24 text-center" }
 const TOTAL_DECIMALS: Record<string, number> = { total_qty_box: 0, total_qty_kgs: 3, total_order_amount: 2 }
 // Numeric and date columns are right aligned; everything else left.
 const RIGHT_ALIGN_COLS = new Set(["total_qty_box", "total_qty_kgs", "total_order_amount", "do_date", "actual_datetime"])
@@ -104,9 +326,53 @@ export default function OrderPunchListPage() {
   const setDepotFilter = (v: string) => patchListView({ depotFilter: v })
   const setCustomerFilter = (v: string) => patchListView({ customerFilter: v })
   const [isAddOpen, setIsAddOpen] = useState(false)
+  const [editingSavedOrder, setEditingSavedOrder] = useState<any>(null)
   const [modifyOrder, setModifyOrder] = useState<any>(null)
   const [loadingModifyId, setLoadingModifyId] = useState<number | null>(null)
   const [viewOrderId, setViewOrderId] = useState<number | null>(null)
+  const [loadingWaId, setLoadingWaId] = useState<number | null>(null)
+  const [waPopup, setWaPopup] = useState<{ open: boolean; orderNo: string; message: string }>({
+    open: false,
+    orderNo: "",
+    message: "",
+  })
+
+  // Rebuilds the WhatsApp message for an already-saved order and opens the copy popup.
+  const openWhatsAppForRow = async (orderId: number) => {
+    try {
+      setLoadingWaId(orderId)
+      const res = await orderApi.getById(orderId)
+      if (!res.success || !res.data) {
+        toast({ title: "Error", description: res.message || "Failed to load order.", variant: "destructive" })
+        return
+      }
+      const o = res.data
+      const message = buildOrderWhatsAppMessage({
+        doDate: o.party_so_date,
+        orderNo: o.order_no,
+        customerCode: o.customer_code,
+        customerName: o.customer_name,
+        city: o.customer_city,
+        stateShortName: o.customer_state_short_name,
+        depotName: o.depot_name,
+        orderThrough: o.order_through,
+        brokerName: o.broker_name,
+        salespersonName: o.salesperson_name,
+        items: (o.items || []).map((it: any) => ({
+          skuCode: it.sku_code,
+          skuName: it.sku_name,
+          qty: it.order_quantity ?? 0,
+          mainUom: it.uom || it.main_uom || "UOM",
+          rate: it.rate_of_material || it.rate_per_15kg || it.rate_per_ltr || 0,
+        })),
+      })
+      setWaPopup({ open: true, orderNo: o.order_no, message })
+    } catch (err: any) {
+      toast({ title: "Error", description: err?.message || "Failed to load order.", variant: "destructive" })
+    } finally {
+      setLoadingWaId(null)
+    }
+  }
 
   const loadList = useCallback(async () => {
     setIsLoading(true)
@@ -122,8 +388,8 @@ export default function OrderPunchListPage() {
         setTotalPages(res.data?.pagination?.totalPages || 1)
         setTotal(res.data?.pagination?.total ?? (res.data?.orders || []).length)
       }
-    } catch {
-      toast({ title: "Error", description: "Failed to load the Order Punch list.", variant: "destructive" })
+    } catch (error: any) {
+      toast({ title: "Error", description: extractErrorMessage(error, "Failed to load the Order Punch list."), variant: "destructive" })
     } finally {
       setIsLoading(false)
     }
@@ -133,6 +399,7 @@ export default function OrderPunchListPage() {
   useEffect(() => { setPage(1) }, [searchQuery, doDateFilter])
 
   useEffect(() => { loadList() }, [loadList])
+  useOnDataChanged(loadList)
 
   const uniqueDepots = useMemo(() => {
     const set = new Set<string>()
@@ -152,9 +419,9 @@ export default function OrderPunchListPage() {
       if (customerFilter !== "ALL" && r.customer_name !== customerFilter) return false
       if (searchQuery) {
         const sq = searchQuery.toLowerCase()
-        const matches = (r.order_no && String(r.order_no).toLowerCase().includes(sq)) ||
-                        (r.manual_sauda_no && String(r.manual_sauda_no).toLowerCase().includes(sq)) ||
-                        (r.customer_name && String(r.customer_name).toLowerCase().includes(sq))
+        const matches = (r.order_no && matchesSearch(String(r.order_no), sq)) ||
+                        (r.manual_sauda_no && matchesSearch(String(r.manual_sauda_no), sq)) ||
+                        (r.customer_name && matchesSearch(String(r.customer_name), sq))
         if (!matches) return false
       }
       return true
@@ -189,7 +456,11 @@ export default function OrderPunchListPage() {
       case "do_date":
         return <TableCell key={colId} className={alignClass}>{fmtDate(row.do_date)}</TableCell>
       case "order_no":
-        return <TableCell key={colId} className={cn("font-mono font-semibold text-blue-700 whitespace-nowrap", alignClass)}>{row.order_no}</TableCell>
+        return (
+          <TableCell key={colId} className={cn("font-mono font-semibold text-blue-700 whitespace-nowrap", alignClass)}>
+            {row.order_no}
+          </TableCell>
+        )
       case "manual_sauda_no":
         return <TableCell key={colId} className={cn("truncate", alignClass)}>{row.manual_sauda_no || "—"}</TableCell>
       case "customer_name":
@@ -237,15 +508,14 @@ export default function OrderPunchListPage() {
             <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
             <span className="sm:hidden ml-1">Refresh</span>
           </Button>
-          {!isReadOnly && (
-            <Button
-              className="w-full gap-2 bg-blue-600 hover:bg-blue-700 sm:w-auto"
-              onClick={() => setIsAddOpen(true)}
-            >
-              <Plus className="h-4 w-4" />
-              <span className="truncate">Add Order</span>
-            </Button>
-          )}
+          {/* Always shown: a view-only user can open the form (it is read-only - nothing can be edited or saved) */}
+          <Button
+            className="w-full gap-2 bg-blue-600 hover:bg-blue-700 sm:w-auto"
+            onClick={() => setIsAddOpen(true)}
+          >
+            <Plus className="h-4 w-4" />
+            <span className="truncate">Add Order</span>
+          </Button>
         </div>
       </div>
 
@@ -300,7 +570,7 @@ export default function OrderPunchListPage() {
             <Table className="table-auto">
               <StageTableHeaderRows
                 columns={orderedVisibleCols.map((c) => STAGE_COLS.find((s) => s.id === c.id)!)}
-                trailingColumns={[MODIFY_COL]}
+                trailingColumns={[STATUS_COL, MODIFY_COL]}
                 table={table}
                 decimals={TOTAL_DECIMALS}
                 tones={TOTAL_TONES}
@@ -312,14 +582,14 @@ export default function OrderPunchListPage() {
                 {isLoading ? (
                   [...Array(4)].map((_, i) => (
                     <TableRow key={i} className="opacity-40">
-                      {[...Array(orderedVisibleCols.length + 1)].map((__, j) => (
+                      {[...Array(orderedVisibleCols.length + 2)].map((__, j) => (
                         <TableCell key={j} className="px-4"><div className="h-4 w-full bg-slate-200 animate-pulse rounded" /></TableCell>
                       ))}
                     </TableRow>
                   ))
                 ) : rows.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={orderedVisibleCols.length + 1} className="text-center py-16 text-muted-foreground">
+                    <TableCell colSpan={orderedVisibleCols.length + 2} className="text-center py-16 text-muted-foreground">
                       <div className="flex flex-col items-center gap-2">
                         <CheckCircle2 className="h-10 w-10 text-slate-300" />
                         <p className="font-medium">No orders to show</p>
@@ -329,7 +599,7 @@ export default function OrderPunchListPage() {
                   </TableRow>
                 ) : sortedRows.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={orderedVisibleCols.length + 1} className="text-center py-12 text-muted-foreground">
+                    <TableCell colSpan={orderedVisibleCols.length + 2} className="text-center py-12 text-muted-foreground">
                       <p className="font-medium text-slate-500">No matching records found for the current filters</p>
                       <button onClick={clearAllFilters} className="text-xs text-blue-600 hover:underline mt-1 font-semibold">
                         Clear Filters
@@ -337,65 +607,115 @@ export default function OrderPunchListPage() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  sortedRows.map((row) => (
+                  sortedRows.map((row) => {
+                    const isSavedRow = Boolean(row.is_saved || row.stage3_status === "Saved")
+                    const isReqModRow = row.stage3_status === "Required Modification"
+                    const canEditRow = isSavedRow || isReqModRow
+                    const statusMeta = getOrderStatusMeta(row)
+                    const editTooltip = isReadOnly
+                      ? "View Only Access"
+                      : isSavedRow
+                      ? "Edit / Confirm saved order"
+                      : isReqModRow
+                      ? "Modify order"
+                      : statusMeta.lockReason
+
+                    return (
                     <TableRow
                       key={row.id}
-                      className="hover:bg-slate-50 cursor-pointer transition-colors"
+                      className={cn(
+                        "cursor-pointer transition-colors",
+                        isSavedRow
+                          ? "bg-blue-50/50 hover:bg-blue-50"
+                          : "hover:bg-slate-50"
+                      )}
                       onClick={() => setViewOrderId(row.id)}
                     >
                       {orderedVisibleCols.map((col) => renderCell(row, col.id))}
-                      <TableCell className="px-4 text-left" onClick={(e) => e.stopPropagation()}>
-                        <Button
-                          variant="ghost"
-                          size="icon"
+                      <TableCell className="px-4 text-left whitespace-nowrap">
+                        <Badge
+                          variant="secondary"
+                          title={statusMeta.tooltip}
                           className={cn(
-                            "h-7 w-7 transition-colors",
-                            row.stage3_status !== "Required Modification"
-                              ? "text-slate-300 hover:bg-transparent cursor-not-allowed"
-                              : "text-amber-500 hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
+                            "font-black tracking-wider text-[10px] px-2.5 py-0.5 rounded-md border-0 whitespace-nowrap",
+                            statusMeta.badgeClass
                           )}
-                          disabled={row.stage3_status !== "Required Modification" || isReadOnly || loadingModifyId === row.id}
-                          title={
-                            isReadOnly
-                              ? "View Only Access"
-                              : row.stage3_status !== "Required Modification"
-                              ? "Order must be marked 'Required Modification' at Stage 3 to edit"
-                              : "Modify order"
-                          }
-                          onClick={async (e) => {
-                            e.stopPropagation()
-                            try {
-                              setLoadingModifyId(row.id)
-                              const res = await orderApi.getById(row.id)
-                              if (res.success && res.data) {
-                                setModifyOrder(res.data)
-                              } else {
-                                toast({
-                                  title: "Error",
-                                  description: res.message || "Failed to load order details for modification.",
-                                  variant: "destructive",
-                                })
-                              }
-                            } catch (err: any) {
-                              toast({
-                                title: "Error",
-                                description: err?.message || "Failed to load order details.",
-                                variant: "destructive",
-                              })
-                            } finally {
-                              setLoadingModifyId(null)
-                            }
-                          }}
                         >
-                          {loadingModifyId === row.id ? (
-                            <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-600" />
-                          ) : (
-                            <Pencil className="h-3.5 w-3.5" />
+                          {statusMeta.label}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="px-4 text-center" onClick={(e) => e.stopPropagation()}>
+                        <div className="inline-flex items-center justify-center gap-1">
+                          {isSavedRow && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 cursor-pointer"
+                              disabled={loadingWaId === row.id}
+                              title="Copy WhatsApp message"
+                              onClick={(e) => { e.stopPropagation(); openWhatsAppForRow(row.id) }}
+                            >
+                              {loadingWaId === row.id ? (
+                                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <MessageSquare className="h-3.5 w-3.5" />
+                              )}
+                            </Button>
                           )}
-                        </Button>
+                          <span title={editTooltip} className="inline-flex">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className={cn(
+                                "h-7 w-7 transition-colors",
+                                isSavedRow
+                                  ? "text-blue-600 hover:text-blue-800 hover:bg-blue-50 cursor-pointer"
+                                  : isReqModRow
+                                  ? "text-amber-500 hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
+                                  : "text-slate-300 hover:bg-transparent cursor-not-allowed"
+                              )}
+                              disabled={!canEditRow || isReadOnly || loadingModifyId === row.id}
+                              onClick={async (e) => {
+                                e.stopPropagation()
+                                try {
+                                  setLoadingModifyId(row.id)
+                                  const res = await orderApi.getById(row.id)
+                                  if (res.success && res.data) {
+                                    if (res.data.is_saved || res.data.stage3_status === "Saved") {
+                                      setEditingSavedOrder(res.data)
+                                    } else {
+                                      setModifyOrder(res.data)
+                                    }
+                                  } else {
+                                    toast({
+                                      title: "Error",
+                                      description: res.message || "Failed to load order details for editing.",
+                                      variant: "destructive",
+                                    })
+                                  }
+                                } catch (err: any) {
+                                  toast({
+                                    title: "Error",
+                                    description: err?.message || "Failed to load order details.",
+                                    variant: "destructive",
+                                  })
+                                } finally {
+                                  setLoadingModifyId(null)
+                                }
+                              }}
+                            >
+                              {loadingModifyId === row.id ? (
+                                <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                              ) : (
+                                <Pencil className="h-3.5 w-3.5" />
+                              )}
+                            </Button>
+                          </span>
+                        </div>
                       </TableCell>
                     </TableRow>
-                  ))
+                    )
+                  })
                 )}
               </TableBody>
             </Table>
@@ -423,7 +743,24 @@ export default function OrderPunchListPage() {
           </DialogHeader>
           <OrderPunchForm
             onCancel={() => setIsAddOpen(false)}
+            onSaved={() => loadList()}
             onSuccess={() => { setIsAddOpen(false); loadList() }}
+          />
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Saved Order - opens full OrderPunchForm prefilled with the saved draft */}
+      <Dialog open={!!editingSavedOrder} onOpenChange={(open) => { if (!open) setEditingSavedOrder(null) }}>
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:!max-w-[95vw] max-h-[95dvh] overflow-y-auto p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle>Edit Saved Order — {editingSavedOrder?.order_no}</DialogTitle>
+            <DialogDescription>Update saved order details, copy the WhatsApp message, or confirm the order to move it to approval.</DialogDescription>
+          </DialogHeader>
+          <OrderPunchForm
+            initialOrder={editingSavedOrder}
+            onCancel={() => setEditingSavedOrder(null)}
+            onSaved={() => loadList()}
+            onSuccess={() => { setEditingSavedOrder(null); loadList() }}
           />
         </DialogContent>
       </Dialog>
@@ -439,6 +776,13 @@ export default function OrderPunchListPage() {
           setModifyOrder(null)
           loadList()
         }}
+      />
+
+      <WhatsAppOrderPopup
+        open={waPopup.open}
+        orderNo={waPopup.orderNo}
+        initialMessage={waPopup.message}
+        onClose={() => setWaPopup({ open: false, orderNo: "", message: "" })}
       />
 
       <OrderPunchDetailModal orderId={viewOrderId} onClose={() => setViewOrderId(null)} />

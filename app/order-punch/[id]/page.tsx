@@ -19,6 +19,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar"
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/hooks/use-auth"
 import { orderApi } from "@/lib/api-service"
+import { extractErrorMessage } from "@/lib/error-message"
 import { usePersistedColumns } from "@/hooks/use-persisted-columns"
 import { useColumnOrder } from "@/hooks/use-column-order"
 import { usePersistedSort } from "@/hooks/use-persisted-sort"
@@ -79,9 +80,9 @@ export default function OrderPunchDetailPage() {
     try {
       const res = await orderApi.getById(id)
       if (res.success) setOrder(res.data)
-      else toast({ title: "Not found", description: "This order could not be found.", variant: "destructive" })
-    } catch {
-      toast({ title: "Error", description: "Failed to load order details.", variant: "destructive" })
+      else toast({ title: "Not found", description: extractErrorMessage(res, "This order could not be found."), variant: "destructive" })
+    } catch (error: any) {
+      toast({ title: "Error", description: extractErrorMessage(error, "Failed to load order details."), variant: "destructive" })
     } finally {
       setIsLoading(false)
     }

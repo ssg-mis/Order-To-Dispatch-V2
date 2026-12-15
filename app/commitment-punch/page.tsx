@@ -1,6 +1,8 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useState, useCallback, useEffect, useMemo } from "react"
+import { useOnDataChanged } from "@/hooks/use-on-data-changed"
 import type React from "react"
 import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -31,7 +33,9 @@ import { Save, Plus, Trash2, CheckCircle2, RefreshCw, ChevronRight, CalendarIcon
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/hooks/use-auth"
+import { ViewOnlyNotice } from "@/components/view-only-notice"
 import { customerApi, commitmentPunchApi, brokerApi, salespersonApi, skuApi, depotApi, orderApi, ledgerApi, oilTagApi, lookupApi } from "@/lib/api-service"
+import { extractErrorMessage } from "@/lib/error-message"
 import { usePersistedColumns } from "@/hooks/use-persisted-columns"
 import { useColumnOrder } from "@/hooks/use-column-order"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
@@ -149,7 +153,7 @@ const fmtNum = (v: unknown, d = 4) => Number(v ?? 0).toFixed(d)
 
 export default function CommitmentPunchPage() {
   const { toast } = useToast()
-  const { user, isAdmin, isFeatureEnabled } = useAuth()
+  const { user, isAdmin, isFeatureEnabled, isReadOnly } = useAuth()
   const canSortColumns = isAdmin || isFeatureEnabled('can_sort_columns')
 
   // ── Pending table state ─────────────────────────────────────
@@ -377,7 +381,7 @@ export default function CommitmentPunchPage() {
         if (col === "raised_at" || col === "do_date" || col === "invoice_date" || col === "po_date") {
            val = val ? new Date(val).toLocaleDateString("en-GB") : ""
         }
-        return String(val || "").toLowerCase().includes(searchStr.toLowerCase())
+        return matchesSearch(String(val || ""), searchStr.toLowerCase())
       })
     })
   }, [detailsData, detailsColumnFilters, detailsRow])
@@ -396,8 +400,8 @@ export default function CommitmentPunchPage() {
         setPendingTotalPages(res.data?.pagination?.totalPages || 1)
         setPendingTotal(res.data?.pagination?.total ?? (res.data?.commitments || []).length)
       }
-    } catch {
-      toast({ title: "Error", description: "Failed to load pending commitments.", variant: "destructive" })
+    } catch (error: any) {
+      toast({ title: "Error", description: extractErrorMessage(error, "Failed to load pending commitments."), variant: "destructive" })
     } finally {
       setIsLoadingPending(false)
     }
@@ -407,6 +411,7 @@ export default function CommitmentPunchPage() {
   useEffect(() => { setPendingPage(1) }, [searchQuery, commitmentDateFilter])
 
   useEffect(() => { loadPending() }, [loadPending])
+  useOnDataChanged(loadPending)
 
   // ── Fetch commitment details for popup ─────────────────────────────────────
   const openDetails = async (row: PendingCommitment, e: React.MouseEvent, type: "raised" | "delivered" | "pending" = "raised") => {
@@ -419,8 +424,8 @@ export default function CommitmentPunchPage() {
     try {
       const res = await commitmentPunchApi.getDetails(row.id)
       if (res.success) setDetailsData(res.data)
-    } catch {
-      toast({ title: "Error", description: "Failed to load commitment details.", variant: "destructive" })
+    } catch (error: any) {
+      toast({ title: "Error", description: extractErrorMessage(error, "Failed to load commitment details."), variant: "destructive" })
     } finally {
       setIsLoadingDetails(false)
     }
@@ -767,6 +772,7 @@ export default function CommitmentPunchPage() {
   // ── Submit Add Commitment ───────────────────────────────────
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (isReadOnly) return
     const problems: string[] = []
     if (!partyName) problems.push("Customer name is required.")
     if (!commitmentDate) problems.push("Commitment date is required.")
@@ -1004,6 +1010,7 @@ export default function CommitmentPunchPage() {
 
   // ── Submit Process ──────────────────────────────────────────
   const handleProcessSubmit = async () => {
+    if (isReadOnly) return
     const problems: string[] = []
     if (!processPoNo) problems.push("PO No. is required.")
     if (!processPoDate) problems.push("PO Date is required.")
@@ -1287,7 +1294,7 @@ export default function CommitmentPunchPage() {
           case "remaining_qty": cellVal = String(row.remaining_qty ?? row.quantity ?? ""); break
           default: cellVal = String(row[colId] ?? "")
         }
-        return cellVal.toLowerCase().includes(search)
+        return matchesSearch(cellVal, search)
       })
     })
   }, [pendingList, columnFilters, selectedOilFilter, selectedCustomerFilter, selectedStatusFilter, dateFromFilter, dateToFilter])
@@ -1859,6 +1866,8 @@ export default function CommitmentPunchPage() {
             </DialogDescription>
           </DialogHeader>
 
+          {isReadOnly && <ViewOnlyNotice />}
+
           <form onSubmit={handleAddSubmit} className="space-y-5" suppressHydrationWarning>
             {/* Row 1 */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2127,7 +2136,7 @@ export default function CommitmentPunchPage() {
 
             <DialogFooter className="gap-2 sm:gap-0">
               <Button type="button" variant="outline" onClick={() => setIsAddOpen(false)} disabled={isSubmitting} className="w-full sm:w-auto">Cancel</Button>
-              <Button type="submit" disabled={isSubmitting} className="w-full gap-2 bg-blue-600 hover:bg-blue-700 min-w-[140px] sm:w-auto">
+              <Button type="submit" disabled={isReadOnly || isSubmitting} title={isReadOnly ? "View Only Access" : undefined} className="w-full gap-2 bg-blue-600 hover:bg-blue-700 min-w-[140px] sm:w-auto">
                 <Save className="h-4 w-4" />
                 {isSubmitting ? (isEditMode ? "Saving..." : "Saving...") : (isEditMode ? "Save Changes" : "Save Commitment")}
               </Button>
@@ -2154,6 +2163,8 @@ export default function CommitmentPunchPage() {
               Processing {selectedIds.size} commitment{selectedIds.size !== 1 ? "s" : ""}. Fill PO details and SKU allocation.
             </DialogDescription>
           </DialogHeader>
+
+          {isReadOnly && <ViewOnlyNotice />}
 
           {/* —— Planned Values Panel —— */}
           {processSelectedCommitment && (
@@ -2568,7 +2579,7 @@ export default function CommitmentPunchPage() {
                       <th className="w-7 text-center py-2 px-1 font-medium text-slate-500 text-xs">#</th>
                       <th className="py-2 px-2 text-left font-medium text-slate-600 text-xs text-nowrap">SKU Name *</th>
                       <th className="py-2 px-2 text-left font-medium text-slate-600 text-xs w-[110px]">Qty (Box) *</th>
-                      <th className="py-2 px-2 text-left font-medium text-slate-600 text-xs w-[130px]">Nos per Main UOM</th>
+                      <th className="py-2 px-2 text-left font-medium text-slate-600 text-xs w-[130px]">Nos per Primary UOM</th>
                       <th className="py-2 px-2 text-left font-medium text-slate-600 text-xs w-[120px]">Weight (MT)</th>
                       <th className="py-2 px-2 text-left font-medium text-slate-600 text-xs w-[130px]">Rate *</th>
                       <th className="py-2 px-2 text-left font-medium text-slate-600 text-xs w-[140px]">
@@ -2604,10 +2615,10 @@ export default function CommitmentPunchPage() {
                             <PopoverContent className="w-64 p-3 text-xs space-y-1" align="start">
                               <p className="font-bold text-slate-800">Taxable Amount Formula:</p>
                               <p className="font-mono text-blue-700 bg-blue-50 p-1.5 rounded border border-blue-100">
-                                Rate w/o GST × Qty (Box) × Nos per Main UOM
+                                Rate w/o GST × Qty (Box) × Nos per Primary UOM
                               </p>
                               <p className="text-slate-500 text-[11px] pt-1">
-                                Nos per Main UOM is fetched from the SKU master data.
+                                Nos per Primary UOM is fetched from the SKU master data.
                               </p>
                             </PopoverContent>
                           </Popover>
@@ -2762,7 +2773,7 @@ export default function CommitmentPunchPage() {
                           />
                         </div>
                         <div className="space-y-2">
-                          <Label>Nos per Main UOM</Label>
+                          <Label>Nos per Primary UOM</Label>
                           <div className="h-10 flex items-center px-3 bg-slate-50 border rounded text-sm font-mono text-slate-600">
                             {(() => {
                               const skuData = skuRegistry[row.sku];
@@ -2811,10 +2822,10 @@ export default function CommitmentPunchPage() {
                               <PopoverContent className="w-64 p-3 text-xs space-y-1" align="start">
                                 <p className="font-bold text-slate-800">Taxable Amount Formula:</p>
                                 <p className="font-mono text-blue-700 bg-blue-50 p-1.5 rounded border border-blue-100">
-                                  Rate w/o GST × Qty (Box) × Nos per Main UOM
+                                  Rate w/o GST × Qty (Box) × Nos per Primary UOM
                                 </p>
                                 <p className="text-slate-500 text-[11px] pt-1">
-                                  Nos per Main UOM is fetched from the SKU master data.
+                                  Nos per Primary UOM is fetched from the SKU master data.
                                 </p>
                               </PopoverContent>
                             </Popover>
@@ -3020,7 +3031,8 @@ export default function CommitmentPunchPage() {
             <Button variant="outline" onClick={() => setIsProcessOpen(false)} disabled={isProcessing} className="w-full sm:w-auto">Cancel</Button>
             <Button
               onClick={handleProcessSubmit}
-              disabled={isProcessing}
+              disabled={isReadOnly || isProcessing}
+              title={isReadOnly ? "View Only Access" : undefined}
               className="w-full gap-2 bg-emerald-600 hover:bg-emerald-700 min-w-[130px] sm:w-auto"
             >
               <ChevronRight className="h-4 w-4" />
@@ -3140,7 +3152,7 @@ export default function CommitmentPunchPage() {
                 <div className="hidden sm:block h-4 w-px bg-slate-200 mx-0.5" />
 
                 {/* Oil Type Filter */}
-                <Select value={detailsColumnFilters["oil_type"] || "ALL"} onValueChange={val => setDetailsColumnFilters(prev => ({...prev, "oil_type": val === "ALL" ? "" : val}))}>
+                <Select clearable={false} value={detailsColumnFilters["oil_type"] || "ALL"} onValueChange={val => setDetailsColumnFilters(prev => ({...prev, "oil_type": val === "ALL" ? "" : val}))}>
                   <SelectTrigger className="h-8 text-xs min-w-[115px] bg-white border-slate-200 shadow-2xs">
                     <SelectValue placeholder="All Oils" />
                   </SelectTrigger>
@@ -3152,7 +3164,7 @@ export default function CommitmentPunchPage() {
                   </SelectContent>
                 </Select>
 
-                <Select value={detailsColumnFilters["customer_name"] || "ALL"} onValueChange={val => setDetailsColumnFilters(prev => ({...prev, "customer_name": val === "ALL" ? "" : val}))}>
+                <Select clearable={false} value={detailsColumnFilters["customer_name"] || "ALL"} onValueChange={val => setDetailsColumnFilters(prev => ({...prev, "customer_name": val === "ALL" ? "" : val}))}>
                   <SelectTrigger className="h-8 text-xs min-w-[140px] max-w-[180px] bg-white border-slate-200 shadow-2xs truncate">
                     <SelectValue placeholder="All Customers" />
                   </SelectTrigger>
