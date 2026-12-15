@@ -373,11 +373,10 @@ export default function PriceLevelPage() {
                     <th
                       key={d.id}
                       colSpan={2}
-                      className={`border-b border-r border-slate-200 border-t-2 px-2 py-2 text-center text-xs font-bold tracking-tight ${
-                        dIdx % 2 === 0
-                          ? "border-t-blue-500 bg-blue-50/70 text-blue-900"
-                          : "border-t-indigo-400 bg-slate-100/90 text-slate-800"
-                      }`}
+                      className={`border-b border-r border-slate-200 border-t-2 px-2 py-2 text-center text-xs font-bold tracking-tight ${dIdx % 2 === 0
+                        ? "border-t-blue-500 bg-blue-50/70 text-blue-900"
+                        : "border-t-indigo-400 bg-slate-100/90 text-slate-800"
+                        }`}
                     >
                       <span className="block truncate" title={d.depot_name}>{d.depot_name}</span>
                     </th>
@@ -407,9 +406,8 @@ export default function PriceLevelPage() {
                       </td>
                       <td className={`border-b border-r border-slate-100 px-2 py-1.5 text-center group-hover:bg-blue-50/60 ${zebra}`}>
                         <span
-                          className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none ${
-                            s.status === "Active" ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80" : "bg-slate-100 text-slate-500"
-                          }`}
+                          className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none ${s.status === "Active" ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80" : "bg-slate-100 text-slate-500"
+                            }`}
                         >
                           {s.status}
                         </span>
@@ -428,9 +426,8 @@ export default function PriceLevelPage() {
                         return (
                           <FragmentCells key={d.id}>
                             <td
-                              className={`relative border-b border-r border-slate-100 p-0 ${
-                                forDirty ? "bg-amber-50/90 ring-1 ring-inset ring-amber-300" : `${zebra} group-hover:bg-blue-50/50`
-                              }`}
+                              className={`relative border-b border-r border-slate-100 p-0 ${forDirty ? "bg-amber-50/90 ring-1 ring-inset ring-amber-300" : `${zebra} group-hover:bg-blue-50/50`
+                                }`}
                             >
                               <div className="flex items-center">
                                 {forVal !== "" && (
@@ -443,9 +440,8 @@ export default function PriceLevelPage() {
                                   disabled={isReadOnly}
                                   data-cell={fieldKeyOf(s.id, d.id, "for_price")}
                                   placeholder="—"
-                                  className={`${inputBaseCls} ${
-                                    forVal !== "" ? "text-right text-slate-900" : "text-center text-slate-300 placeholder:text-slate-300"
-                                  }`}
+                                  className={`${inputBaseCls} ${forVal !== "" ? "text-right text-slate-900" : "text-center text-slate-300 placeholder:text-slate-300"
+                                    }`}
                                   value={forVal}
                                   onChange={(e) => setCell(s.id, d.id, "for_price", e.target.value)}
                                   onKeyDown={(e) => handleCellKeyDown(e, rowIdx, d.id, "for_price")}
@@ -453,9 +449,8 @@ export default function PriceLevelPage() {
                               </div>
                             </td>
                             <td
-                              className={`relative border-b border-r border-slate-200 p-0 ${
-                                exDirty ? "bg-amber-50/90 ring-1 ring-inset ring-amber-300" : `${zebra} group-hover:bg-blue-50/50`
-                              }`}
+                              className={`relative border-b border-r border-slate-200 p-0 ${exDirty ? "bg-amber-50/90 ring-1 ring-inset ring-amber-300" : `${zebra} group-hover:bg-blue-50/50`
+                                }`}
                             >
                               <div className="flex items-center">
                                 {exVal !== "" && (
@@ -468,9 +463,8 @@ export default function PriceLevelPage() {
                                   disabled={isReadOnly}
                                   data-cell={fieldKeyOf(s.id, d.id, "ex_price")}
                                   placeholder="—"
-                                  className={`${inputBaseCls} ${
-                                    exVal !== "" ? "text-right text-slate-900" : "text-center text-slate-300 placeholder:text-slate-300"
-                                  }`}
+                                  className={`${inputBaseCls} ${exVal !== "" ? "text-right text-slate-900" : "text-center text-slate-300 placeholder:text-slate-300"
+                                    }`}
                                   value={exVal}
                                   onChange={(e) => setCell(s.id, d.id, "ex_price", e.target.value)}
                                   onKeyDown={(e) => handleCellKeyDown(e, rowIdx, d.id, "ex_price")}
