@@ -2,9 +2,12 @@
 
 import React from "react"
 import { TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/components/ui/table"
+import { MasterDataTable } from "./MasterDataTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Pencil, Trash2, CheckCircle2, Eye, SortAsc, SortDesc, Check, X } from "lucide-react"
+import { Pencil, Trash2, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react"
+import { PendingEditBadge } from "@/components/masters/PendingEditBadge"
+import { PendingApprovalTable } from "@/components/masters/PendingApprovalTable"
 
 interface VehicleMasterTableProps {
   subTab: "active" | "pending"
@@ -30,11 +33,11 @@ interface VehicleMasterTableProps {
 }
 
 const SortIcon = ({ col, sort }: { col: string; sort: { col: string; dir: "asc" | "desc" } }) => {
-  if (sort.col !== col) return null
+  if (sort.col !== col) return <ArrowUpDown className="inline h-3.5 w-3.5 ml-1 text-slate-400" />
   return sort.dir === "asc" ? (
-    <SortAsc className="inline h-3.5 w-3.5 ml-1 text-primary" />
+    <ArrowUp className="inline h-3.5 w-3.5 ml-1 text-blue-600" />
   ) : (
-    <SortDesc className="inline h-3.5 w-3.5 ml-1 text-primary" />
+    <ArrowDown className="inline h-3.5 w-3.5 ml-1 text-blue-600" />
   )
 }
 
@@ -62,166 +65,22 @@ export const VehicleMasterTable: React.FC<VehicleMasterTableProps> = ({
 }) => {
   if (subTab === "pending") {
     return (
-      <div className="flex flex-col h-[600px]">
-        <div className="flex-1 overflow-auto rounded-b-2xl">
-          {pendingItems.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-full gap-3 text-slate-400">
-              <CheckCircle2 className="h-10 w-10 text-emerald-300" />
-              <p className="text-sm font-medium">No pending approvals</p>
-            </div>
-          ) : (
-            <>
-              {/* Mobile card view */}
-              <div className="md:hidden p-3 space-y-3">
-                {pendingItems.map((item) => {
-                  const isEdit = item.request_type === "edit"
-                  const submittedBy = isEdit ? item.pending_edit_by_name || item.created_by_name : item.created_by_name
-                  const submittedOn = isEdit ? item.pending_edit_at : item.created_at
-                  return (
-                    <div key={item.id} className="border border-slate-100 rounded-xl p-4 bg-white shadow-sm space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="font-semibold text-slate-800 truncate">{item.registration_no}</p>
-                          <p className="text-xs text-slate-500">{item.vehicle_master_id}</p>
-                        </div>
-                        <Badge
-                          variant="outline"
-                          className={
-                            isEdit
-                              ? "border-blue-300 text-blue-700 bg-blue-50 shrink-0"
-                              : "border-emerald-300 text-emerald-700 bg-emerald-50 shrink-0"
-                          }
-                        >
-                          {isEdit ? "Edit" : "New"}
-                        </Badge>
-                      </div>
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-500">
-                        <div className="col-span-2">
-                          <span className="font-medium text-slate-600">Type: </span>
-                          {item.vehicle_type || "—"}
-                        </div>
-                        <div className="col-span-2">
-                          <span className="font-medium text-slate-600">Transporter: </span>
-                          {item.transporter || "—"}
-                        </div>
-                        <div className="col-span-2">
-                          <span className="font-medium text-slate-600">Submitted By: </span>
-                          {submittedBy || "—"}
-                        </div>
-                        <div className="col-span-2">
-                          <span className="font-medium text-slate-600">Submitted On: </span>
-                          {submittedOn
-                            ? new Date(submittedOn).toLocaleDateString("en-IN", {
-                                day: "2-digit",
-                                month: "short",
-                                year: "numeric",
-                              })
-                            : "—"}
-                        </div>
-                      </div>
-                      <div className="pt-2 border-t border-slate-50 flex gap-2 w-full justify-end">
-                        <Button
-                          size="sm"
-                          onClick={() => openApprovalModal && openApprovalModal("vehicle_master", item)}
-                          disabled={isReviewing}
-                          className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white px-3 rounded-lg text-xs flex-1"
-                        >
-                          <Check className="h-3.5 w-3.5 mr-1" />
-                          Approve
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setRejectDialogContext && setRejectDialogContext({ tab: "vehicle_master", id: item.id })}
-                          disabled={isReviewing}
-                          className="h-8 border-red-200 text-red-600 hover:bg-red-50 px-3 rounded-lg text-xs flex-1"
-                        >
-                          <X className="h-3.5 w-3.5 mr-1" />
-                          Reject
-                        </Button>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-
-              {/* Desktop Table View */}
-              <table className="hidden md:table w-full caption-bottom text-sm">
-                <TableHeader className="sticky top-0 z-20 bg-amber-50 shadow-sm">
-                  <TableRow className="hover:bg-transparent border-b">
-                    <TableHead className="pl-6">Reg No</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Vehicle ID</TableHead>
-                    <TableHead>Vehicle Type</TableHead>
-                    <TableHead>Transporter</TableHead>
-                    <TableHead>Submitted By</TableHead>
-                    <TableHead>Submitted On</TableHead>
-                    <TableHead className="text-right pr-6">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {pendingItems.map((item) => {
-                    const isEdit = item.request_type === "edit"
-                    const submittedBy = isEdit ? item.pending_edit_by_name || item.created_by_name : item.created_by_name
-                    const submittedOn = isEdit ? item.pending_edit_at : item.created_at
-                    return (
-                      <TableRow key={item.id} className="hover:bg-amber-50/30 border-b border-slate-50 h-16">
-                        <TableCell className="font-semibold text-slate-900 pl-6">{item.registration_no}</TableCell>
-                        <TableCell>
-                          <Badge
-                            variant="outline"
-                            className={
-                              isEdit
-                                ? "border-blue-300 text-blue-700 bg-blue-50"
-                                : "border-emerald-300 text-emerald-700 bg-emerald-50"
-                            }
-                          >
-                            {isEdit ? "Edit" : "New"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="font-medium text-slate-500">{item.vehicle_master_id}</TableCell>
-                        <TableCell>{item.vehicle_type || "—"}</TableCell>
-                        <TableCell>{item.transporter || "—"}</TableCell>
-                        <TableCell>{submittedBy || "—"}</TableCell>
-                        <TableCell className="text-slate-500 text-xs">
-                          {submittedOn
-                            ? new Date(submittedOn).toLocaleDateString("en-IN", {
-                                day: "2-digit",
-                                month: "short",
-                                year: "numeric",
-                              })
-                            : "—"}
-                        </TableCell>
-                        <TableCell className="text-right pr-6">
-                          <div className="flex justify-end gap-2">
-                            <Button
-                              size="sm"
-                              onClick={() => openApprovalModal && openApprovalModal("vehicle_master", item)}
-                              disabled={isReviewing}
-                              className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white px-3 rounded-lg"
-                            >
-                              <Check className="h-3.5 w-3.5 mr-1" /> Approve
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setRejectDialogContext && setRejectDialogContext({ tab: "vehicle_master", id: item.id })}
-                              disabled={isReviewing}
-                              className="h-8 border-red-200 text-red-600 hover:bg-red-50 px-3 rounded-lg"
-                            >
-                              <X className="h-3.5 w-3.5 mr-1" /> Reject
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </table>
-            </>
-          )}
-        </div>
-      </div>
+      <PendingApprovalTable
+        pendingItems={pendingItems}
+        tabName="vehicle_master"
+        isReviewing={isReviewing}
+        openApprovalModal={openApprovalModal}
+        setRejectDialogContext={setRejectDialogContext}
+        codeLabel="Vehicle ID"
+        getCode={(item) => item.vehicle_master_id}
+        nameLabel="Reg No"
+        getName={(item) => item.registration_no}
+        containerClassName="flex flex-col md:flex-1 md:min-h-0"
+        extraColumns={[
+          { key: "vehicle_type", header: "Vehicle Type", mobileFullWidth: true, render: (item) => item.vehicle_type || "—" },
+          { key: "transporter", header: "Primary Transporter", mobileFullWidth: true, render: (item) => item.transporter || "—", cellClassName: "max-w-[240px] truncate" },
+        ]}
+      />
     )
   }
 
@@ -241,7 +100,7 @@ export const VehicleMasterTable: React.FC<VehicleMasterTableProps> = ({
         ) : items.length === 0 ? (
           <div className="text-center py-16 text-slate-400">No vehicles found</div>
         ) : (
-          <div className="p-3 space-y-3 overflow-auto" style={{ maxHeight: 600 }}>
+          <div className="p-3 space-y-3">
             {sortedItems.map((item) => (
               <div key={item.id} className="border border-slate-100 rounded-xl p-4 bg-white shadow-sm space-y-2">
                 <div className="flex items-start justify-between gap-2">
@@ -255,8 +114,8 @@ export const VehicleMasterTable: React.FC<VehicleMasterTableProps> = ({
                       size="icon"
                       onClick={() => openEditDialog(item)}
                       className="h-8 w-8 text-blue-600 hover:bg-blue-50"
-                      disabled={!canEditActiveTab}
-                      title={!canEditActiveTab ? "View Only" : "Edit"}
+                      disabled={!canEditActiveTab || Boolean((item as any).has_pending_edit)}
+                      title={!canEditActiveTab ? "View Only" : (item as any).has_pending_edit ? "Edit pending approval - it can be edited again once approved, rejected or withdrawn" : "Edit"}
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
@@ -324,10 +183,10 @@ export const VehicleMasterTable: React.FC<VehicleMasterTableProps> = ({
                         )}
                       </div>
                     )}
-                    {(item.pollution || item.pollution_image || item.fuel_type === "Electrical") && (
+                    {(item.pollution || item.pollution_image || String(item.fuel_type || "").trim().toLowerCase().startsWith("electric")) && (
                       <div className="flex items-center justify-between py-0.5 border-b border-slate-50">
                         <span className="font-medium text-slate-500">Pollution Expiry</span>
-                        {item.fuel_type === "Electrical" ? (
+                        {String(item.fuel_type || "").trim().toLowerCase().startsWith("electric") ? (
                           item.pollution_image ? (
                             <button
                               onClick={(e) => {
@@ -437,11 +296,7 @@ export const VehicleMasterTable: React.FC<VehicleMasterTableProps> = ({
                   >
                     {item.status}
                   </Badge>
-                  {item.has_pending_edit && (
-                    <Badge variant="outline" className="border-amber-300 text-amber-700 bg-amber-50">
-                      Edit pending approval
-                    </Badge>
-                  )}
+                  {(item as any).has_pending_edit && <PendingEditBadge item={item} master={"vehicle-master"} label="Pending approval" />}
                 </div>
               </div>
             ))}
@@ -458,135 +313,140 @@ export const VehicleMasterTable: React.FC<VehicleMasterTableProps> = ({
       </div>
 
       {/* Desktop table */}
-      <div className="hidden md:flex flex-col h-[600px]">
-        <div className="flex-1 overflow-auto rounded-b-2xl">
-          <table className="w-full caption-bottom text-sm">
+      <div className="hidden md:flex flex-col flex-1 min-h-0">
+        <div className="flex-1 min-h-0 overflow-auto vehicle-master-scroll rounded-b-2xl">
+          <MasterDataTable tableKey="vehicle_master" className="w-full caption-bottom text-sm [&_th]:px-3 [&_td]:px-3">
             <TableHeader className="sticky top-0 z-20 bg-slate-50 shadow-sm">
               <TableRow className="hover:bg-transparent border-b">
                 <TableHead
-                  className="pl-6 cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                  className="!pl-5 h-11 cursor-pointer select-none hover:bg-slate-100 hover:text-blue-600 transition-colors"
                   onClick={() => toggleSort("vehicle_master_id", sortState, setSortState)}
                 >
                   ID <SortIcon col="vehicle_master_id" sort={sortState} />
                 </TableHead>
                 <TableHead
-                  className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                  className="h-11 cursor-pointer select-none hover:bg-slate-100 hover:text-blue-600 transition-colors"
                   onClick={() => toggleSort("registration_no", sortState, setSortState)}
                 >
                   Reg No <SortIcon col="registration_no" sort={sortState} />
                 </TableHead>
                 <TableHead
-                  className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                  className="h-11 cursor-pointer select-none hover:bg-slate-100 hover:text-blue-600 transition-colors"
                   onClick={() => toggleSort("transporter", sortState, setSortState)}
                 >
-                  Transporter <SortIcon col="transporter" sort={sortState} />
+                  Primary Transporter <SortIcon col="transporter" sort={sortState} />
                 </TableHead>
-                <TableHead>Type</TableHead>
                 <TableHead
-                  className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                  className="h-11 cursor-pointer select-none hover:bg-slate-100 hover:text-blue-600 transition-colors"
+                  onClick={() => toggleSort("vehicle_type", sortState, setSortState)}
+                >
+                  Type <SortIcon col="vehicle_type" sort={sortState} />
+                </TableHead>
+                <TableHead
+                  className="h-11 cursor-pointer select-none hover:bg-slate-100 hover:text-blue-600 transition-colors"
                   onClick={() => toggleSort("road_tax", sortState, setSortState)}
                 >
                   Road Tax <SortIcon col="road_tax" sort={sortState} />
                 </TableHead>
                 <TableHead
-                  className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                  className="h-11 cursor-pointer select-none hover:bg-slate-100 hover:text-blue-600 transition-colors"
                   onClick={() => toggleSort("pollution", sortState, setSortState)}
                 >
                   Pollution <SortIcon col="pollution" sort={sortState} />
                 </TableHead>
                 <TableHead
-                  className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                  className="h-11 cursor-pointer select-none hover:bg-slate-100 hover:text-blue-600 transition-colors"
                   onClick={() => toggleSort("insurance", sortState, setSortState)}
                 >
                   Insurance <SortIcon col="insurance" sort={sortState} />
                 </TableHead>
                 <TableHead
-                  className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                  className="h-11 cursor-pointer select-none hover:bg-slate-100 hover:text-blue-600 transition-colors"
                   onClick={() => toggleSort("fitness", sortState, setSortState)}
                 >
                   Fitness <SortIcon col="fitness" sort={sortState} />
                 </TableHead>
                 <TableHead
-                  className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                  className="h-11 cursor-pointer select-none hover:bg-slate-100 hover:text-blue-600 transition-colors"
                   onClick={() => toggleSort("state_permit", sortState, setSortState)}
                 >
                   State Permit <SortIcon col="state_permit" sort={sortState} />
                 </TableHead>
                 <TableHead
-                  className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                  className="h-11 cursor-pointer select-none hover:bg-slate-100 hover:text-blue-600 transition-colors"
                   onClick={() => toggleSort("national_permit", sortState, setSortState)}
                 >
                   National Permit <SortIcon col="national_permit" sort={sortState} />
                 </TableHead>
                 <TableHead
-                  className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                  className="h-11 cursor-pointer select-none hover:bg-slate-100 hover:text-blue-600 transition-colors"
                   onClick={() => toggleSort("status", sortState, setSortState)}
                 >
                   Status <SortIcon col="status" sort={sortState} />
                 </TableHead>
-                <TableHead className="text-right pr-6">Actions</TableHead>
+                <TableHead className="text-right !pr-5 h-11">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {isLoading && items.length === 0 ? (
                 [...Array(8)].map((_, i) => (
-                  <TableRow key={i} className="opacity-40 border-b border-slate-50 h-16">
-                    <TableCell className="pl-6">
+                  <TableRow key={i} className="opacity-40 border-b border-slate-50 h-13">
+                    <TableCell className="!pl-5 py-2">
                       <div className="h-4 w-16 bg-slate-200 animate-pulse rounded" />
                     </TableCell>
-                    <TableCell>
-                      <div className="h-4 w-32 bg-slate-200 animate-pulse rounded" />
+                    <TableCell className="py-2">
+                      <div className="h-4 w-28 bg-slate-200 animate-pulse rounded" />
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="py-2">
                       <div className="h-4 w-40 bg-slate-200 animate-pulse rounded" />
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="py-2">
+                      <div className="h-4 w-20 bg-slate-200 animate-pulse rounded" />
+                    </TableCell>
+                    <TableCell className="py-2">
                       <div className="h-4 w-24 bg-slate-200 animate-pulse rounded" />
                     </TableCell>
-                    <TableCell>
-                      <div className="h-4 w-20 bg-slate-200 animate-pulse rounded" />
+                    <TableCell className="py-2">
+                      <div className="h-4 w-24 bg-slate-200 animate-pulse rounded" />
                     </TableCell>
-                    <TableCell>
-                      <div className="h-4 w-20 bg-slate-200 animate-pulse rounded" />
+                    <TableCell className="py-2">
+                      <div className="h-4 w-24 bg-slate-200 animate-pulse rounded" />
                     </TableCell>
-                    <TableCell>
-                      <div className="h-4 w-20 bg-slate-200 animate-pulse rounded" />
+                    <TableCell className="py-2">
+                      <div className="h-4 w-24 bg-slate-200 animate-pulse rounded" />
                     </TableCell>
-                    <TableCell>
-                      <div className="h-4 w-20 bg-slate-200 animate-pulse rounded" />
+                    <TableCell className="py-2">
+                      <div className="h-4 w-24 bg-slate-200 animate-pulse rounded" />
                     </TableCell>
-                    <TableCell>
-                      <div className="h-4 w-20 bg-slate-200 animate-pulse rounded" />
+                    <TableCell className="py-2">
+                      <div className="h-4 w-24 bg-slate-200 animate-pulse rounded" />
                     </TableCell>
-                    <TableCell>
-                      <div className="h-4 w-20 bg-slate-200 animate-pulse rounded" />
-                    </TableCell>
-                    <TableCell>
+                    <TableCell className="py-2">
                       <div className="h-6 w-20 bg-slate-200 animate-pulse rounded-full" />
                     </TableCell>
-                    <TableCell className="pr-6">
+                    <TableCell className="!pr-5 py-2">
                       <div className="h-8 w-16 bg-slate-100 animate-pulse rounded ml-auto" />
                     </TableCell>
                   </TableRow>
                 ))
               ) : items.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={13} className="text-center py-20 text-slate-400">
+                  <TableCell colSpan={12} className="text-center py-20 text-slate-400">
                     No vehicles found
                   </TableCell>
                 </TableRow>
               ) : (
                 <>
                   {sortedItems.map((item) => (
-                    <TableRow key={item.id} className="hover:bg-slate-50/30 transition-colors border-b border-slate-50 h-16">
-                      <TableCell className="font-medium pl-6">{item.vehicle_master_id}</TableCell>
-                      <TableCell className="font-semibold text-slate-900">{item.registration_no}</TableCell>
-                      <TableCell className="text-slate-600">{item.transporter || "—"}</TableCell>
-                      <TableCell>
+                    <TableRow key={item.id} className="hover:bg-slate-50/40 transition-colors border-b border-slate-100 h-13">
+                      <TableCell className="font-medium !pl-5 py-2">{item.vehicle_master_id}</TableCell>
+                      <TableCell className="font-semibold text-slate-900 py-2">{item.registration_no}</TableCell>
+                      <TableCell className="text-slate-600 max-w-[260px] truncate py-2" title={item.transporter || ""}>{item.transporter || "—"}</TableCell>
+                      <TableCell className="py-2">
                         <span className="font-medium text-slate-700 text-sm">{item.vehicle_type || "—"}</span>
                       </TableCell>
                       {item.life_time_tax || item.life_time_tax_image ? (
-                        <TableCell className="text-xs">
+                        <TableCell className="text-sm py-2">
                           {item.life_time_tax_image ? (
                             <button
                               onClick={() => window.open(item.life_time_tax_image, "_blank")}
@@ -602,10 +462,10 @@ export const VehicleMasterTable: React.FC<VehicleMasterTableProps> = ({
                           )}
                         </TableCell>
                       ) : (
-                        <TableCell className="text-xs">{renderDocCell(item.road_tax, item.road_tax_image)}</TableCell>
+                        <TableCell className="text-sm py-2">{renderDocCell(item.road_tax, item.road_tax_image)}</TableCell>
                       )}
-                      {item.fuel_type === "Electrical" ? (
-                        <TableCell className="text-xs">
+                      {String(item.fuel_type || "").trim().toLowerCase().startsWith("electric") ? (
+                        <TableCell className="text-sm py-2">
                           {item.pollution_image ? (
                             <button
                               onClick={() => window.open(item.pollution_image, "_blank")}
@@ -618,13 +478,13 @@ export const VehicleMasterTable: React.FC<VehicleMasterTableProps> = ({
                           )}
                         </TableCell>
                       ) : (
-                        <TableCell className="text-xs">{renderDocCell(item.pollution, item.pollution_image)}</TableCell>
+                        <TableCell className="text-sm py-2">{renderDocCell(item.pollution, item.pollution_image)}</TableCell>
                       )}
-                      <TableCell className="text-xs">{renderDocCell(item.insurance, item.insurance_image)}</TableCell>
-                      <TableCell className="text-xs">{renderDocCell(item.fitness, item.fitness_image)}</TableCell>
-                      <TableCell className="text-xs">{renderDocCell(item.state_permit, item.state_permit_image)}</TableCell>
-                      <TableCell className="text-xs">{renderDocCell(item.national_permit, item.national_permit_image)}</TableCell>
-                      <TableCell>
+                      <TableCell className="text-sm py-2">{renderDocCell(item.insurance, item.insurance_image)}</TableCell>
+                      <TableCell className="text-sm py-2">{renderDocCell(item.fitness, item.fitness_image)}</TableCell>
+                      <TableCell className="text-sm py-2">{renderDocCell(item.state_permit, item.state_permit_image)}</TableCell>
+                      <TableCell className="text-sm py-2">{renderDocCell(item.national_permit, item.national_permit_image)}</TableCell>
+                      <TableCell className="py-2">
                         <div className="flex items-center gap-2">
                           <Badge
                             variant={item.status === "Active" ? "default" : "secondary"}
@@ -632,26 +492,18 @@ export const VehicleMasterTable: React.FC<VehicleMasterTableProps> = ({
                           >
                             {item.status}
                           </Badge>
-                          {item.has_pending_edit && (
-                            <Badge
-                              variant="outline"
-                              className="border-amber-300 text-amber-700 bg-amber-50 whitespace-nowrap"
-                              title="An edit to this record is awaiting admin approval"
-                            >
-                              Edit pending
-                            </Badge>
-                          )}
+                          {(item as any).has_pending_edit && <PendingEditBadge item={item} master={"vehicle-master"} label="Pending approval" />}
                         </div>
                       </TableCell>
-                      <TableCell className="text-right pr-6">
-                        <div className="flex justify-end gap-2">
+                      <TableCell className="text-right !pr-5 py-2">
+                        <div className="flex justify-end gap-1.5">
                           <Button
                             variant="ghost"
                             size="icon"
                             onClick={() => openEditDialog(item)}
                             className="h-8 w-8 text-blue-600 hover:bg-blue-50"
-                            disabled={!canEditActiveTab}
-                            title={!canEditActiveTab ? "View Only" : "Edit Vehicle"}
+                            disabled={!canEditActiveTab || Boolean((item as any).has_pending_edit)}
+                            title={!canEditActiveTab ? "View Only" : (item as any).has_pending_edit ? "Edit pending approval - it can be edited again once approved, rejected or withdrawn" : "Edit Vehicle"}
                           >
                             <Pencil className="h-4 w-4" />
                           </Button>
@@ -674,7 +526,7 @@ export const VehicleMasterTable: React.FC<VehicleMasterTableProps> = ({
                   ))}
                   {/* Infinite Scroll Sentinel */}
                   <TableRow ref={endRef}>
-                    <TableCell colSpan={13} className="p-0 h-12 border-none">
+                    <TableCell colSpan={12} className="p-0 h-10 border-none">
                       {isFetchingNext && (
                         <div className="flex items-center justify-center py-4 text-slate-400 bg-slate-50/20">
                           <div className="flex gap-1.5 items-center bg-white px-4 py-1.5 rounded-full shadow-sm border border-slate-100">
@@ -690,7 +542,7 @@ export const VehicleMasterTable: React.FC<VehicleMasterTableProps> = ({
                 </>
               )}
             </TableBody>
-          </table>
+          </MasterDataTable>
         </div>
       </div>
     </>

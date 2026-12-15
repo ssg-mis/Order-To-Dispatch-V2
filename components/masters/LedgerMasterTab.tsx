@@ -1,5 +1,8 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
+import { LedgerGroupSelect } from "@/components/ledger-group-select"
+import { GroupNameLabel } from "@/components/ui/group-name-label"
 import React, { useMemo, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -14,13 +17,18 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
-import { ledgerApi, ledgerGroupApi } from "@/lib/api-service"
+import { ledgerApi, ledgerGroupApi, masterHistoryApi } from "@/lib/api-service"
+import { clearDraftHistory, getDraftVersionsForMaster } from "@/lib/draft-history-store"
+import { invalidateAllHistoryQueries } from "@/lib/history-version-submit"
 import { MasterCardWrapper } from "@/components/masters/MasterCardWrapper"
+import { MasterDataTable } from "@/components/masters/tables/MasterDataTable"
 import { LedgerBulkImportModal } from "@/components/masters/modals/ledger-bulk-import-modal"
 import { MasterFieldChangeConfirmModal } from "@/components/masters/modals/MasterFieldChangeConfirmModal"
 import { LedgerEffectiveDatesModalView } from "@/components/ledger-effective-dates-modal-view"
 import { LedgerSectionalHistoryTable } from "@/components/ledger-sectional-history-table"
 import { MasterEditHistoryTable } from "@/components/master-edit-history-table"
+import { PendingEditBadge } from "@/components/masters/PendingEditBadge"
+import { PendingApprovalTable } from "@/components/masters/PendingApprovalTable"
 import { cn } from "@/lib/utils"
 
 /**
@@ -34,7 +42,7 @@ interface Props {
   canEditExisting: boolean
 }
 
-type SortCol = "ledger_code" | "ledger_name" | "group" | "status"
+type SortCol = "ledger_code" | "ledger_name" | "group" | "status" | ""
 
 const EMPTY_FORM = { ledger_name: "", ledger_group_id: "", status: "Active" }
 
@@ -49,7 +57,7 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
   const [search, setSearch] = useState("")
   const [groupFilter, setGroupFilter] = useState("ALL")
   const [statusFilter, setStatusFilter] = useState("ALL")
-  const [sort, setSort] = useState<{ col: SortCol; dir: "asc" | "desc" }>({ col: "ledger_code", dir: "asc" })
+  const [sort, setSort] = useState<{ col: SortCol; dir: "asc" | "desc" }>({ col: "", dir: "asc" })
 
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<any>(null)
@@ -67,8 +75,7 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
     applyChange: () => void
   } | null>(null)
   const attemptChange = (fieldName: string, applyChange: () => void) => {
-    if (editing?.id) setPendingFieldChange({ fieldName, section: "basic", applyChange })
-    else applyChange()
+    setPendingFieldChange({ fieldName, section: "basic", applyChange })
   }
 
   const [deleting, setDeleting] = useState<any>(null)
@@ -77,6 +84,9 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
 
   const [rejecting, setRejecting] = useState<any>(null)
   const [rejectReason, setRejectReason] = useState("")
+  const [reviewModalItem, setReviewModalItem] = useState<any>(null)
+  const [reviewForm, setReviewForm] = useState<any>(EMPTY_FORM)
+  const [reviewRejecting, setReviewRejecting] = useState(false)
   const [reviewingId, setReviewingId] = useState<number | null>(null)
 
   const [importOpen, setImportOpen] = useState(false)
@@ -122,8 +132,9 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
       if (groupFilter !== "ALL" && String(l.ledger_group_id) !== groupFilter) return false
       if (statusFilter !== "ALL" && (l.status || "Active") !== statusFilter) return false
       if (!q) return true
-      return [l.ledger_code, l.ledger_name, groupName(l.ledger_group_id)].some((v) => String(v || "").toLowerCase().includes(q))
+      return [l.ledger_code, l.ledger_name, groupName(l.ledger_group_id)].some((v) => matchesSearch(String(v || ""), q))
     })
+    if (!sort.col) return list
     const val = (l: any) =>
       sort.col === "group" ? groupName(l.ledger_group_id) : sort.col === "status" ? l.status || "Active" : String(l[sort.col] || "")
     return [...list].sort((a, b) => {
@@ -133,22 +144,31 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ledgers, search, groupFilter, statusFilter, sort, groups])
 
-  const toggleSort = (col: SortCol) => setSort((s) => (s.col === col ? { col, dir: s.dir === "asc" ? "desc" : "asc" } : { col, dir: "asc" }))
-  const SortHead = ({ col, children, className }: { col: SortCol; children: React.ReactNode; className?: string }) => (
-    <TableHead className={cn("cursor-pointer select-none hover:bg-slate-100 transition-colors", className)} onClick={() => toggleSort(col)}>
-      {children}
-      {sort.col === col && (sort.dir === "asc" ? <SortAsc className="ml-1 inline h-3.5 w-3.5 text-primary" /> : <SortDesc className="ml-1 inline h-3.5 w-3.5 text-primary" />)}
-    </TableHead>
-  )
+  const toggleSort = (col: SortCol) =>
+    setSort((s) => {
+      if (s.col !== col) return { col, dir: "asc" }
+      if (s.dir === "asc") return { col, dir: "desc" }
+      return { col: "", dir: "asc" }
+    })
 
   // ---- add / edit --------------------------------------------------------------------------
   const openAdd = () => {
+    clearDraftHistory("ledgers")
     setEffectiveDatesOpen(false)
     setEditing(null)
     setForm(EMPTY_FORM)
     setDialogOpen(true)
   }
   const openEdit = (l: any) => {
+    if (l?.has_pending_edit) {
+      toast({
+        title: "Edit pending approval",
+        description: "This ledger has an edit waiting for approval. It can be edited again once that edit is approved, rejected or withdrawn.",
+        variant: "destructive",
+      })
+      return
+    }
+    clearDraftHistory("ledgers")
     setEffectiveDatesOpen(false)
     setEditing(l)
     setForm({ ledger_name: l.ledger_name || "", ledger_group_id: l.ledger_group_id != null ? String(l.ledger_group_id) : "", status: l.status || "Active" })
@@ -170,6 +190,27 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
       const payload = { ledger_name: name, ledger_group_id: Number(form.ledger_group_id), status: form.status }
       const res = editing ? await ledgerApi.update(editing.id, payload) : await ledgerApi.create(payload)
       if (res?.success) {
+        const createdId = res?.data?.id
+        if (!editing && createdId) {
+          const drafts = getDraftVersionsForMaster("ledgers")
+          if (drafts.length > 0) {
+            try {
+              await masterHistoryApi.seedDrafts({
+                masterType: "ledgers",
+                recordId: Number(createdId),
+                versions: drafts,
+              })
+            } catch (draftErr: any) {
+              toast({
+                title: "Draft History Warning",
+                description: draftErr?.message || "Ledger created, but custom draft history versions could not be seeded.",
+                variant: "destructive",
+              })
+            }
+          }
+          clearDraftHistory("ledgers")
+          invalidateAllHistoryQueries(queryClient)
+        }
         toast({ title: editing ? "Ledger updated" : "Ledger created", description: res.message || "Saved." })
         setDialogOpen(false)
         refreshAll()
@@ -214,14 +255,31 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
   }
 
   // ---- approvals (admin) --------------------------------------------------------------------
-  const review = async (l: any, action: "approve" | "reject", reason?: string) => {
+  const openReviewModal = (l: any) => {
+    let pc = l?.pending_changes
+    if (typeof pc === "string") { try { pc = JSON.parse(pc) } catch { pc = null } }
+    const proposed = pc && l?.request_type === "edit" ? { ...l, ...pc } : { ...l }
+    setReviewForm({
+      ledger_name: proposed.ledger_name || "",
+      ledger_group_id: proposed.ledger_group_id != null ? String(proposed.ledger_group_id) : "",
+      status: proposed.status || "Active",
+    })
+    setReviewRejecting(false)
+    setRejectReason("")
+    setReviewModalItem(l)
+  }
+
+  const review = async (l: any, action: "approve" | "reject", reason?: string, overrides?: Record<string, any>) => {
     setReviewingId(l.id)
     try {
-      const res = await ledgerApi.review(l.id, { action, reason })
+      const payload = { action, reason, ...(action === "approve" ? overrides : {}) }
+      const res = await ledgerApi.review(l.id, payload)
       if (res?.success) {
         toast({ title: action === "approve" ? "Approved" : "Rejected", description: res.message || "Done." })
         setRejecting(null)
         setRejectReason("")
+        setReviewModalItem(null)
+        setReviewRejecting(false)
         refreshAll()
       } else {
         toast({ title: "Not done", description: res?.message || "Could not review this ledger.", variant: "destructive" })
@@ -303,7 +361,7 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
                 <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <Input className="h-9 pl-8 text-sm" placeholder="Search code, name or group..." value={search} onChange={(e) => setSearch(e.target.value)} />
               </div>
-              <Select value={groupFilter} onValueChange={setGroupFilter}>
+              <Select clearable={false} value={groupFilter} onValueChange={setGroupFilter}>
                 <SelectTrigger className="!h-9 w-52 text-sm">
                   <SelectValue placeholder="All Groups" />
                 </SelectTrigger>
@@ -311,12 +369,12 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
                   <SelectItem value="ALL">All Groups</SelectItem>
                   {groups.map((g: any) => (
                     <SelectItem key={g.id} value={String(g.id)}>
-                      {g.group_name}
+                      <GroupNameLabel name={g.group_name} />
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <Select clearable={false} value={statusFilter} onValueChange={setStatusFilter}>
                 <SelectTrigger className="!h-9 w-36 text-sm">
                   <SelectValue placeholder="All Status" />
                 </SelectTrigger>
@@ -332,13 +390,41 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <Table>
+              <MasterDataTable tableKey="ledgers" useUiTable>
                 <TableHeader className="bg-slate-50">
                   <TableRow>
-                    <SortHead col="ledger_code" className="w-32">Code</SortHead>
-                    <SortHead col="ledger_name">Ledger Name</SortHead>
-                    <SortHead col="group">Ledger Group</SortHead>
-                    <SortHead col="status" className="w-28">Status</SortHead>
+                    <TableHead
+                      data-sort-col="ledger_code"
+                      data-sort-dir={sort.col === "ledger_code" ? sort.dir : ""}
+                      className="w-32 cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                      onClick={() => toggleSort("ledger_code")}
+                    >
+                      Code
+                    </TableHead>
+                    <TableHead
+                      data-sort-col="ledger_name"
+                      data-sort-dir={sort.col === "ledger_name" ? sort.dir : ""}
+                      className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                      onClick={() => toggleSort("ledger_name")}
+                    >
+                      Ledger Name
+                    </TableHead>
+                    <TableHead
+                      data-sort-col="group"
+                      data-sort-dir={sort.col === "group" ? sort.dir : ""}
+                      className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                      onClick={() => toggleSort("group")}
+                    >
+                      Ledger Group
+                    </TableHead>
+                    <TableHead
+                      data-sort-col="status"
+                      data-sort-dir={sort.col === "status" ? sort.dir : ""}
+                      className="w-28 cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                      onClick={() => toggleSort("status")}
+                    >
+                      Status
+                    </TableHead>
                     <TableHead className="w-28 text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -362,14 +448,19 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
                         <TableCell className="font-mono text-xs text-slate-600">{l.ledger_code}</TableCell>
                         <TableCell className="font-medium text-slate-900">{l.ledger_name}</TableCell>
                         <TableCell className="text-slate-600">{groupName(l.ledger_group_id)}</TableCell>
-                        <TableCell>{statusBadge(l.status)}</TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            {statusBadge(l.status)}
+                            {Boolean(l.has_pending_edit) && <PendingEditBadge item={l} master="ledgers" label="Pending approval" />}
+                          </div>
+                        </TableCell>
                         <TableCell className="text-right">
                           <Button
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-slate-500 hover:text-blue-600"
-                            title={isReadOnly ? "View Only Access" : isAdminOrSuper ? "Edit" : "Edit (needs admin approval)"}
-                            disabled={isReadOnly}
+                            title={isReadOnly ? "View Only Access" : l.has_pending_edit ? "Edit pending approval - it can be edited again once approved, rejected or withdrawn" : isAdminOrSuper ? "Edit" : "Edit (needs admin approval)"}
+                            disabled={isReadOnly || Boolean(l.has_pending_edit)}
                             onClick={() => openEdit(l)}
                           >
                             <Pencil className="h-4 w-4" />
@@ -384,64 +475,34 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
                     ))
                   )}
                 </TableBody>
-              </Table>
+              </MasterDataTable>
             </div>
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <Table>
-              <TableHeader className="bg-slate-50">
-                <TableRow>
-                  <TableHead>Ledger Name</TableHead>
-                  <TableHead>Ledger Group</TableHead>
-                  <TableHead>Request</TableHead>
-                  <TableHead className="w-48 text-right">Review</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pending.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={4} className="py-10 text-center text-slate-500">
-                      Nothing is waiting for approval.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  pending.map((l: any) => {
-                    const changes = l.pending_changes || null
-                    return (
-                      <TableRow key={l.id}>
-                        <TableCell className="font-medium text-slate-900">
-                          {changes?.ledger_name ?? l.ledger_name}
-                          {changes?.ledger_name && changes.ledger_name !== l.ledger_name && <span className="ml-2 text-xs text-slate-400 line-through">{l.ledger_name}</span>}
-                        </TableCell>
-                        <TableCell className="text-slate-600">{groupName(changes?.ledger_group_id ?? l.ledger_group_id)}</TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700">
-                            {changes ? "Edit" : "New ledger"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button size="sm" className="mr-2 h-8 gap-1 bg-emerald-600 hover:bg-emerald-700" disabled={reviewingId === l.id} onClick={() => review(l, "approve")}>
-                            {reviewingId === l.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                            Approve
-                          </Button>
-                          <Button size="sm" variant="outline" className="h-8 gap-1 border-red-200 text-red-600 hover:bg-red-50" disabled={reviewingId === l.id} onClick={() => setRejecting(l)}>
-                            <X className="h-3.5 w-3.5" />
-                            Reject
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })
-                )}
-              </TableBody>
-            </Table>
-          </div>
+          <PendingApprovalTable
+            pendingItems={pending}
+            tabName="ledgers"
+            isReviewing={reviewingId !== null}
+            codeLabel="Code"
+            getCode={(l) => l.ledger_code}
+            nameLabel="Ledger Name"
+            getName={(l) => l.ledger_name}
+            extraColumns={[
+              {
+                key: "group",
+                header: "Ledger Group",
+                mobileFullWidth: true,
+                render: (l) => groupName(l.pending_changes?.ledger_group_id ?? l.ledger_group_id),
+              },
+            ]}
+            onApprove={(l) => openReviewModal(l)}
+            onReject={(l) => setRejecting(l)}
+          />
         )}
       </MasterCardWrapper>
 
       {/* Add / Edit */}
-      <Dialog open={dialogOpen} onOpenChange={(o) => { setDialogOpen(o); if (!o) { setEffectiveDatesOpen(false); setAuditOpen(false) } }}>
+      <Dialog open={dialogOpen} onOpenChange={(o) => { setDialogOpen(o); if (!o) { setEffectiveDatesOpen(false); setAuditOpen(false); clearDraftHistory("ledgers") } }}>
         <DialogContent className="w-[95vw] min-h-[580px] max-h-[90vh] overflow-y-auto" style={{ maxWidth: '1250px' }}>
           {auditOpen && editing?.id ? (
             <div className="space-y-4 py-2">
@@ -464,18 +525,18 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
                 <MasterEditHistoryTable masterType="ledgers" recordId={editing.id} />
               </div>
             </div>
-          ) : effectiveDatesOpen && editing?.id ? (
+          ) : effectiveDatesOpen ? (
             <LedgerEffectiveDatesModalView
-              ledgerId={editing.id}
-              ledgerName={editing.ledger_name}
+              ledgerId={editing?.id || 0}
+              ledgerName={editing?.ledger_name || form.ledger_name || ""}
               ledgerForm={{ ledger_name: form.ledger_name, ledger_group_id: form.ledger_group_id, status: form.status }}
               ledgerGroupOptions={groups}
               targetFieldName={targetField || undefined}
               onBack={() => setEffectiveDatesOpen(false)}
               onLedgerUpdated={(data: any) => {
-                setEditing(data)
+                if (data?.id) setEditing(data)
                 setForm({ ledger_name: data.ledger_name || "", ledger_group_id: data.ledger_group_id != null ? String(data.ledger_group_id) : "", status: data.status || "Active" })
-                refreshAll()
+                if (data?.id) refreshAll()
               }}
             />
           ) : (
@@ -502,11 +563,9 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
             )}
           </DialogHeader>
           <div className="space-y-4 py-1">
-            {editing && (
-              <div className="flex justify-end">
-                <LedgerSectionalHistoryTable ledgerId={editing.id} onOpenView={() => setEffectiveDatesOpen(true)} />
-              </div>
-            )}
+            <div className="flex justify-end">
+              <LedgerSectionalHistoryTable ledgerId={editing?.id} onOpenView={() => setEffectiveDatesOpen(true)} />
+            </div>
             {editing && (
               <div className="space-y-1.5">
                 <Label>Ledger Code</Label>
@@ -524,18 +583,13 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
               <Label>
                 Ledger Group <span className="text-red-500">*</span>
               </Label>
-              <Select value={form.ledger_group_id} onValueChange={(v) => attemptChange("Ledger Group", () => setForm((f: any) => ({ ...f, ledger_group_id: v })))}>
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Select group" />
-                </SelectTrigger>
-                <SelectContent>
-                  {activeGroups.map((g: any) => (
-                    <SelectItem key={g.id} value={String(g.id)}>
-                      {g.group_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <LedgerGroupSelect
+                options={activeGroups}
+                value={form.ledger_group_id}
+                onChange={(v) => attemptChange("Ledger Group", () => setForm((f: any) => ({ ...f, ledger_group_id: v })))}
+                placeholder="Select group"
+                className="w-full"
+              />
               <p className="text-[11px] text-slate-500">Groups are managed in the Ledger Groups tab.</p>
             </div>
             <div className="space-y-1.5">
@@ -615,14 +669,137 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
         </DialogContent>
       </Dialog>
 
+      {/* Review & Approve / Reject Modal */}
+      <Dialog open={!!reviewModalItem} onOpenChange={(o) => { if (!o) { setReviewModalItem(null); setReviewRejecting(false); setRejectReason("") } }}>
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Check className="h-5 w-5 text-emerald-600" />
+              Review &amp; Approve
+            </DialogTitle>
+            <DialogDescription>
+              Review the submitted values below. You can edit any field before approving, or reject the request.
+            </DialogDescription>
+          </DialogHeader>
+          {reviewModalItem && (
+            <div className="space-y-4 py-2">
+              {reviewModalItem.request_type === "edit" && reviewModalItem.pending_changes && (() => {
+                const pc = typeof reviewModalItem.pending_changes === "string"
+                  ? (() => { try { return JSON.parse(reviewModalItem.pending_changes) } catch { return {} } })()
+                  : reviewModalItem.pending_changes
+                const diffs: Array<{ label: string; from: string; to: string }> = []
+                if (pc?.ledger_name !== undefined && String(pc.ledger_name) !== String(reviewModalItem.ledger_name || "")) {
+                  diffs.push({ label: "Ledger Name", from: reviewModalItem.ledger_name || "—", to: pc.ledger_name || "—" })
+                }
+                if (pc?.ledger_group_id !== undefined && String(pc.ledger_group_id) !== String(reviewModalItem.ledger_group_id || "")) {
+                  diffs.push({ label: "Ledger Group", from: groupName(reviewModalItem.ledger_group_id), to: groupName(pc.ledger_group_id) })
+                }
+                if (pc?.status !== undefined && String(pc.status) !== String(reviewModalItem.status || "")) {
+                  diffs.push({ label: "Status", from: reviewModalItem.status || "—", to: pc.status || "—" })
+                }
+                return (
+                  <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 space-y-1.5">
+                    <p className="text-xs font-semibold text-blue-800">Proposed changes to an existing record</p>
+                    {diffs.length === 0 ? (
+                      <p className="text-xs text-blue-600">No field differs from the current record.</p>
+                    ) : (
+                      <div className="space-y-1">
+                        {diffs.map((d) => (
+                          <div key={d.label} className="text-xs flex flex-wrap gap-1">
+                            <span className="font-medium text-slate-600">{d.label}:</span>
+                            <span className="text-red-600 line-through">{d.from}</span>
+                            <span className="text-slate-400">→</span>
+                            <span className="text-emerald-700 font-medium">{d.to}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
+              <div className="space-y-1.5">
+                <Label>Ledger Name <span className="text-red-500">*</span></Label>
+                <Input value={reviewForm.ledger_name} onChange={(e) => setReviewForm((f: any) => ({ ...f, ledger_name: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Ledger Group <span className="text-red-500">*</span></Label>
+                <LedgerGroupSelect options={activeGroups} value={reviewForm.ledger_group_id} onChange={(v) => setReviewForm((f: any) => ({ ...f, ledger_group_id: v }))} placeholder="Select group" className="w-full" />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Status</Label>
+                <Select value={reviewForm.status} onValueChange={(v) => setReviewForm((f: any) => ({ ...f, status: v }))}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Active">Active</SelectItem>
+                    <SelectItem value="Inactive">Inactive</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {reviewRejecting && (
+                <div className="rounded-lg border border-red-200 bg-red-50/70 p-3 space-y-2">
+                  <Label className="text-xs font-semibold text-red-700">Rejection Reason (Optional)</Label>
+                  <Input
+                    placeholder="Rejection reason (optional)"
+                    value={rejectReason}
+                    onChange={(e) => setRejectReason(e.target.value)}
+                    className="bg-white border-red-200 focus-visible:ring-red-400"
+                    autoFocus
+                  />
+                </div>
+              )}
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            {reviewRejecting ? (
+              <>
+                <Button variant="outline" onClick={() => { setReviewRejecting(false); setRejectReason("") }} disabled={reviewingId !== null}>Back</Button>
+                <Button
+                  className="bg-destructive text-white hover:bg-destructive/90"
+                  disabled={reviewingId !== null}
+                  onClick={() => reviewModalItem && review(reviewModalItem, "reject", rejectReason)}
+                >
+                  {reviewingId !== null ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <X className="mr-2 h-4 w-4" />}
+                  Confirm Reject
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button variant="outline" onClick={() => { setReviewModalItem(null); setReviewRejecting(false); setRejectReason("") }}>Cancel</Button>
+                <Button variant="outline" className="border-red-200 text-red-600 hover:bg-red-50" disabled={reviewingId !== null} onClick={() => setReviewRejecting(true)}>
+                  <X className="mr-2 h-4 w-4" />
+                  Reject
+                </Button>
+                <Button
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                  disabled={reviewingId !== null || !String(reviewForm.ledger_name || "").trim() || !reviewForm.ledger_group_id}
+                  onClick={() =>
+                    reviewModalItem &&
+                    review(reviewModalItem, "approve", undefined, {
+                      ledger_name: String(reviewForm.ledger_name || "").trim(),
+                      ledger_group_id: Number(reviewForm.ledger_group_id),
+                      status: reviewForm.status || "Active",
+                    })
+                  }
+                >
+                  {reviewingId !== null ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
+                  Approve
+                </Button>
+              </>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Reject reason */}
       <Dialog open={!!rejecting} onOpenChange={(o) => !o && setRejecting(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Reject request</DialogTitle>
-            <DialogDescription>{rejecting?.ledger_name}</DialogDescription>
+            <DialogTitle>Reject Record</DialogTitle>
+            <DialogDescription>
+              Optionally provide a reason. The record will not be used anywhere once rejected.
+            </DialogDescription>
           </DialogHeader>
-          <Textarea placeholder="Reason (optional)" value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
+          <Input placeholder="Rejection reason (optional)" value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
           <DialogFooter>
             <Button variant="outline" onClick={() => setRejecting(null)}>
               Cancel

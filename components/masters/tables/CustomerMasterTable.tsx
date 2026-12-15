@@ -2,10 +2,13 @@
 
 import React from "react"
 import { TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/components/ui/table"
+import { MasterDataTable } from "./MasterDataTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Pencil, Trash2, CheckCircle2, Eye, SortAsc, SortDesc } from "lucide-react"
+import { Pencil, Trash2, SortAsc, SortDesc } from "lucide-react"
 import { Customer } from "../types"
+import { PendingEditBadge } from "@/components/masters/PendingEditBadge"
+import { PendingApprovalTable } from "@/components/masters/PendingApprovalTable"
 
 interface CustomerMasterTableProps {
   customerSubTab: "active" | "pending"
@@ -25,6 +28,7 @@ interface CustomerMasterTableProps {
   setIsDeleteDialogOpen: (open: boolean) => void
   openApprovalModal?: (tab: string, item: any) => void
   setRejectDialogContext?: (context: any) => void
+  isReviewing?: boolean
 }
 
 const SortIcon = ({ col, sort }: { col: string; sort: { col: string; dir: "asc" | "desc" } }) => {
@@ -54,6 +58,7 @@ export const CustomerMasterTable: React.FC<CustomerMasterTableProps> = ({
   setIsDeleteDialogOpen,
   openApprovalModal,
   setRejectDialogContext,
+  isReviewing = false,
 }) => {
   if (customerSubTab === "active") {
     return (
@@ -87,8 +92,8 @@ export const CustomerMasterTable: React.FC<CustomerMasterTableProps> = ({
                         size="icon"
                         onClick={() => openEditDialog(item)}
                         className="h-8 w-8 text-blue-600 hover:bg-blue-50"
-                        disabled={!canEditActiveTab}
-                        title={!canEditActiveTab ? "View Only" : "Edit"}
+                        disabled={!canEditActiveTab || Boolean((item as any).has_pending_edit)}
+                        title={!canEditActiveTab ? "View Only" : (item as any).has_pending_edit ? "Edit pending approval - it can be edited again once approved, rejected or withdrawn" : "Edit"}
                       >
                         <Pencil className="h-4 w-4" />
                       </Button>
@@ -132,11 +137,7 @@ export const CustomerMasterTable: React.FC<CustomerMasterTableProps> = ({
                     >
                       {item.status}
                     </Badge>
-                    {(item as any).has_pending_edit && (
-                      <Badge variant="outline" className="border-amber-300 text-amber-700 bg-amber-50">
-                        Edit pending approval
-                      </Badge>
-                    )}
+                    {(item as any).has_pending_edit && <PendingEditBadge item={item} master={"customers"} label="Pending approval" />}
                   </div>
                 </div>
               ))}
@@ -155,7 +156,7 @@ export const CustomerMasterTable: React.FC<CustomerMasterTableProps> = ({
         {/* Desktop table */}
         <div className="hidden md:flex flex-col h-[600px]">
           <div className="flex-1 overflow-auto rounded-b-2xl">
-            <table className="w-full caption-bottom text-sm">
+            <MasterDataTable tableKey="customers" className="w-full caption-bottom text-sm">
               <TableHeader className="sticky top-0 z-20 bg-slate-50 shadow-sm">
                 <TableRow className="hover:bg-transparent border-b">
                   <TableHead
@@ -252,15 +253,7 @@ export const CustomerMasterTable: React.FC<CustomerMasterTableProps> = ({
                             >
                               {item.status}
                             </Badge>
-                            {(item as any).has_pending_edit && (
-                              <Badge
-                                variant="outline"
-                                className="border-amber-300 text-amber-700 bg-amber-50 whitespace-nowrap"
-                                title="An edit to this record is awaiting admin approval"
-                              >
-                                Edit pending
-                              </Badge>
-                            )}
+                            {(item as any).has_pending_edit && <PendingEditBadge item={item} master={"customers"} label="Pending approval" />}
                           </div>
                         </TableCell>
                         <TableCell className="text-right pr-6">
@@ -270,8 +263,8 @@ export const CustomerMasterTable: React.FC<CustomerMasterTableProps> = ({
                               size="icon"
                               onClick={() => openEditDialog(item)}
                               className="h-8 w-8 text-blue-600 hover:bg-blue-50"
-                              disabled={!canEditActiveTab}
-                              title={!canEditActiveTab ? "View Only" : "Edit Customer"}
+                              disabled={!canEditActiveTab || Boolean((item as any).has_pending_edit)}
+                              title={!canEditActiveTab ? "View Only" : (item as any).has_pending_edit ? "Edit pending approval - it can be edited again once approved, rejected or withdrawn" : "Edit Customer"}
                             >
                               <Pencil className="h-4 w-4" />
                             </Button>
@@ -310,7 +303,7 @@ export const CustomerMasterTable: React.FC<CustomerMasterTableProps> = ({
                   </>
                 )}
               </TableBody>
-            </table>
+            </MasterDataTable>
           </div>
         </div>
       </>
@@ -319,102 +312,25 @@ export const CustomerMasterTable: React.FC<CustomerMasterTableProps> = ({
 
   /* Pending Approval */
   return (
-    <div className="flex flex-col h-[600px]">
-      <div className="flex-1 overflow-auto rounded-b-2xl">
-        {pendingCustomers.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full gap-3 text-slate-400">
-            <CheckCircle2 className="h-10 w-10 text-emerald-300" />
-            <p className="text-sm font-medium">No pending approvals</p>
-          </div>
-        ) : (
-          <>
-            {/* Mobile card view */}
-            <div className="md:hidden p-3 space-y-3">
-              {pendingCustomers.map((item) => {
-                const isEdit = item.request_type === "edit"
-                const submittedBy = isEdit ? item.pending_edit_by_name || item.created_by_name : item.created_by_name
-                return (
-                  <div key={item.id} className="border border-slate-100 rounded-xl p-4 bg-white shadow-sm space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <p className="font-semibold text-slate-800">{item.customer_name}</p>
-                          <Badge variant="outline" className={isEdit ? "border-amber-300 text-amber-700 bg-amber-50" : "border-blue-300 text-blue-700 bg-blue-50"}>
-                            {isEdit ? "Edit Request" : "New Record"}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-slate-500 mt-0.5">{item.customer_id}</p>
-                      </div>
-                    </div>
-                    <div className="text-xs text-slate-500 space-y-1">
-                      <p>
-                        <span className="font-medium text-slate-600">Contact: </span>
-                        {item.contact_person || "—"} ({item.contact || "—"})
-                      </p>
-                      <p>
-                        <span className="font-medium text-slate-600">Submitted by: </span>
-                        {submittedBy || "—"}
-                      </p>
-                    </div>
-                    <div className="flex justify-end gap-2 pt-2 border-t">
-                      {openApprovalModal && (
-                        <Button variant="outline" size="sm" onClick={() => openApprovalModal("customers", item)} className="gap-1 text-primary hover:bg-primary/5">
-                          <Eye className="h-3.5 w-3.5" /> Review Details
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-
-            {/* Desktop Table View */}
-            <div className="hidden md:block">
-              <table className="w-full caption-bottom text-sm">
-                <TableHeader className="sticky top-0 z-20 bg-slate-50 shadow-sm">
-                  <TableRow className="hover:bg-transparent border-b">
-                    <TableHead className="pl-6">Type</TableHead>
-                    <TableHead>Customer Name</TableHead>
-                    <TableHead>Contact Person</TableHead>
-                    <TableHead>Submitted By</TableHead>
-                    <TableHead>Submitted On</TableHead>
-                    <TableHead className="text-right pr-6">Action</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {pendingCustomers.map((item) => {
-                    const isEdit = item.request_type === "edit"
-                    const submittedBy = isEdit ? item.pending_edit_by_name || item.created_by_name : item.created_by_name
-                    const submittedOn = isEdit ? item.pending_edit_at : item.created_at
-                    return (
-                      <TableRow key={item.id} className="hover:bg-slate-50/30 transition-colors border-b border-slate-50 h-16">
-                        <TableCell className="pl-6">
-                          <Badge variant="outline" className={isEdit ? "border-amber-300 text-amber-700 bg-amber-50" : "border-blue-300 text-blue-700 bg-blue-50"}>
-                            {isEdit ? "Edit Request" : "New Record"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="font-semibold text-slate-900">{item.customer_name}</TableCell>
-                        <TableCell>{item.contact_person || "—"}</TableCell>
-                        <TableCell>{submittedBy || "—"}</TableCell>
-                        <TableCell className="text-slate-500 text-xs">
-                          {submittedOn ? new Date(submittedOn).toLocaleDateString() : "—"}
-                        </TableCell>
-                        <TableCell className="text-right pr-6">
-                          {openApprovalModal && (
-                            <Button variant="outline" size="sm" onClick={() => openApprovalModal("customers", item)} className="gap-1.5 text-primary border-primary/30 hover:bg-primary/5">
-                              <Eye className="h-3.5 w-3.5" /> Review Request
-                            </Button>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </table>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+    <PendingApprovalTable
+      pendingItems={pendingCustomers}
+      tabName="customers"
+      isReviewing={isReviewing}
+      openApprovalModal={openApprovalModal}
+      setRejectDialogContext={setRejectDialogContext}
+      codeLabel="ID"
+      getCode={(item) => item.customer_id}
+      nameLabel="Customer Name"
+      getName={(item) => item.customer_name}
+      extraColumns={[
+        {
+          key: "contact_person",
+          header: "Contact Person",
+          mobileFullWidth: true,
+          render: (item) => item.contact_person || "—",
+          renderMobile: (item) => `${item.contact_person || "—"} (${item.contact || "—"})`,
+        },
+      ]}
+    />
   )
 }
