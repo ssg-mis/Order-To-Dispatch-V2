@@ -1,6 +1,6 @@
 "use client"
 
-import {useState, useMemo, useEffect, useRef} from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -21,8 +21,15 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Combobox } from "@/components/ui/combobox"
-import { masterHistoryApi, driverMasterApi } from "@/lib/api-service"
+import { masterHistoryApi, driverMasterApi, orderApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
+import { extractErrorMessage } from "@/lib/error-message"
+import { RtoCodeSelect, useActiveRtoCodes } from "@/components/masters/forms/RtoCodeSelect"
+import { AddressLocationFields } from "@/components/masters/forms/AddressLocationFields"
+import { FileUploadField } from "@/components/file-upload-field"
+import { FileLink, isFileUrl } from "@/components/file-link"
 import { useToast } from "@/hooks/use-toast"
 
 import { fmtDate, fmtDateTime, fmtHistoryAmount } from "@/lib/table-format"
@@ -68,6 +75,7 @@ export function DriverEffectiveDatesModalView({
 
   const queryClient = useQueryClient()
   const { toast } = useToast()
+  const resolvedRtoCodes = useActiveRtoCodes(activeRtoCodes)
 
   const getTodayStr = () => {
     const d = new Date()
@@ -89,13 +97,9 @@ export function DriverEffectiveDatesModalView({
     driver_name: driverForm.driver_name || "",
     mobile_no: driverForm.mobile_no || "",
     email_id: driverForm.email_id || "",
-    pan_no: driverForm.pan_no || "",
     status: driverForm.status || "Active",
     // License & RTO
     driving_licence_no: driverForm.driving_licence_no || "",
-    driving_licence_type: driverForm.driving_licence_type || "",
-    valid_upto: driverForm.valid_upto?.split("T")[0] || "",
-    rto: driverForm.rto || "",
     rto_id: driverForm.rto_id ? String(driverForm.rto_id) : "",
     trans_valid_upto: driverForm.trans_valid_upto?.split("T")[0] || "",
     lmv_valid_upto: driverForm.lmv_valid_upto?.split("T")[0] || "",
@@ -103,8 +107,15 @@ export function DriverEffectiveDatesModalView({
     // Identity & Address
     aadhaar_no: driverForm.aadhaar_no || "",
     aadhaar_upload: driverForm.aadhaar_upload || "",
+    pan_no: driverForm.pan_no || "",
+    pan_upload: driverForm.pan_upload || "",
     address_line1: driverForm.address_line1 || "",
     state_id: driverForm.state_id ? String(driverForm.state_id) : "",
+    district: driverForm.district || "",
+    sub_district: driverForm.sub_district || "",
+    thana: driverForm.thana || "",
+    post: driverForm.post || "",
+    city: driverForm.city || "",
     pincode: driverForm.pincode || "",
   })
 
@@ -134,6 +145,12 @@ export function DriverEffectiveDatesModalView({
       if (res?.success && Array.isArray(res.data)) {
         return res.data.map((item: any) => ({
           ...item,
+          fieldName:
+            item.fieldName === "RTO Code"
+              ? "RTO Code (Reference)"
+              : item.fieldName === "Address"
+                ? "Address Line"
+                : item.fieldName,
           wefDate: item.applicableFrom || item.wef_date || item.createdAt,
         }))
       }
@@ -151,29 +168,32 @@ export function DriverEffectiveDatesModalView({
   }
 
   const DEDICATED_COLUMNS: Record<DriverSectionType, string[]> = {
-    basic: ["Driver Name", "Mobile No", "Email ID", "PAN No", "Status"],
-    license_rto: ["Driving Licence No", "DL Type", "DL Valid Upto", "RTO", "RTO Code", "Trans Valid Upto", "LMV Valid Upto", "Driving Licence Upload"],
-    identity_address: ["Aadhaar No", "Aadhaar Upload", "Address", "State", "Pincode"],
+    basic: ["Driver Name", "Mobile No", "Email ID", "Status"],
+    license_rto: ["Driving Licence No", "RTO Code (Reference)", "Trans Valid Upto", "LMV Valid Upto", "Driving Licence Upload"],
+    identity_address: ["Aadhaar No", "Aadhaar Upload", "PAN No", "PAN Upload", "Address Line", "State", "District", "Sub-District", "Thana", "Post", "City", "Pincode"],
   }
 
   const FIELD_LABEL_TO_KEY: Record<string, string> = {
     "Driver Name": "driver_name",
     "Mobile No": "mobile_no",
     "Email ID": "email_id",
-    "PAN No": "pan_no",
     "Status": "status",
     "Driving Licence No": "driving_licence_no",
-    "DL Type": "driving_licence_type",
-    "DL Valid Upto": "valid_upto",
-    "RTO": "rto",
-    "RTO Code": "rto_id",
+    "RTO Code (Reference)": "rto_id",
     "Trans Valid Upto": "trans_valid_upto",
     "LMV Valid Upto": "lmv_valid_upto",
     "Driving Licence Upload": "dl_upload",
     "Aadhaar No": "aadhaar_no",
     "Aadhaar Upload": "aadhaar_upload",
-    "Address": "address_line1",
+    "PAN No": "pan_no",
+    "PAN Upload": "pan_upload",
+    "Address Line": "address_line1",
     "State": "state_id",
+    "District": "district",
+    "Sub-District": "sub_district",
+    "Thana": "thana",
+    "Post": "post",
+    "City": "city",
     "Pincode": "pincode",
   }
 
@@ -183,8 +203,8 @@ export function DriverEffectiveDatesModalView({
   // two records ever share a display name).
   const getRtoLabel = (id: any) => {
     if (!id) return "—"
-    const found = activeRtoCodes.find((r: any) => String(r.id) === String(id))
-    return found ? `${found.code} - ${found.name} (#${found.id})` : id
+    const found = resolvedRtoCodes.find((r: any) => String(r.id) === String(id))
+    return found ? `${found.code ? `${found.code} - ` : ""}${found.rto_name || found.name} (#${found.id})` : id
   }
 
   const getStateLabel = (id: any) => {
@@ -207,7 +227,8 @@ export function DriverEffectiveDatesModalView({
     return raw.replace(/\s*\(#\d+\)/g, "")
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("driver_master", activeSection)
+  const rawItems = (driverId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -236,7 +257,7 @@ export function DriverEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
@@ -264,14 +285,22 @@ export function DriverEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("driver_master", driverId)
+
   const handleSaveNewVersion = async () => {
-    if (!driverId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
+    }
+    if (activeSection === "identity_address") {
+      const pin = (newVersionForm.pincode || "").toString().trim()
+      if (pin && !/^[0-9]{6}$/.test(pin)) {
+        toast({ title: "Validation Error", description: "PIN Code must be exactly 6 digits", variant: "destructive" })
+        return
+      }
     }
 
     try {
@@ -284,72 +313,78 @@ export function DriverEffectiveDatesModalView({
         const oldValue = isRtoRef
           ? getRtoLabel(driverForm[key])
           : isStateRef
-          ? getStateLabel(driverForm[key])
-          : (driverForm[key] ?? "—")
+            ? getStateLabel(driverForm[key])
+            : (driverForm[key] || "—")
         const newValue = isRtoRef
           ? getRtoLabel(newVersionForm[key])
           : isStateRef
-          ? getStateLabel(newVersionForm[key])
-          : (newVersionForm[key] || "—")
-        return { fieldName: label, oldValue, newValue }
+            ? getStateLabel(newVersionForm[key])
+            : (newVersionForm[key] || "—")
+        return { fieldName: label, oldValue: String(oldValue), newValue: String(newValue) }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "driver_master",
-          recordId: driverId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      let masterUpdatePayload: Record<string, any> | undefined
+      if (Boolean(newVersionForm.wefDate)) {
+        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
+        masterUpdatePayload = {}
+        for (const key of sectionKeys) {
+          if (key === "rto_id") {
+            masterUpdatePayload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
+          } else if (key === "state_id") {
+            masterUpdatePayload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
+            const selectedState = activeStates.find((s: any) => String(s.id) === String(newVersionForm[key]))
+            if (selectedState) masterUpdatePayload.state = selectedState.state_name
+          } else {
+            masterUpdatePayload[key] = newVersionForm[key]
+          }
+        }
+      }
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "driver_master",
+        recordId: driverId,
+        section: activeSection,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (driverId && masterUpdatePayload) {
+          const updated = await driverMasterApi.getById(driverId)
+          if (updated?.success && updated.data && onDriverUpdated) {
+            onDriverUpdated(updated.data)
+          }
+        }
+        if (!driverId && onDriverUpdated) {
+          onDriverUpdated(computeMergedDraftMasterData("driver_master", driverForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
-        const payload: Record<string, any> = {}
-        for (const key of sectionKeys) {
-          if (key === "rto_id") {
-            payload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
-          } else if (key === "state_id") {
-            payload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
-            const selectedState = activeStates.find((s: any) => String(s.id) === String(newVersionForm[key]))
-            if (selectedState) payload.state = selectedState.state_name
-          } else {
-            payload[key] = newVersionForm[key]
-          }
-        }
-        await driverMasterApi.update(driverId, payload)
-
-        const updated = await driverMasterApi.getById(driverId)
-        if (updated?.success && updated.data && onDriverUpdated) {
-          onDriverUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-drivers"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["driver-history-modal", driverId] })
-      await queryClient.invalidateQueries({ queryKey: ["driver-sectional-history"] })
-      await refetch()
+      if (driverId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "driver_master", driverId, [
+        ["master-drivers"],
+        ["driver-history-modal", driverId],
+        ["driver-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "driver_master", driverId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -380,7 +415,7 @@ export function DriverEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -388,24 +423,60 @@ export function DriverEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["driver-history-modal", driverId] })
-      await queryClient.invalidateQueries({ queryKey: ["driver-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "driver_master",
+        recordId: driverId,
+        section: activeSection,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!driverId && onDriverUpdated) {
+          onDriverUpdated(computeMergedDraftMasterData("driver_master", driverForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (driverId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "driver_master", driverId, [
+        ["master-drivers"],
+        ["driver-history-modal", driverId],
+        ["driver-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "driver_master", driverId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
+    }
+  }
+
+  const [uploadingKey, setUploadingKey] = useState<string | null>(null)
+
+  const handleDocUpload = async (file: File, key: string) => {
+    try {
+      setUploadingKey(key)
+      const res = await orderApi.uploadFile(file)
+      if (res?.success && res.data?.url) {
+        setNewVersionForm((prev) => ({ ...prev, [key]: res.data.url }))
+        toast({ title: "Success", description: "File uploaded successfully" })
+      } else {
+        throw new Error(extractErrorMessage(res, "Upload failed"))
+      }
+    } catch (err: any) {
+      toast({ title: "Error", description: extractErrorMessage(err, "Failed to upload file"), variant: "destructive" })
+    } finally {
+      setUploadingKey(null)
     }
   }
 
   const renderField = (label: string) => {
     const key = FIELD_LABEL_TO_KEY[label]
-    const isDate = ["valid_upto", "trans_valid_upto", "lmv_valid_upto"].includes(key)
+    const isDate = ["trans_valid_upto", "lmv_valid_upto"].includes(key)
     const isImage = key.endsWith("_upload")
 
     if (key === "status") {
       return (
-        <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+        <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
           <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
             <SelectValue placeholder="Select Status" />
           </SelectTrigger>
@@ -418,27 +489,37 @@ export function DriverEffectiveDatesModalView({
     }
     if (key === "rto_id") {
       return (
-        <Select value={newVersionForm.rto_id ? String(newVersionForm.rto_id) : ""} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, rto_id: val }))}>
-          <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-            <SelectValue placeholder="Select RTO Code" />
-          </SelectTrigger>
-          <SelectContent>
-            {activeRtoCodes.map((r: any) => (
-              <SelectItem key={r.id} value={String(r.id)}>{r.code} - {r.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <RtoCodeSelect
+          value={newVersionForm.rto_id}
+          activeRtoCodes={activeRtoCodes}
+          onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, rto_id: val }))}
+          placeholder="Select RTO Code (Reference)"
+          triggerClassName="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors w-full"
+        />
       )
     }
-    if (key === "state_id") {
+    if (key === "pincode") {
       return (
-        <Combobox
-          options={activeStates.map((s: any) => ({ value: String(s.id), label: [s.gst_state_code, s.short_name, s.state_name].filter(Boolean).join(" ") }))}
-          value={newVersionForm.state_id}
-          onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, state_id: val }))}
-          placeholder="Select state"
-          searchPlaceholder="Search state..."
-          className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+        <Input
+          type="text"
+          className="h-9 text-xs font-mono bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+          value={newVersionForm.pincode ?? ""}
+          onChange={(e) => setNewVersionForm(prev => ({ ...prev, pincode: e.target.value.replace(/[^0-9]/g, "").slice(0, 6) }))}
+          placeholder="PIN Code (6 digits)"
+        />
+      )
+    }
+    if (isImage) {
+      return (
+        <FileUploadField
+          accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf"
+          value={newVersionForm[key]}
+          uploading={uploadingKey === key}
+          helperText="Max file size: 20 MB"
+          className="space-y-1.5"
+          triggerClassName="h-9"
+          onFilesSelected={(files) => { if (files[0]) handleDocUpload(files[0], key) }}
+          onRemove={() => setNewVersionForm((prev) => ({ ...prev, [key]: "" }))}
         />
       )
     }
@@ -449,10 +530,12 @@ export function DriverEffectiveDatesModalView({
         className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
         value={newVersionForm[key] ?? ""}
         onChange={(e) => setNewVersionForm(prev => ({ ...prev, [key]: e.target.value }))}
-        placeholder={isImage ? "Paste file URL" : label}
+        placeholder={label}
       />
     )
   }
+
+  const ADDRESS_SECTION_LABELS = new Set(["Address Line", "State", "District", "Sub-District", "Thana", "Post", "City", "Pincode"])
 
   const SECTION_TABS: { key: DriverSectionType; label: string; icon: any; activeClass: string }[] = [
     { key: "basic", label: "Basic Details History", icon: User, activeClass: "bg-slate-900" },
@@ -463,45 +546,44 @@ export function DriverEffectiveDatesModalView({
   return (
     <div className="w-full min-w-0 max-w-full pb-8 space-y-4 text-slate-800">
       <div className="sticky -top-6 z-10 -mx-6 -mt-6 space-y-4 border-b border-slate-200 bg-background px-6 pb-4 pt-2">
-      <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onBack}
-          className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to Driver Form
-        </Button>
-      </div>
-
-      <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-          <Clock className="h-4 w-4 text-blue-600" />
-          Driver Effective-Dated Versions & History
-        </h2>
-        <p className="text-xs text-slate-500 font-medium mt-0.5">
-          Driver: <span className="font-bold text-slate-800">{driverName || `#${driverId}`}</span>
-        </p>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        {SECTION_TABS.map((tab) => (
-          <button
-            key={tab.key}
+        <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
+          <Button
             type="button"
-            onClick={() => { setActiveSection(tab.key); setIsAdding(false) }}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-              activeSection === tab.key
+            variant="outline"
+            size="sm"
+            onClick={onBack}
+            className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to Driver Form
+          </Button>
+        </div>
+
+        <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <Clock className="h-4 w-4 text-blue-600" />
+            Driver Effective-Dated Versions & History
+          </h2>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            Driver: <span className="font-bold text-slate-800">{driverName || `#${driverId}`}</span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {SECTION_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => { setActiveSection(tab.key); setIsAdding(false) }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${activeSection === tab.key
                 ? `${tab.activeClass} text-white shadow-xs`
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200"
-            }`}
-          >
-            <tab.icon className="h-3.5 w-3.5" />
-            {tab.label}
-          </button>
-        ))}
-      </div>
+                }`}
+            >
+              <tab.icon className="h-3.5 w-3.5" />
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="mb-4 flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200">
@@ -516,9 +598,9 @@ export function DriverEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
-            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
-              isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
-            }`}
+            disabled={Boolean(driverId) && isLocked && !isAdding}
+            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
+              }`}
             onClick={() => {
               if (!isAdding) {
                 // Opening a fresh blank form (not via Edit) - clear any stale edit-tracking state.
@@ -533,6 +615,13 @@ export function DriverEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="driver_master"
+        recordId={driverId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-drivers"], ["driver-history-modal", driverId], ["driver-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -558,13 +647,45 @@ export function DriverEffectiveDatesModalView({
               />
             </div>
 
-            {DEDICATED_COLUMNS[activeSection].map((label) => (
+            {DEDICATED_COLUMNS[activeSection]
+              .filter((label) => !(activeSection === "identity_address" && ADDRESS_SECTION_LABELS.has(label)))
+              .map((label) => (
               <div key={label} className="space-y-1.5">
                 <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">{label}</Label>
                 {renderField(label)}
               </div>
             ))}
           </div>
+
+          {activeSection === "identity_address" && (
+            <div className="rounded-xl border border-slate-200 p-3.5 space-y-3 bg-slate-50/50">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                <span className="text-xs font-bold text-slate-900">Address</span>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Address Line</Label>
+                {renderField("Address Line")}
+              </div>
+              <AddressLocationFields
+                value={newVersionForm as any}
+                activeStates={activeStates}
+                fieldClassName="bg-white"
+                onChange={({ state: _stateName, state_id, ...rest }) =>
+                  setNewVersionForm((prev) => ({
+                    ...prev,
+                    ...rest,
+                    ...(state_id !== undefined ? { state_id: state_id ? String(state_id) : "" } : {}),
+                  }))
+                }
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Pincode</Label>
+                  {renderField("Pincode")}
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-3 border-t border-emerald-200/80">
             <Button
@@ -579,7 +700,7 @@ export function DriverEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -630,22 +751,23 @@ export function DriverEffectiveDatesModalView({
                 return (
                   <tr
                     key={version.wefDate}
-                    className={`transition-colors ${
-                      isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
-                    } hover:bg-slate-100/80`}
+                    className={`transition-colors ${isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
+                      } hover:bg-slate-100/80`}
                   >
                     <td className="py-2 px-3 font-bold text-slate-900 bg-amber-50/50 border-r border-slate-300 whitespace-nowrap text-right">
                       <div className="flex items-center justify-end gap-1">
                         <Calendar className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                         <span className="font-mono text-[11px]">{formattedWef}</span>
-                        
-                        
+
+
                       </div>
                     </td>
 
                     {DEDICATED_COLUMNS[activeSection].map((label) => (
                       <td key={label} className={`py-2.5 px-3 border-r border-slate-200 text-slate-700 font-medium ${isDateLabel(label) ? "text-right" : ""}`}>
-                        {dispVal((fmtHistoryAmount(label, getSnapshotValue(version, label)) ?? getSnapshotValue(version, label)))}
+                        {isFileUrl(getSnapshotValue(version, label))
+                          ? <FileLink url={getSnapshotValue(version, label)} />
+                          : dispVal((fmtHistoryAmount(label, getSnapshotValue(version, label)) ?? getSnapshotValue(version, label)))}
                       </td>
                     ))}
 
@@ -680,6 +802,7 @@ export function DriverEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -690,8 +813,9 @@ export function DriverEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

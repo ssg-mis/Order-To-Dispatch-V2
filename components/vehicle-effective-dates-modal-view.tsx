@@ -1,6 +1,6 @@
 "use client"
 
-import {useState, useMemo, useEffect, useRef} from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -26,9 +26,17 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { RtoCodeSelect, useActiveRtoCodes } from "@/components/masters/forms/RtoCodeSelect"
 import { Combobox } from "@/components/ui/combobox"
 import { MultiCombobox } from "@/components/ui/multi-combobox"
-import { masterHistoryApi, vehicleMasterApi } from "@/lib/api-service"
+import { masterHistoryApi, vehicleMasterApi, orderApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
+import { extractErrorMessage } from "@/lib/error-message"
+import { FileUploadField } from "@/components/file-upload-field"
+import { FileLink, isFileUrl } from "@/components/file-link"
+import { GpsLookupSelect } from "@/components/gps-lookup-select"
 import { useToast } from "@/hooks/use-toast"
 import { fmtDate, fmtDateTime, fmtHistoryAmount } from "@/lib/table-format"
 import { fmtHistoryWeight } from "@/lib/weight-col"
@@ -39,7 +47,13 @@ import { useWeightDecimals } from "@/hooks/use-weight-decimals"
 const displayVal = (v: any): any =>
   typeof v === "string" && /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(v.trim()) ? fmtDate(v.trim()) : v
 
+// Callers may still pass the old per-section keys; tax_compliance, permits and
+// documents are all shown together under the single "compliance" history.
 type VehicleSectionType = "basic" | "weights" | "tax_compliance" | "permits" | "gps" | "documents"
+type HistorySection = "basic" | "weights" | "compliance" | "gps"
+
+const toHistorySection = (s: VehicleSectionType): HistorySection =>
+  s === "tax_compliance" || s === "permits" || s === "documents" ? "compliance" : s
 
 interface VehicleEffectiveDatesModalViewProps {
   vehicleId: number
@@ -49,6 +63,8 @@ interface VehicleEffectiveDatesModalViewProps {
   targetFieldName?: string
   transporterOptions?: any[]
   activeRtoCodes?: any[]
+  activeVehicleTypes?: any[]
+  activeFuelTypes?: any[]
   onBack: () => void
   onVehicleUpdated?: (data: any) => void
 }
@@ -61,6 +77,8 @@ export function VehicleEffectiveDatesModalView({
   targetFieldName,
   transporterOptions = [],
   activeRtoCodes = [],
+  activeVehicleTypes = [],
+  activeFuelTypes = [],
   onBack,
   onVehicleUpdated,
 }: VehicleEffectiveDatesModalViewProps) {
@@ -76,13 +94,14 @@ export function VehicleEffectiveDatesModalView({
 
   const queryClient = useQueryClient()
   const { toast } = useToast()
+  const resolvedRtoCodes = useActiveRtoCodes(activeRtoCodes)
 
   const getTodayStr = () => {
     const d = new Date()
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
   }
 
-  const [activeSection, setActiveSection] = useState<VehicleSectionType>(initialSection)
+  const [activeSection, setActiveSection] = useState<HistorySection>(toHistorySection(initialSection))
   const [isAdding, setIsAdding] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   // Tracks the version currently loaded via "Edit" (its row ids + original
@@ -90,6 +109,24 @@ export function VehicleEffectiveDatesModalView({
   // rows instead of leaving a stale duplicate version behind at the old date.
   const [editingVersion, setEditingVersion] = useState<{ ids: number[]; wefDate: string } | null>(null)
   const wefDateInputRef = useRef<HTMLInputElement | null>(null)
+  const [uploadingKey, setUploadingKey] = useState<string | null>(null)
+
+  const handleDocUpload = async (file: File, key: string) => {
+    try {
+      setUploadingKey(key)
+      const res = await orderApi.uploadFile(file)
+      if (res?.success && res.data?.url) {
+        setNewVersionForm((prev) => ({ ...prev, [key]: res.data.url }))
+        toast({ title: "Success", description: "File uploaded successfully" })
+      } else {
+        throw new Error(extractErrorMessage(res, "Upload failed"))
+      }
+    } catch (err: any) {
+      toast({ title: "Error", description: extractErrorMessage(err, "Failed to upload file"), variant: "destructive" })
+    } finally {
+      setUploadingKey(null)
+    }
+  }
 
   const getInitialFormState = () => ({
     wefDate: getTodayStr(),
@@ -146,7 +183,7 @@ export function VehicleEffectiveDatesModalView({
   }, [isAdding, activeSection])
 
   useEffect(() => {
-    setActiveSection(initialSection)
+    setActiveSection(toHistorySection(initialSection))
     setIsAdding(true)
     setEditingVersion(null)
   }, [initialSection])
@@ -159,6 +196,7 @@ export function VehicleEffectiveDatesModalView({
       if (res?.success && Array.isArray(res.data)) {
         return res.data.map((item: any) => ({
           ...item,
+          fieldName: item.fieldName === "Transporter" ? "Primary Transporter" : item.fieldName,
           wefDate: item.applicableFrom || item.wef_date || item.createdAt,
         }))
       }
@@ -169,32 +207,31 @@ export function VehicleEffectiveDatesModalView({
     refetchOnMount: "always",
   })
 
-  const sectionTitles: Record<VehicleSectionType, string> = {
+  const sectionTitles: Record<HistorySection, string> = {
     basic: "Basic Details History Table",
     weights: "Weights History Table",
-    tax_compliance: "Tax & Compliance History Table",
-    permits: "Permits History Table",
+    compliance: "Compliance & Documents History Table",
     gps: "GPS Tracking History Table",
-    documents: "Documents History Table",
   }
 
-  const DEDICATED_COLUMNS: Record<VehicleSectionType, string[]> = {
-    basic: ["Registration No", "Vehicle Type", "Transporter", "Status", "Fuel Type", "RTO", "RTO Code", "Additional Transporters"],
+  const DEDICATED_COLUMNS: Record<HistorySection, string[]> = {
+    basic: ["Registration No", "Vehicle Type", "Primary Transporter", "Status", "Fuel Type", "RTO Code (Reference)", "Additional Transporters", "RC Image"],
     weights: ["GVW (KGS)", "ULW (KGS)", "Passing (KGS)"],
-    tax_compliance: ["Road Tax Expiry", "Life Time Tax", "Pollution Expiry", "Insurance Expiry", "Fitness Expiry"],
-    permits: ["State Permit Expiry", "State Permit Type", "National Permit Expiry"],
+    compliance: [
+      "Road Tax Expiry", "Life Time Tax", "Pollution Expiry", "Insurance Expiry", "Fitness Expiry",
+      "State Permit Expiry", "National Permit Expiry",
+      "Road Tax Image", "Life Time Tax Image", "Pollution Image", "Insurance Image", "Fitness Image", "State Permit Image", "National Permit Image",
+    ],
     gps: ["GPS Company", "GPS Type", "GPS API/Tracking Link", "GPS Valid Upto", "GPS Installed By"],
-    documents: ["RC Image", "Road Tax Image", "Life Time Tax Image", "Pollution Image", "Insurance Image", "Fitness Image", "State Permit Image", "National Permit Image"],
   }
 
   const FIELD_LABEL_TO_KEY: Record<string, string> = {
     "Registration No": "registration_no",
     "Vehicle Type": "vehicle_type",
-    "Transporter": "transporter",
+    "Primary Transporter": "transporter",
     "Status": "status",
     "Fuel Type": "fuel_type",
-    "RTO": "rto",
-    "RTO Code": "rto_id",
+    "RTO Code (Reference)": "rto_id",
     "Additional Transporters": "additional_transporter_ids",
     "GVW (KGS)": "gvw",
     "ULW (KGS)": "ulw",
@@ -205,7 +242,6 @@ export function VehicleEffectiveDatesModalView({
     "Insurance Expiry": "insurance",
     "Fitness Expiry": "fitness",
     "State Permit Expiry": "state_permit",
-    "State Permit Type": "state_permit_type",
     "National Permit Expiry": "national_permit",
     "GPS Company": "gps_company",
     "GPS Type": "gps_type",
@@ -228,8 +264,8 @@ export function VehicleEffectiveDatesModalView({
   // two records ever share a display name).
   const getRtoLabel = (id: any) => {
     if (!id) return "—"
-    const found = activeRtoCodes.find((r: any) => String(r.id) === String(id))
-    return found ? `${found.code} - ${found.name} (#${found.id})` : id
+    const found = resolvedRtoCodes.find((r: any) => String(r.id) === String(id))
+    return found ? `${found.code ? `${found.code} - ` : ""}${found.rto_name || found.name} (#${found.id})` : id
   }
 
   const getTransporterListLabel = (ids: any[]) => {
@@ -259,7 +295,8 @@ export function VehicleEffectiveDatesModalView({
     return displayVal(raw.replace(/\s*\(#\d+\)/g, ""))
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("vehicle_master", activeSection)
+  const rawItems = (vehicleId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -288,7 +325,7 @@ export function VehicleEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: item.createdAt || item.updatedAt || item.changedAt, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: item.createdAt || item.updatedAt || item.changedAt, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
@@ -316,11 +353,12 @@ export function VehicleEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("vehicle_master", vehicleId)
+
   const handleSaveNewVersion = async () => {
-    if (!vehicleId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -336,70 +374,76 @@ export function VehicleEffectiveDatesModalView({
         const oldValue = isRtoRef
           ? getRtoLabel(vehicleForm[key])
           : isTransporterList
-          ? getTransporterListLabel(vehicleForm[key] || [])
-          : (vehicleForm[key] ?? "—")
+            ? getTransporterListLabel(vehicleForm[key] || [])
+            : (vehicleForm[key] ?? "—")
         const newValue = isRtoRef
           ? getRtoLabel(newVersionForm[key])
           : isTransporterList
-          ? getTransporterListLabel((newVersionForm[key] || []).map((v: any) => parseInt(v, 10)))
-          : (newVersionForm[key] || "—")
-        return { fieldName: label, oldValue, newValue }
+            ? getTransporterListLabel((newVersionForm[key] || []).map((v: any) => parseInt(v, 10)))
+            : (newVersionForm[key] || "—")
+        return { fieldName: label, oldValue: String(oldValue), newValue: String(newValue) }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "vehicle_master",
-          recordId: vehicleId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      let masterUpdatePayload: Record<string, any> | undefined
+      if (Boolean(newVersionForm.wefDate)) {
+        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
+        masterUpdatePayload = {}
+        for (const key of sectionKeys) {
+          if (key === "rto_id") {
+            masterUpdatePayload[key] = newVersionForm[key] || null
+          } else if (key === "additional_transporter_ids") {
+            masterUpdatePayload[key] = (newVersionForm[key] || []).map((v: any) => parseInt(v, 10))
+          } else {
+            masterUpdatePayload[key] = newVersionForm[key]
+          }
+        }
+      }
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "vehicle_master",
+        recordId: vehicleId,
+        section: activeSection,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (vehicleId && masterUpdatePayload) {
+          const updated = await vehicleMasterApi.getById(vehicleId)
+          if (updated?.success && updated.data && onVehicleUpdated) {
+            onVehicleUpdated(updated.data)
+          }
+        }
+        if (!vehicleId && onVehicleUpdated) {
+          onVehicleUpdated(computeMergedDraftMasterData("vehicle_master", vehicleForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
-        const payload: Record<string, any> = {}
-        for (const key of sectionKeys) {
-          if (key === "rto_id") {
-            payload[key] = newVersionForm[key] || null
-          } else if (key === "additional_transporter_ids") {
-            payload[key] = (newVersionForm[key] || []).map((v: any) => parseInt(v, 10))
-          } else {
-            payload[key] = newVersionForm[key]
-          }
-        }
-        await vehicleMasterApi.update(vehicleId, payload)
-
-        const updated = await vehicleMasterApi.getById(vehicleId)
-        if (updated?.success && updated.data && onVehicleUpdated) {
-          onVehicleUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["vehicle_master"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["vehicle-history-modal", vehicleId] })
-      await queryClient.invalidateQueries({ queryKey: ["vehicle-sectional-history"] })
-      await refetch()
+      if (vehicleId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "vehicle_master", vehicleId, [
+        ["vehicle_master"],
+        ["vehicle-history-modal", vehicleId],
+        ["vehicle-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "vehicle_master", vehicleId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -435,7 +479,7 @@ export function VehicleEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -443,15 +487,48 @@ export function VehicleEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["vehicle-history-modal", vehicleId] })
-      await queryClient.invalidateQueries({ queryKey: ["vehicle-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "vehicle_master",
+        recordId: vehicleId,
+        section: activeSection,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!vehicleId && onVehicleUpdated) {
+          onVehicleUpdated(computeMergedDraftMasterData("vehicle_master", vehicleForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (vehicleId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "vehicle_master", vehicleId, [
+        ["vehicle_master"],
+        ["vehicle-history-modal", vehicleId],
+        ["vehicle-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "vehicle_master", vehicleId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
+
+  // Same list as the Primary Transporter dropdown on the vehicle form: the built-in ownership options first,
+  // then the transporter master.
+  const primaryTransporterNames = useMemo(() => {
+    const builtIns = ["Company Vehicle", "Party Vehicle", "Attached Vehicle"]
+    const names = Array.from(
+      new Set<string>(
+        transporterOptions
+          .map((t: any) => String(t?.transporter_name || "").trim())
+          .filter((n: string) => n && !builtIns.includes(n))
+      )
+    ).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }))
+    const current = String(vehicleForm.transporter || "").trim()
+    const extra = current && !builtIns.includes(current) && !names.includes(current) ? [current] : []
+    return [...builtIns, ...extra, ...names]
+  }, [transporterOptions, vehicleForm.transporter])
 
   const renderField = (label: string) => {
     const key = FIELD_LABEL_TO_KEY[label]
@@ -459,14 +536,36 @@ export function VehicleEffectiveDatesModalView({
     const isNumeric = ["gvw", "ulw", "passing"].includes(key)
     const isImage = key.endsWith("_image")
 
+    if (key === "vehicle_type") {
+      const activeNames = activeVehicleTypes
+        .map((t: any) => String(t?.name || "").trim())
+        .filter(Boolean)
+      const rawType = String(newVersionForm.vehicle_type || "").trim()
+      const matchedActive = activeNames.find((name) => name.toLowerCase() === rawType.toLowerCase())
+      const selectVal = matchedActive || rawType
+      const hasLegacyValue = Boolean(rawType && !matchedActive)
+      return (
+        <Select value={selectVal} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, vehicle_type: val }))}>
+          <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
+            <SelectValue placeholder="Select Vehicle Type" />
+          </SelectTrigger>
+          <SelectContent>
+            {activeNames.map((name) => (
+              <SelectItem key={name} value={name}>{name}</SelectItem>
+            ))}
+            {hasLegacyValue && <SelectItem value={rawType}>{rawType}</SelectItem>}
+          </SelectContent>
+        </Select>
+      )
+    }
     if (key === "transporter") {
       return (
         <Combobox
-          options={transporterOptions.map((t: any) => ({ value: t.transporter_name, label: t.transporter_name }))}
+          options={primaryTransporterNames.map((name) => ({ value: name, label: name }))}
           value={newVersionForm.transporter}
           onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, transporter: val }))}
-          placeholder="Select transporter"
-          searchPlaceholder="Search transporter..."
+          placeholder="Select primary transporter"
+          searchPlaceholder="Search primary transporter..."
           className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
         />
       )
@@ -485,7 +584,7 @@ export function VehicleEffectiveDatesModalView({
     }
     if (key === "status") {
       return (
-        <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+        <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
           <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
             <SelectValue placeholder="Select Status" />
           </SelectTrigger>
@@ -497,45 +596,58 @@ export function VehicleEffectiveDatesModalView({
       )
     }
     if (key === "fuel_type") {
+      const activeNames = activeFuelTypes
+        .filter((f: any) => String(f?.status || "").trim().toLowerCase() === "active")
+        .map((f: any) => String(f?.name || "").trim())
+        .filter(Boolean)
+      const rawFuel = String(newVersionForm.fuel_type || "").trim()
+      const matchedActive = activeNames.find((name) => name.toLowerCase() === rawFuel.toLowerCase()) || ""
       return (
-        <Select value={newVersionForm.fuel_type || "Diesel"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, fuel_type: val }))}>
+        <Select value={matchedActive} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, fuel_type: val }))}>
           <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
             <SelectValue placeholder="Select Fuel Type" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="Diesel">Diesel</SelectItem>
-            <SelectItem value="Petrol">Petrol</SelectItem>
-            <SelectItem value="Electrical">Electrical</SelectItem>
+            {activeNames.map((name) => (
+              <SelectItem key={name} value={name}>{name}</SelectItem>
+            ))}
           </SelectContent>
         </Select>
       )
     }
     if (key === "rto_id") {
       return (
-        <Select value={newVersionForm.rto_id ? String(newVersionForm.rto_id) : ""} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, rto_id: val }))}>
-          <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-            <SelectValue placeholder="Select RTO Code" />
-          </SelectTrigger>
-          <SelectContent>
-            {activeRtoCodes.map((r: any) => (
-              <SelectItem key={r.id} value={String(r.id)}>{r.code} - {r.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <RtoCodeSelect
+          value={newVersionForm.rto_id}
+          activeRtoCodes={activeRtoCodes}
+          onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, rto_id: val }))}
+          placeholder="Select RTO Code (Reference)"
+          triggerClassName="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors w-full"
+        />
       )
     }
-    if (key === "gps_installed_by") {
+    if (key === "gps_company" || key === "gps_type" || key === "gps_installed_by") {
       return (
-        <Select value={newVersionForm.gps_installed_by || ""} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, gps_installed_by: val }))}>
-          <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-            <SelectValue placeholder="Select" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="Company">Company</SelectItem>
-            <SelectItem value="Vehicle Owner">Vehicle Owner</SelectItem>
-            <SelectItem value="Transporter">Transporter</SelectItem>
-          </SelectContent>
-        </Select>
+        <GpsLookupSelect
+          type={key}
+          value={newVersionForm[key]}
+          placeholder="Select"
+          onChange={(val) => setNewVersionForm(prev => ({ ...prev, [key]: val }))}
+          className="h-9 w-full text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+        />
+      )
+    }
+    if (isImage) {
+      return (
+        <FileUploadField
+          accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf"
+          value={newVersionForm[key]}
+          uploading={uploadingKey === key}
+          helperText="Max file size: 20 MB"
+          className="space-y-1.5"
+          onFilesSelected={(files) => { if (files[0]) handleDocUpload(files[0], key) }}
+          onRemove={() => setNewVersionForm((prev) => ({ ...prev, [key]: "" }))}
+        />
       )
     }
     if (key === "passing") {
@@ -573,57 +685,54 @@ export function VehicleEffectiveDatesModalView({
     )
   }
 
-  const SECTION_TABS: { key: VehicleSectionType; label: string; icon: any; activeClass: string }[] = [
+  const SECTION_TABS: { key: HistorySection; label: string; icon: any; activeClass: string }[] = [
     { key: "basic", label: "Basic Details History", icon: Truck, activeClass: "bg-slate-900" },
     { key: "weights", label: "Weights History", icon: Scale, activeClass: "bg-blue-600" },
-    { key: "tax_compliance", label: "Tax & Compliance History", icon: ShieldCheck, activeClass: "bg-amber-600" },
-    { key: "permits", label: "Permits History", icon: FileText, activeClass: "bg-emerald-600" },
+    { key: "compliance", label: "Compliance & Documents History", icon: ShieldCheck, activeClass: "bg-amber-600" },
     { key: "gps", label: "GPS Tracking History", icon: Satellite, activeClass: "bg-indigo-600" },
-    { key: "documents", label: "Documents History", icon: ImageIcon, activeClass: "bg-rose-600" },
   ]
 
   return (
     <div className="w-full min-w-0 max-w-full pb-8 space-y-4 text-slate-800">
       <div className="sticky -top-6 z-10 -mx-6 -mt-6 space-y-4 border-b border-slate-200 bg-background px-6 pb-4 pt-2">
-      <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onBack}
-          className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to Vehicle Form
-        </Button>
-      </div>
-
-      <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-          <Clock className="h-4 w-4 text-blue-600" />
-          Vehicle Effective-Dated Versions & History
-        </h2>
-        <p className="text-xs text-slate-500 font-medium mt-0.5">
-          Vehicle: <span className="font-bold text-slate-800">{registrationNo || `#${vehicleId}`}</span>
-        </p>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        {SECTION_TABS.map((tab) => (
-          <button
-            key={tab.key}
+        <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
+          <Button
             type="button"
-            onClick={() => { setActiveSection(tab.key); setIsAdding(false) }}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-              activeSection === tab.key
+            variant="outline"
+            size="sm"
+            onClick={onBack}
+            className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to Vehicle Form
+          </Button>
+        </div>
+
+        <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <Clock className="h-4 w-4 text-blue-600" />
+            Vehicle Effective-Dated Versions & History
+          </h2>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            Vehicle: <span className="font-bold text-slate-800">{registrationNo || `#${vehicleId}`}</span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {SECTION_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => { setActiveSection(tab.key); setIsAdding(false) }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${activeSection === tab.key
                 ? `${tab.activeClass} text-white shadow-xs`
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200"
-            }`}
-          >
-            <tab.icon className="h-3.5 w-3.5" />
-            {tab.label}
-          </button>
-        ))}
-      </div>
+                }`}
+            >
+              <tab.icon className="h-3.5 w-3.5" />
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="mb-4 flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200">
@@ -638,9 +747,9 @@ export function VehicleEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
-            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
-              isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
-            }`}
+            disabled={Boolean(vehicleId) && isLocked && !isAdding}
+            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
+              }`}
             onClick={() => {
               if (!isAdding) {
                 // Opening a fresh blank form (not via Edit) - clear any stale edit-tracking state.
@@ -655,6 +764,13 @@ export function VehicleEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="vehicle_master"
+        recordId={vehicleId}
+        lockState={lockState}
+        extraInvalidateKeys={[["vehicle_master"], ["vehicle-history-modal", vehicleId], ["vehicle-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -708,7 +824,7 @@ export function VehicleEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -759,24 +875,30 @@ export function VehicleEffectiveDatesModalView({
                 return (
                   <tr
                     key={version.wefDate}
-                    className={`transition-colors ${
-                      isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
-                    } hover:bg-slate-100/80`}
+                    className={`transition-colors ${isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
+                      } hover:bg-slate-100/80`}
                   >
                     <td className="py-2 px-3 font-bold text-slate-900 bg-amber-50/50 border-r border-slate-300 whitespace-nowrap text-right">
                       <div className="flex items-center justify-end gap-1">
                         <Calendar className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                         <span className="font-mono text-[11px]">{formattedWef}</span>
-                        
-                        
+
+
                       </div>
                     </td>
 
-                    {DEDICATED_COLUMNS[activeSection].map((label) => (
-                      <td key={label} className="py-2.5 px-3 border-r border-slate-200 text-slate-700 font-medium">
-                        {(fmtHistoryWeight(label, getSnapshotValue(version, label), getWeightDecimals()) ?? fmtHistoryAmount(label, getSnapshotValue(version, label)) ?? getSnapshotValue(version, label))}
-                      </td>
-                    ))}
+                    {DEDICATED_COLUMNS[activeSection].map((label) => {
+                      const cellValue = getSnapshotValue(version, label)
+                      return (
+                        <td key={label} className="py-2.5 px-3 border-r border-slate-200 text-slate-700 font-medium">
+                          {isFileUrl(cellValue) ? (
+                            <FileLink url={cellValue} />
+                          ) : (
+                            (fmtHistoryWeight(label, cellValue, getWeightDecimals()) ?? fmtHistoryAmount(label, cellValue) ?? cellValue)
+                          )}
+                        </td>
+                      )
+                    })}
 
                     <td className="py-2.5 px-3 text-left border-r border-slate-200 whitespace-nowrap text-[11px] text-slate-600">
                       <div className="flex items-center justify-start gap-1 font-medium">
@@ -811,6 +933,7 @@ export function VehicleEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -821,8 +944,9 @@ export function VehicleEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

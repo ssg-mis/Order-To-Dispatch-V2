@@ -1,6 +1,6 @@
 "use client"
 
-import {useState, useMemo, useEffect, useRef} from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -28,8 +28,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Combobox } from "@/components/ui/combobox"
 import { FileUploadField } from "@/components/file-upload-field"
 import { masterHistoryApi, depotApi, orderApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { fmtDate, fmtDateTime } from "@/lib/table-format"
 import { useToast } from "@/hooks/use-toast"
+import { FileLink } from "@/components/file-link"
 
 type DepotSectionType = "basic" | "tags" | "assigned" | "documents"
 
@@ -247,7 +251,8 @@ export function DepotEffectiveDatesModalView({
       : [{ label }]
   )
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("depots", activeSection)
+  const rawItems = (depotId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -276,7 +281,7 @@ export function DepotEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
@@ -304,11 +309,12 @@ export function DepotEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("depots", depotId)
+
   const handleSaveNewVersion = async () => {
-    if (!depotId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -320,73 +326,79 @@ export function DepotEffectiveDatesModalView({
       const logEntries = DEDICATED_COLUMNS[activeSection].map((label) => {
         const key = FIELD_LABEL_TO_KEY[label]
         if (key === "state_id") {
-          return { fieldName: label, oldValue: getStateLabel(depotForm[key]), newValue: getStateLabel(newVersionForm[key]) }
+          return { fieldName: label, oldValue: String(getStateLabel(depotForm[key])), newValue: String(getStateLabel(newVersionForm[key])) }
         }
         if (key === "agent_tags") {
-          return { fieldName: label, oldValue: getAgentTagsLabel(depotForm[key] || []), newValue: getAgentTagsLabel(newVersionForm[key] || []) }
+          return { fieldName: label, oldValue: String(getAgentTagsLabel(depotForm[key] || [])), newValue: String(getAgentTagsLabel(newVersionForm[key] || [])) }
         }
         if (key === "assigned_to") {
-          return { fieldName: label, oldValue: getCustomerLabel(depotForm[key]), newValue: getCustomerLabel(newVersionForm[key]) }
+          return { fieldName: label, oldValue: String(getCustomerLabel(depotForm[key])), newValue: String(getCustomerLabel(newVersionForm[key])) }
         }
-        return { fieldName: label, oldValue: depotForm[key] ?? "—", newValue: newVersionForm[key] || "—" }
+        return { fieldName: label, oldValue: String(depotForm[key] ?? "—"), newValue: String(newVersionForm[key] || "—") }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "depots",
-          recordId: depotId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      let masterUpdatePayload: Record<string, any> | undefined
+      if (Boolean(newVersionForm.wefDate)) {
+        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
+        masterUpdatePayload = {}
+        for (const key of sectionKeys) {
+          if (key === "state_id") {
+            masterUpdatePayload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
+            const selectedState = activeStates.find((s: any) => String(s.id) === String(newVersionForm[key]))
+            if (selectedState) masterUpdatePayload.state = selectedState.state_name
+          } else if (key === "assigned_to") {
+            masterUpdatePayload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
+          } else {
+            masterUpdatePayload[key] = newVersionForm[key]
+          }
+        }
+      }
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "depots",
+        recordId: depotId,
+        section: activeSection,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (depotId && masterUpdatePayload) {
+          const updated = await depotApi.getById(String(depotId))
+          if (updated?.success && updated.data && onDepotUpdated) {
+            onDepotUpdated(updated.data)
+          }
+        }
+        if (!depotId && onDepotUpdated) {
+          onDepotUpdated(computeMergedDraftMasterData("depots", depotForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
-        const payload: Record<string, any> = {}
-        for (const key of sectionKeys) {
-          if (key === "state_id") {
-            payload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
-            const selectedState = activeStates.find((s: any) => String(s.id) === String(newVersionForm[key]))
-            if (selectedState) payload.state = selectedState.state_name
-          } else if (key === "assigned_to") {
-            payload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
-          } else {
-            payload[key] = newVersionForm[key]
-          }
-        }
-        await depotApi.update(depotId, payload)
-
-        const updated = await depotApi.getById(String(depotId))
-        if (updated?.success && updated.data && onDepotUpdated) {
-          onDepotUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-depots"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["depot-history-modal", depotId] })
-      await queryClient.invalidateQueries({ queryKey: ["depot-sectional-history"] })
-      await refetch()
+      if (depotId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "depots", depotId, [
+        ["master-depots"],
+        ["depot-history-modal", depotId],
+        ["depot-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "depots", depotId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -422,7 +434,7 @@ export function DepotEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -430,32 +442,41 @@ export function DepotEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["depot-history-modal", depotId] })
-      await queryClient.invalidateQueries({ queryKey: ["depot-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "depots",
+        recordId: depotId,
+        section: activeSection,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!depotId && onDepotUpdated) {
+          onDepotUpdated(computeMergedDraftMasterData("depots", depotForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (depotId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "depots", depotId, [
+        ["master-depots"],
+        ["depot-history-modal", depotId],
+        ["depot-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "depots", depotId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
 
-  const renderFileLink = (url: string) => {
-    if (!url || url === "—") return <span className="text-slate-400">—</span>
-    return (
-      <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:text-blue-800 underline text-[11px]">
-        <span>View File</span>
-        <ExternalLink className="h-3 w-3" />
-      </a>
-    )
-  }
+  const renderFileLink = (url: string) => <FileLink url={url} />
 
   const renderField = (label: string) => {
     const key = FIELD_LABEL_TO_KEY[label]
 
     if (key === "status") {
       return (
-        <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+        <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
           <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
             <SelectValue placeholder="Select Status" />
           </SelectTrigger>
@@ -554,45 +575,44 @@ export function DepotEffectiveDatesModalView({
   return (
     <div className="w-full min-w-0 max-w-full pb-8 space-y-4 text-slate-800">
       <div className="sticky -top-6 z-10 -mx-6 -mt-6 space-y-4 border-b border-slate-200 bg-background px-6 pb-4 pt-2">
-      <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onBack}
-          className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to Depot Form
-        </Button>
-      </div>
-
-      <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-          <Clock className="h-4 w-4 text-blue-600" />
-          Depot Effective-Dated Versions & History
-        </h2>
-        <p className="text-xs text-slate-500 font-medium mt-0.5">
-          Depot: <span className="font-bold text-slate-800">{depotName || `#${depotId}`}</span>
-        </p>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        {SECTION_TABS.map((tab) => (
-          <button
-            key={tab.key}
+        <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
+          <Button
             type="button"
-            onClick={() => { setActiveSection(tab.key); setIsAdding(false) }}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-              activeSection === tab.key
+            variant="outline"
+            size="sm"
+            onClick={onBack}
+            className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to Depot Form
+          </Button>
+        </div>
+
+        <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <Clock className="h-4 w-4 text-blue-600" />
+            Depot Effective-Dated Versions & History
+          </h2>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            Depot: <span className="font-bold text-slate-800">{depotName || `#${depotId}`}</span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {SECTION_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => { setActiveSection(tab.key); setIsAdding(false) }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${activeSection === tab.key
                 ? `${tab.activeClass} text-white shadow-xs`
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200"
-            }`}
-          >
-            <tab.icon className="h-3.5 w-3.5" />
-            {tab.label}
-          </button>
-        ))}
-      </div>
+                }`}
+            >
+              <tab.icon className="h-3.5 w-3.5" />
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="mb-4 flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200">
@@ -607,9 +627,9 @@ export function DepotEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
-            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
-              isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
-            }`}
+            disabled={Boolean(depotId) && isLocked && !isAdding}
+            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
+              }`}
             onClick={() => {
               if (!isAdding) {
                 // Opening a fresh blank form (not via Edit) - clear any stale edit-tracking state.
@@ -624,6 +644,13 @@ export function DepotEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="depots"
+        recordId={depotId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-depots"], ["depot-history-modal", depotId], ["depot-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -672,7 +699,7 @@ export function DepotEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -723,16 +750,15 @@ export function DepotEffectiveDatesModalView({
                 return (
                   <tr
                     key={version.wefDate}
-                    className={`transition-colors ${
-                      isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
-                    } hover:bg-slate-100/80`}
+                    className={`transition-colors ${isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
+                      } hover:bg-slate-100/80`}
                   >
                     <td className="py-2 px-3 font-bold text-slate-900 bg-amber-50/50 border-r border-slate-300 whitespace-nowrap text-right">
                       <div className="flex items-center justify-end gap-1">
                         <Calendar className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                         <span className="font-mono text-[11px]">{formattedWef}</span>
-                        
-                        
+
+
                       </div>
                     </td>
 
@@ -779,6 +805,7 @@ export function DepotEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -789,8 +816,9 @@ export function DepotEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

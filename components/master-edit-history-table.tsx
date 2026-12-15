@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query"
 import { ChevronRight, ChevronDown, Clock, User, FileEdit, Loader2, History, ArrowRight, CheckCircle2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { masterHistoryApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
 import { fmtDate, fmtDateTime, fmtHistoryAmount } from "@/lib/table-format"
 import { fmtHistoryWeight } from "@/lib/weight-col"
 import { getWeightDecimals } from "@/lib/weight-format"
@@ -147,18 +148,22 @@ export function MasterEditHistoryTable({ masterType, recordId }: { masterType: s
 
   if (groupedData.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center bg-slate-50/50 space-y-2">
-        <div className="mx-auto w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">
-          <History className="h-5 w-5" />
+      <div>
+        <HistoryPendingBanner masterType={masterType} recordId={recordId} />
+        <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center bg-slate-50/50 space-y-2">
+          <div className="mx-auto w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">
+            <History className="h-5 w-5" />
+          </div>
+          <p className="text-xs font-semibold text-slate-700">No Audit Trail Recorded</p>
+          <p className="text-[11px] text-slate-400">No edits or field updates have been logged for this record yet.</p>
         </div>
-        <p className="text-xs font-semibold text-slate-700">No Audit Trail Recorded</p>
-        <p className="text-[11px] text-slate-400">No edits or field updates have been logged for this record yet.</p>
       </div>
     )
   }
 
   return (
     <div className="space-y-2.5">
+      <HistoryPendingBanner masterType={masterType} recordId={recordId} />
       {groupedData.map((group) => {
         const isExpanded = !!expandedGroups[group.groupKey]
         const itemCount = group.items.length

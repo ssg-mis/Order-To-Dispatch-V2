@@ -1,5 +1,6 @@
 "use client"
 
+import { LedgerGroupSelect } from "@/components/ledger-group-select"
 import {useState, useMemo, useEffect, useRef} from "react"
 import { fmtDate, fmtDateTime } from "@/lib/table-format"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -29,7 +30,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Combobox } from "@/components/ui/combobox"
 import { FileUploadField } from "@/components/file-upload-field"
 import { masterHistoryApi, salespersonApi, orderApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { useToast } from "@/hooks/use-toast"
+import { FileLink } from "@/components/file-link"
 
 type SalespersonSectionType = "basic" | "gst" | "msme" | "fssai" | "documents"
 
@@ -44,6 +49,7 @@ interface SalespersonEffectiveDatesModalViewProps {
   activeGstRegStatuses?: any[]
   activeGstRegTypes?: any[]
   activeMsmeRegTypes?: any[]
+  activeMsmeActivityTypes?: any[]
   activeFssaiLicenceTypes?: any[]
   onBack: () => void
   onSalespersonUpdated?: (data: any) => void
@@ -60,6 +66,11 @@ export function SalespersonEffectiveDatesModalView({
   activeGstRegStatuses = [],
   activeGstRegTypes = [],
   activeMsmeRegTypes = [],
+  activeMsmeActivityTypes = [
+    { id: "1", name: "Manufacturing" },
+    { id: "2", name: "Services" },
+    { id: "3", name: "Traders" },
+  ],
   activeFssaiLicenceTypes = [],
   onBack,
   onSalespersonUpdated,
@@ -110,6 +121,7 @@ export function SalespersonEffectiveDatesModalView({
     // MSME
     msme_registration_no: salespersonForm.msme_registration_no || "",
     msme_registration_type: salespersonForm.msme_registration_type || "",
+    msme_activity_type: salespersonForm.msme_activity_type || "",
     msme_registration_wef: salespersonForm.msme_registration_wef?.split("T")[0] || "",
     // FSSAI
     fssai_no: salespersonForm.fssai_no || "",
@@ -170,7 +182,7 @@ export function SalespersonEffectiveDatesModalView({
   const DEDICATED_COLUMNS: Record<SalespersonSectionType, string[]> = {
     basic: ["Salesperson ID", "Salesman Name", "Status", "Mobile Number", "Email ID", "Employee ID", "Ledger Group"],
     gst: ["State", "PAN", "GSTIN", "GST Registration Status", "GST Registration Type", "GST W.E.F. Date"],
-    msme: ["MSME Registration No", "MSME Registration Type", "MSME W.E.F. Date"],
+    msme: ["MSME Registration No", "MSME Enterprise Type", "MSME Activity Type", "MSME W.E.F. Date"],
     fssai: ["FSSAI No", "FSSAI Licence Type", "FSSAI Valid Upto Date"],
     documents: ["Aadhaar Card", "PAN Card", "GST Certificate", "MSME Certificate", "FSSAI Certificate"],
   }
@@ -190,7 +202,9 @@ export function SalespersonEffectiveDatesModalView({
     "GST Registration Type": "gst_registration_type",
     "GST W.E.F. Date": "gst_registration_wef",
     "MSME Registration No": "msme_registration_no",
+    "MSME Enterprise Type": "msme_registration_type",
     "MSME Registration Type": "msme_registration_type",
+    "MSME Activity Type": "msme_activity_type",
     "MSME W.E.F. Date": "msme_registration_wef",
     "FSSAI No": "fssai_no",
     "FSSAI Licence Type": "fssai_licence_type",
@@ -237,7 +251,8 @@ export function SalespersonEffectiveDatesModalView({
     return typeof raw === "string" ? raw.replace(/\s*\(#\d+\)/g, "") : raw
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("salespersons", activeSection)
+  const rawItems = (salespersonId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName) || (activeSection === "msme" && item.fieldName === "MSME Registration Type"))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -266,14 +281,15 @@ export function SalespersonEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
       entry.changedAt = item.createdAt || item.updatedAt || item.changedAt || entry.changedAt
       if (item.id && !entry.ids.includes(item.id)) entry.ids.push(item.id)
       if (item.fieldName) {
-        entry.changes.push({ id: item.id, fieldName: item.fieldName, oldValue: item.oldValue, newValue: item.newValue })
+        const normField = item.fieldName === "MSME Registration Type" ? "MSME Enterprise Type" : item.fieldName
+        entry.changes.push({ id: item.id, fieldName: normField, oldValue: item.oldValue, newValue: item.newValue })
         if (item.changedByName) entry.changedByName = item.changedByName
         if (item.approvedByName) { entry.approvedByName = item.approvedByName; entry.approvedAt = item.approvedAt }
       }
@@ -294,11 +310,12 @@ export function SalespersonEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("salespersons", salespersonId)
+
   const handleSaveNewVersion = async () => {
-    if (!salespersonId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -312,65 +329,71 @@ export function SalespersonEffectiveDatesModalView({
         const isRef = REFERENCE_KEYS.has(key)
         const oldValue = isRef ? getRefLabel(key, salespersonForm[key]) : (salespersonForm[key] ?? "—")
         const newValue = isRef ? getRefLabel(key, newVersionForm[key]) : (newVersionForm[key] || "—")
-        return { fieldName: label, oldValue, newValue }
+        return { fieldName: label, oldValue: String(oldValue), newValue: String(newValue) }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "salespersons",
-          recordId: salespersonId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      let masterUpdatePayload: Record<string, any> | undefined
+      if (Boolean(newVersionForm.wefDate)) {
+        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
+        masterUpdatePayload = {}
+        for (const key of sectionKeys) {
+          if (REFERENCE_KEYS.has(key)) {
+            masterUpdatePayload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
+            if (key === "state_id") {
+              const selectedState = activeStates.find((s: any) => String(s.id) === String(newVersionForm[key]))
+              if (selectedState) masterUpdatePayload.state = selectedState.state_name
+            }
+          } else {
+            masterUpdatePayload[key] = newVersionForm[key]
+          }
+        }
+      }
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "salespersons",
+        recordId: salespersonId,
+        section: activeSection,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (salespersonId && masterUpdatePayload) {
+          const updated = await salespersonApi.getById(String(salespersonId))
+          if (updated?.success && updated.data && onSalespersonUpdated) {
+            onSalespersonUpdated(updated.data)
+          }
+        }
+        if (!salespersonId && onSalespersonUpdated) {
+          onSalespersonUpdated(computeMergedDraftMasterData("salespersons", salespersonForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
-        const payload: Record<string, any> = {}
-        for (const key of sectionKeys) {
-          if (REFERENCE_KEYS.has(key)) {
-            payload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
-            if (key === "state_id") {
-              const selectedState = activeStates.find((s: any) => String(s.id) === String(newVersionForm[key]))
-              if (selectedState) payload.state = selectedState.state_name
-            }
-          } else {
-            payload[key] = newVersionForm[key]
-          }
-        }
-        await salespersonApi.update(salespersonId, payload)
-
-        const updated = await salespersonApi.getById(String(salespersonId))
-        if (updated?.success && updated.data && onSalespersonUpdated) {
-          onSalespersonUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-salespersons"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["salesperson-history-modal", salespersonId] })
-      await queryClient.invalidateQueries({ queryKey: ["salesperson-sectional-history"] })
-      await refetch()
+      if (salespersonId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "salespersons", salespersonId, [
+        ["master-salespersons"],
+        ["salesperson-history-modal", salespersonId],
+        ["salesperson-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "salespersons", salespersonId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -401,7 +424,7 @@ export function SalespersonEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -409,25 +432,34 @@ export function SalespersonEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["salesperson-history-modal", salespersonId] })
-      await queryClient.invalidateQueries({ queryKey: ["salesperson-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "salespersons",
+        recordId: salespersonId,
+        section: activeSection,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!salespersonId && onSalespersonUpdated) {
+          onSalespersonUpdated(computeMergedDraftMasterData("salespersons", salespersonForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (salespersonId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "salespersons", salespersonId, [
+        ["master-salespersons"],
+        ["salesperson-history-modal", salespersonId],
+        ["salesperson-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "salespersons", salespersonId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
 
-  const renderFileLink = (url: string) => {
-    if (!url || url === "—") return <span className="text-slate-400">—</span>
-    return (
-      <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:text-blue-800 underline text-[11px]">
-        <span>View File</span>
-        <ExternalLink className="h-3 w-3" />
-      </a>
-    )
-  }
+  const renderFileLink = (url: string) => <FileLink url={url} />
 
   const renderField = (label: string) => {
     const key = FIELD_LABEL_TO_KEY[label]
@@ -444,7 +476,7 @@ export function SalespersonEffectiveDatesModalView({
     }
     if (key === "status") {
       return (
-        <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+        <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
           <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
             <SelectValue placeholder="Select Status" />
           </SelectTrigger>
@@ -457,14 +489,7 @@ export function SalespersonEffectiveDatesModalView({
     }
     if (key === "ledger_group_id") {
       return (
-        <Select value={newVersionForm.ledger_group_id ? String(newVersionForm.ledger_group_id) : ""} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, ledger_group_id: val }))}>
-          <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-            <SelectValue placeholder="Select ledger group" />
-          </SelectTrigger>
-          <SelectContent>
-            {ledgerGroupOptions.map((g: any) => <SelectItem key={g.id} value={String(g.id)}>{g.group_name}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <LedgerGroupSelect options={ledgerGroupOptions} value={newVersionForm.ledger_group_id} onChange={(val) => setNewVersionForm(prev => ({ ...prev, ledger_group_id: val }))} className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors" />
       )
     }
     if (key === "state_id") {
@@ -510,6 +535,18 @@ export function SalespersonEffectiveDatesModalView({
           value={newVersionForm.msme_registration_type}
           onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, msme_registration_type: val }))}
           placeholder="Select type"
+          searchPlaceholder="Search..."
+          className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+        />
+      )
+    }
+    if (key === "msme_activity_type") {
+      return (
+        <Combobox
+          options={activeMsmeActivityTypes.map((r: any) => ({ value: r.name, label: r.name }))}
+          value={newVersionForm.msme_activity_type}
+          onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, msme_activity_type: val }))}
+          placeholder="Select activity type"
           searchPlaceholder="Search..."
           className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
         />
@@ -621,6 +658,7 @@ export function SalespersonEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
+            disabled={Boolean(salespersonId) && isLocked && !isAdding}
             className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
               isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
             }`}
@@ -638,6 +676,13 @@ export function SalespersonEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="salespersons"
+        recordId={salespersonId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-salespersons"], ["salesperson-history-modal", salespersonId], ["salesperson-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -684,7 +729,7 @@ export function SalespersonEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -791,6 +836,7 @@ export function SalespersonEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -801,8 +847,9 @@ export function SalespersonEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

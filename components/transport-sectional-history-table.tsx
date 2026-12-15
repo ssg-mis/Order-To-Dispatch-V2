@@ -5,22 +5,28 @@ import { History } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { masterHistoryApi } from "@/lib/api-service"
+import { countHistoryVersionEntries } from "@/lib/history-badge-utils"
+import { useDraftHistoryRows } from "@/lib/draft-history-store"
 
-type TransportSectionType = "basic" | "gst" | "msme" | "fssai" | "documents"
+type TransportSectionType = "basic" | "address" | "gst" | "msme" | "fssai" | "bank" | "documents"
 
 const SECTION_FIELD_NAMES: Record<TransportSectionType, string[]> = {
-  basic: ["Transporter Name", "Contact Person", "Contact Number", "Email ID", "Address", "Pincode", "Status", "Ledger Group", "Linked Customer", "Bilty Copy"],
-  gst: ["State", "PAN", "GSTIN", "GST Registration Status", "GST Registration Type", "GST W.E.F. Date"],
-  msme: ["MSME Registration No", "MSME Registration Type", "MSME W.E.F. Date"],
+  basic: ["Transporter Name", "Contact Person", "Contact Number", "Email ID", "Status", "Ledger Group", "Linked Customer"],
+  address: ["Address Line", "State", "District", "Sub-District", "Thana", "Post", "City", "Pincode", "Address Status"],
+  gst: ["PAN", "GSTIN", "GST Registration Status", "GST Registration Type", "GST W.E.F. Date"],
+  msme: ["MSME Registration No", "MSME Enterprise Type", "MSME Registration Type", "MSME Activity Type", "MSME W.E.F. Date"],
   fssai: ["FSSAI No", "FSSAI Licence Type", "FSSAI Valid Upto Date"],
-  documents: ["Aadhaar Card", "PAN Card", "GST Certificate", "MSME Certificate", "FSSAI Certificate"],
+  bank: ["Bank Accounts"],
+  documents: ["Aadhaar Card", "PAN Card", "GST Certificate", "MSME Certificate", "FSSAI Certificate", "Bilty Copy"],
 }
 
 const SECTION_LABELS: Record<TransportSectionType, string> = {
   basic: "Basic Details History",
+  address: "Primary Address History",
   gst: "GST & Tax History",
   msme: "MSME History",
   fssai: "FSSAI History",
+  bank: "Bank Details History",
   documents: "Document Uploads History",
 }
 
@@ -47,25 +53,15 @@ export function TransportSectionalHistoryTable({
       return res.data.filter((h: any) => fields.includes(h.fieldName))
     },
     enabled: !!transportId,
-    staleTime: 30 * 1000,
+    staleTime: 0,
+    refetchOnMount: "always",
   })
 
-  if (!transportId) return null
 
-  const uniqueVersionDates = new Set(
-    (historyData || []).map((h: any) => {
-      const rawDateStr = h.applicableFrom || h.createdAt
-      if (!rawDateStr) return "unknown"
-      if (typeof rawDateStr === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawDateStr)) {
-        return rawDateStr.slice(0, 10)
-      }
-      const d = new Date(rawDateStr)
-      return !isNaN(d.getTime())
-        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-        : String(rawDateStr).slice(0, 10)
-    })
-  )
-  const count = uniqueVersionDates.size
+  const draftRows = useDraftHistoryRows("transport_master", section)
+  const effectiveRows = transportId ? historyData : draftRows
+
+  const count = countHistoryVersionEntries(effectiveRows)
 
   return (
     <Button

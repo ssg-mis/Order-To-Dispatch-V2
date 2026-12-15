@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useMemo, useEffect, useRef } from "react"
+import { GroupNameLabel } from "@/components/ui/group-name-label"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -40,9 +41,14 @@ import { Combobox } from "@/components/ui/combobox"
 import { MultiCombobox } from "@/components/ui/multi-combobox"
 import { sortDepotsBanariFirst } from "@/lib/depot-sort"
 import { customerApi, masterHistoryApi, depotApi, lookupApi, orderApi, ledgerGroupApi, stateApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { saveDraftHistoryVersion, useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
+import { toHistoryVersionDateKey } from "@/lib/history-badge-utils"
 import { FileUploadField } from "@/components/file-upload-field"
 import { formatBankLabel, bankSearchKeywords } from "@/lib/dropdown-masters"
 import { useToast } from "@/hooks/use-toast"
+import { FileLink } from "@/components/file-link"
 import { AddressLocationFields } from "@/components/masters/forms/AddressLocationFields"
 
 type SectionType = "basic" | "mailing" | "gst" | "msme" | "fssai" | "godown" | "bank" | "ledger" | "documents"
@@ -53,6 +59,7 @@ interface CustomerEffectiveDatesModalViewProps {
   customerForm?: Record<string, any>
   initialSection: SectionType
   targetFieldName?: string
+  onCustomerUpdated?: (data: any) => void
   onBack: () => void
 }
 
@@ -62,10 +69,17 @@ export function CustomerEffectiveDatesModalView({
   customerForm,
   initialSection,
   targetFieldName,
+  onCustomerUpdated,
   onBack,
 }: CustomerEffectiveDatesModalViewProps) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
+
+  const { lockState, isLocked } = useHistoryLockStatus("customers", customerId)
+  const getTodayStr = () => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+  }
 
   // Always scroll to top when the history view opens
   const topRef = useRef<HTMLDivElement>(null);
@@ -83,7 +97,7 @@ export function CustomerEffectiveDatesModalView({
   const [isAdding, setIsAdding] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [newVersionForm, setNewVersionForm] = useState<Record<string, any>>({
-    wefDate: new Date().toISOString().split("T")[0],
+    wefDate: getTodayStr(),
   })
   // Tracks the version currently loaded via "Edit" (its row ids + original
   // W.E.F date) so that saving under a CHANGED date can delete the original
@@ -157,7 +171,7 @@ export function CustomerEffectiveDatesModalView({
     [gstRegTypesRes]
   )
 
-  // Fetch MSME registration types for MSME section dropdown
+  // Fetch MSME enterprise types for MSME section dropdown
   const { data: msmeRegTypesRes } = useQuery({
     queryKey: ["msme-reg-types-lookup"],
     queryFn: () => lookupApi.getAll("msme_registration_type"),
@@ -170,6 +184,19 @@ export function CustomerEffectiveDatesModalView({
     const orderMap: Record<string, number> = { "Micro": 1, "Small": 2, "Medium": 3 }
     return filtered.sort((a: any, b: any) => (orderMap[a.name] || 99) - (orderMap[b.name] || 99))
   }, [msmeRegTypesRes])
+
+  // Fetch MSME activity types for MSME section dropdown
+  const { data: msmeActivityTypesRes } = useQuery({
+    queryKey: ["msme-activity-types-lookup"],
+    queryFn: () => lookupApi.getAll("msme_activity_type"),
+    staleTime: 5 * 60 * 1000,
+  })
+  const activeMsmeActivityTypes = useMemo(() => {
+    const raw = msmeActivityTypesRes?.data?.items || msmeActivityTypesRes?.data || []
+    const list = Array.isArray(raw) ? raw : []
+    const filtered = list.filter((b: any) => b.status === "Active")
+    return filtered
+  }, [msmeActivityTypesRes])
 
   // Fetch ledger group options for Ledger section dropdown
   const { data: ledgerGroupOptionsData } = useQuery({
@@ -236,7 +263,8 @@ export function CustomerEffectiveDatesModalView({
     refetchOnMount: "always",
   })
 
-  const rawItems = historyData || []
+  const draftRows = useDraftHistoryRows("customers", activeSection)
+  const rawItems = customerId ? (historyData || []) : draftRows
 
   // Sort items descending by WEF date, tie-breaking by createdAt timestamp & ID, then deduplicate by date (1 per date)
   const items = useMemo(() => {
@@ -253,15 +281,7 @@ export function CustomerEffectiveDatesModalView({
     const dateMap = new Map<string, any>()
     for (const item of sorted) {
       const rawDateStr = item.wefDate || item.wef_date || item.createdAt
-      let key = "unknown"
-      if (rawDateStr) {
-        try {
-          const parsed = new Date(rawDateStr)
-          key = !isNaN(parsed.getTime()) ? parsed.toISOString().split("T")[0] : String(rawDateStr).slice(0, 10)
-        } catch {
-          key = String(rawDateStr).slice(0, 10)
-        }
-      }
+      const key = toHistoryVersionDateKey(rawDateStr)
 
       if (!dateMap.has(key)) {
         dateMap.set(key, {
@@ -292,7 +312,7 @@ export function CustomerEffectiveDatesModalView({
   // Determine which record is strictly ACTIVE today (WEF date <= Today, most recent)
   const activeRecordId = useMemo(() => {
     if (!items || items.length === 0) return null
-    const todayStr = new Date().toISOString().split("T")[0]
+    const todayStr = getTodayStr()
 
     // Find the first row in descending order where WEF date <= today
     const activeItem = items.find((item: any) => {
@@ -302,12 +322,12 @@ export function CustomerEffectiveDatesModalView({
     })
 
     // If no row is <= today, fall back to the oldest record or first record
-    return activeItem ? activeItem.id : items[items.length - 1]?.id
+    return activeItem ? activeItem.id : null
   }, [items])
 
   const activeRecord = useMemo(() => {
     if (!items || items.length === 0) return {}
-    const todayStr = new Date().toISOString().split("T")[0]
+    const todayStr = getTodayStr()
 
     // Find the first row in descending order where WEF date <= today
     const found = items.find((item: any) => {
@@ -364,7 +384,7 @@ export function CustomerEffectiveDatesModalView({
     const latest = activeRecord
     if (activeSection === "basic") {
       setNewVersionForm({
-        wefDate: new Date().toISOString().split("T")[0],
+        wefDate: getTodayStr(),
         customer_name: latest.customer_name || latest.customerName || customerForm?.customer_name || customerName || "",
         email: latest.email || customerForm?.email || "",
         contact_person: latest.contact_person || latest.contactPerson || customerForm?.contact_person || "",
@@ -373,7 +393,7 @@ export function CustomerEffectiveDatesModalView({
       })
     } else if (activeSection === "mailing") {
       setNewVersionForm({
-        wefDate: new Date().toISOString().split("T")[0],
+        wefDate: getTodayStr(),
         customer_name: latest.customerName || latest.customer_name || customerForm?.customer_name || customerName || "",
         address_line_1: latest.addressLine1 || latest.address_line_1 || customerForm?.address_line_1 || "",
         address_line_2: latest.addressLine2 || latest.address_line_2 || customerForm?.address_line_2 || "",
@@ -392,7 +412,7 @@ export function CustomerEffectiveDatesModalView({
       const liveGstin = latest.gstin || customerForm?.gstin || ""
       const livePan = latest.pan || customerForm?.pan || (liveGstin.length === 15 ? liveGstin.slice(2, 12) : "")
       setNewVersionForm({
-        wefDate: new Date().toISOString().split("T")[0],
+        wefDate: getTodayStr(),
         gstin: liveGstin,
         pan: livePan,
         gst_registration_type: latest.gstRegistrationType || latest.gst_registration_type || customerForm?.gst_registration_type || "Regular",
@@ -406,7 +426,7 @@ export function CustomerEffectiveDatesModalView({
       })
     } else if (activeSection === "msme") {
       setNewVersionForm({
-        wefDate: new Date().toISOString().split("T")[0],
+        wefDate: getTodayStr(),
         msme_registration_no: latest.msmeRegistrationNo || latest.msme_registration_no || customerForm?.msme_registration_no || "",
         msme_registration_type: latest.msmeRegistrationType || latest.msme_registration_type || customerForm?.msme_registration_type || "",
         msme_activity_type: latest.msmeActivityType || latest.msme_activity_type || customerForm?.msme_activity_type || "",
@@ -414,7 +434,7 @@ export function CustomerEffectiveDatesModalView({
       })
     } else if (activeSection === "fssai") {
       setNewVersionForm({
-        wefDate: new Date().toISOString().split("T")[0],
+        wefDate: getTodayStr(),
         fssai_no: latest.fssaiNo || latest.fssai_no || customerForm?.fssai_no || "",
         fssai_licence_type: latest.fssaiLicenceType || latest.fssai_licence_type || customerForm?.fssai_licence_type || "",
         fssai_valid_upto: latest.fssaiValidUpto || latest.fssai_valid_upto || customerForm?.fssai_valid_upto || "",
@@ -424,7 +444,7 @@ export function CustomerEffectiveDatesModalView({
       const initialIds = Array.isArray(customerForm?.godown_ids) ? [...customerForm.godown_ids] : []
       const initialNames = sortDepotsBanariFirst(godownDepots).filter((d: any) => initialIds.includes(d.id)).map((d: any) => d.depot_name).join(", ")
       setNewVersionForm({
-        wefDate: new Date().toISOString().split("T")[0],
+        wefDate: getTodayStr(),
         godown_ids: initialIds,
         newValue: initialNames || latest.newValue || "None",
         is_required_for_commitment: customerForm?.is_required_for_commitment || "No",
@@ -432,20 +452,20 @@ export function CustomerEffectiveDatesModalView({
     } else if (activeSection === "bank") {
       const activeBanks = parseBankAccountsFromRow(latest)
       setNewVersionForm({
-        wefDate: new Date().toISOString().split("T")[0],
+        wefDate: getTodayStr(),
         bank_accounts: JSON.parse(JSON.stringify(activeBanks)),
       })
     } else if (activeSection === "ledger") {
       const rawVal = latest.newValue || customerForm?.ledger_group_id || ""
       const matched = ledgerGroupOptions.find((g: any) => String(g.id) === String(rawVal) || String(g.group_name || "").toLowerCase() === String(rawVal).toLowerCase())
       setNewVersionForm({
-        wefDate: new Date().toISOString().split("T")[0],
+        wefDate: getTodayStr(),
         ledger_group_id: matched ? String(matched.id) : (rawVal ? String(rawVal) : ""),
         newValue: matched ? matched.group_name : rawVal,
       })
     } else if (activeSection === "documents") {
       setNewVersionForm({
-        wefDate: new Date().toISOString().split("T")[0],
+        wefDate: getTodayStr(),
         aadhaar_upload: customerForm?.aadhaar_upload || "",
         pan_upload: customerForm?.pan_upload || "",
         gst_certificate_upload: customerForm?.gst_certificate_upload || "",
@@ -481,7 +501,7 @@ export function CustomerEffectiveDatesModalView({
       const latest = activeRecord
       if (activeSection === "basic") {
         setNewVersionForm({
-          wefDate: new Date().toISOString().split("T")[0],
+          wefDate: getTodayStr(),
           customer_name: latest.customer_name || latest.customerName || customerName || customerForm?.customer_name || "",
           email: latest.email || customerForm?.email || "",
           contact_person: latest.contact_person || latest.contactPerson || customerForm?.contact_person || "",
@@ -490,7 +510,7 @@ export function CustomerEffectiveDatesModalView({
         })
       } else if (activeSection === "mailing") {
         setNewVersionForm({
-          wefDate: new Date().toISOString().split("T")[0],
+          wefDate: getTodayStr(),
           customer_name: latest.customerName || latest.customer_name || customerName || customerForm?.customer_name || "",
           address_line_1: latest.addressLine1 || latest.address_line_1 || customerForm?.address_line_1 || "",
           address_line_2: latest.addressLine2 || latest.address_line_2 || customerForm?.address_line_2 || "",
@@ -509,7 +529,7 @@ export function CustomerEffectiveDatesModalView({
         const liveGstin = latest.gstin || customerForm?.gstin || ""
         const livePan = latest.pan || customerForm?.pan || (liveGstin.length === 15 ? liveGstin.slice(2, 12) : "")
         setNewVersionForm({
-          wefDate: new Date().toISOString().split("T")[0],
+          wefDate: getTodayStr(),
           gstin: liveGstin,
           pan: livePan,
           gst_registration_type: latest.gstRegistrationType || latest.gst_registration_type || customerForm?.gst_registration_type || "Regular",
@@ -523,7 +543,7 @@ export function CustomerEffectiveDatesModalView({
         })
       } else if (activeSection === "msme") {
         setNewVersionForm({
-          wefDate: new Date().toISOString().split("T")[0],
+          wefDate: getTodayStr(),
           msme_registration_no: latest.msmeRegistrationNo || latest.msme_registration_no || customerForm?.msme_registration_no || "",
           msme_registration_type: latest.msmeRegistrationType || latest.msme_registration_type || customerForm?.msme_registration_type || "",
           msme_activity_type: latest.msmeActivityType || latest.msme_activity_type || customerForm?.msme_activity_type || "",
@@ -531,7 +551,7 @@ export function CustomerEffectiveDatesModalView({
         })
       } else if (activeSection === "fssai") {
         setNewVersionForm({
-          wefDate: new Date().toISOString().split("T")[0],
+          wefDate: getTodayStr(),
           fssai_no: latest.fssaiNo || latest.fssai_no || customerForm?.fssai_no || "",
           fssai_licence_type: latest.fssaiLicenceType || latest.fssai_licence_type || customerForm?.fssai_licence_type || "",
           fssai_valid_upto: latest.fssaiValidUpto || latest.fssai_valid_upto || customerForm?.fssai_valid_upto || "",
@@ -547,7 +567,7 @@ export function CustomerEffectiveDatesModalView({
         }
         const initialNames = sortDepotsBanariFirst(godownDepots).filter((d: any) => initialIds.includes(d.id)).map((d: any) => d.depot_name).join(", ")
         setNewVersionForm({
-          wefDate: new Date().toISOString().split("T")[0],
+          wefDate: getTodayStr(),
           godown_ids: initialIds,
           newValue: latest.newValue || initialNames || "None",
           is_required_for_commitment: customerForm?.is_required_for_commitment || "No",
@@ -561,20 +581,20 @@ export function CustomerEffectiveDatesModalView({
               ? customerForm.bank_accounts
               : [{ bank_name_id: null, account_holder_name: "", account_number: "", ifsc_code: "" }]
         setNewVersionForm({
-          wefDate: new Date().toISOString().split("T")[0],
+          wefDate: getTodayStr(),
           bank_accounts: JSON.parse(JSON.stringify(activeBanks)),
         })
       } else if (activeSection === "ledger") {
         const rawVal = latest.newValue || customerForm?.ledger_group_id || ""
         const matched = ledgerGroupOptions.find((g: any) => String(g.id) === String(rawVal) || String(g.group_name || "").toLowerCase() === String(rawVal).toLowerCase())
         setNewVersionForm({
-          wefDate: new Date().toISOString().split("T")[0],
+          wefDate: getTodayStr(),
           ledger_group_id: matched ? String(matched.id) : (rawVal ? String(rawVal) : ""),
           newValue: matched ? matched.group_name : rawVal,
         })
       } else if (activeSection === "documents") {
         setNewVersionForm({
-          wefDate: new Date().toISOString().split("T")[0],
+          wefDate: getTodayStr(),
           aadhaar_upload: customerForm?.aadhaar_upload || "",
           pan_upload: customerForm?.pan_upload || "",
           gst_certificate_upload: customerForm?.gst_certificate_upload || "",
@@ -591,7 +611,6 @@ export function CustomerEffectiveDatesModalView({
   const PINCODE_REGEX = /^[1-9][0-9]{5}$/
 
   const handleSaveNewVersion = async () => {
-    if (!customerId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -683,43 +702,196 @@ export function CustomerEffectiveDatesModalView({
 
     try {
       setIsSaving(true)
-      await customerApi.addSectionHistory(customerId, {
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      if (!customerId) {
+        const wef = newVersionForm.wefDate
+        let entries: Array<{ fieldName: string; oldValue: string; newValue: string }> = []
+        let masterUpdatePayload: Record<string, any> | undefined
+        let structuredData: Record<string, any> | undefined
+
+        if (activeSection === "basic") {
+          const summary = [
+            `Name: ${newVersionForm.customer_name || "—"}`,
+            `Email: ${newVersionForm.email || "—"}`,
+            `Contact Person: ${newVersionForm.contact_person || "—"}`,
+            `Contact: ${newVersionForm.contact || "—"}`,
+            `Status: ${newVersionForm.status || "Active"}`,
+          ].join(" | ")
+          entries = [{ fieldName: "Customer Info", oldValue: "—", newValue: summary }]
+          masterUpdatePayload = {
+            customer_name: newVersionForm.customer_name || "",
+            email: newVersionForm.email || "",
+            contact_person: newVersionForm.contact_person || "",
+            contact: newVersionForm.contact || "",
+            status: newVersionForm.status || "Active",
+          }
+        } else if (activeSection === "mailing") {
+          const sid = newVersionForm.state_id ? Number(newVersionForm.state_id) : (newVersionForm.stateId ? Number(newVersionForm.stateId) : null)
+          const stObj = activeStates.find((s: any) => Number(s.id) === Number(sid))
+          const sName = stObj?.state_name || newVersionForm.state || ""
+          structuredData = {
+            customer_name: newVersionForm.customer_name || "",
+            customerName: newVersionForm.customer_name || "",
+            address_line_1: newVersionForm.address_line_1 || "",
+            addressLine1: newVersionForm.address_line_1 || "",
+            address_line_2: newVersionForm.address_line_2 || "",
+            addressLine2: newVersionForm.address_line_2 || "",
+            state_id: sid,
+            stateId: sid,
+            state: sName,
+            stateName: sName,
+            pincode: newVersionForm.pincode || "",
+            district: newVersionForm.district || "",
+            sub_district: newVersionForm.sub_district || "",
+            subDistrict: newVersionForm.sub_district || "",
+            thana: newVersionForm.thana || "",
+            post: newVersionForm.post || "",
+            city: newVersionForm.city || "",
+            country: newVersionForm.country || "India",
+            status: newVersionForm.status || "Active",
+          }
+          entries = [{ fieldName: "Primary Address", oldValue: "—", newValue: structuredData.address_line_1 || "—" }]
+        } else if (activeSection === "gst") {
+          const gstinVal = (newVersionForm.gstin || "").trim().toUpperCase()
+          const panVal = (newVersionForm.pan || "").trim().toUpperCase() || (gstinVal.length === 15 ? gstinVal.slice(2, 12) : "")
+          const regFlag = newVersionForm.is_gst_registered || (gstinVal ? "Registered" : "Unregistered")
+          structuredData = {
+            is_gst_registered: regFlag,
+            isGstRegistered: regFlag,
+            gst_registration_type: newVersionForm.gst_registration_type || null,
+            gstRegistrationType: newVersionForm.gst_registration_type || null,
+            gstin: gstinVal || null,
+            pan: panVal || null,
+            gst_status: newVersionForm.gst_status || "Active",
+            gstStatus: newVersionForm.gst_status || "Active",
+            aadhaar_number: newVersionForm.aadhaar_number || null,
+            aadhaarNumber: newVersionForm.aadhaar_number || null,
+            aadhaar_upload: newVersionForm.aadhaar_upload || null,
+            aadhaarUpload: newVersionForm.aadhaar_upload || null,
+            pan_upload: newVersionForm.pan_upload || null,
+            panUpload: newVersionForm.pan_upload || null,
+            gst_certificate_upload: newVersionForm.gst_certificate_upload || null,
+            gstCertificateUpload: newVersionForm.gst_certificate_upload || null,
+          }
+          entries = [{ fieldName: "GSTIN", oldValue: "—", newValue: gstinVal || regFlag }]
+        } else if (activeSection === "msme") {
+          structuredData = {
+            msme_registration_no: newVersionForm.msme_registration_no || null,
+            msmeRegistrationNo: newVersionForm.msme_registration_no || null,
+            msme_registration_type: newVersionForm.msme_registration_type || null,
+            msmeRegistrationType: newVersionForm.msme_registration_type || null,
+            msme_activity_type: newVersionForm.msme_activity_type || null,
+            msmeActivityType: newVersionForm.msme_activity_type || null,
+            msme_status: newVersionForm.msme_status || "Active",
+            msmeStatus: newVersionForm.msme_status || "Active",
+            msme_certificate_upload: newVersionForm.msme_certificate_upload || null,
+            msmeCertificateUpload: newVersionForm.msme_certificate_upload || null,
+          }
+          entries = [{ fieldName: "MSME Registration No", oldValue: "—", newValue: newVersionForm.msme_registration_no || "—" }]
+        } else if (activeSection === "fssai") {
+          structuredData = {
+            fssai_no: newVersionForm.fssai_no || null,
+            fssaiNo: newVersionForm.fssai_no || null,
+            fssai_licence_type: newVersionForm.fssai_licence_type || null,
+            fssaiLicenceType: newVersionForm.fssai_licence_type || null,
+            fssai_valid_upto: newVersionForm.fssai_valid_upto || null,
+            fssaiValidUpto: newVersionForm.fssai_valid_upto || null,
+            fssai_certificate_upload: newVersionForm.fssai_certificate_upload || null,
+            fssaiCertificateUpload: newVersionForm.fssai_certificate_upload || null,
+          }
+          entries = [{ fieldName: "FSSAI No", oldValue: "—", newValue: newVersionForm.fssai_no || "—" }]
+        } else if (activeSection === "godown") {
+          const ids: number[] = Array.isArray(newVersionForm.godown_ids) ? newVersionForm.godown_ids.map(Number) : []
+          const names = godownDepots
+            .filter((d: any) => ids.includes(Number(d.id)))
+            .map((d: any) => d.depot_name)
+            .join(", ") || newVersionForm.newValue || "None"
+          entries = [{ fieldName: "Belongs to Godown", oldValue: "—", newValue: names }]
+          masterUpdatePayload = { godown_ids: ids }
+        } else if (activeSection === "bank") {
+          const banks = Array.isArray(newVersionForm.bank_accounts) ? newVersionForm.bank_accounts : []
+          const summary = banks.length
+            ? banks.map((b: any) => {
+                const bObj = activeBankNames.find((x: any) => String(x.id) === String(b.bank_name_id))
+                const bName = bObj?.name || b.bank_name || b.bankName || "—"
+                return `${b.account_holder_name || "—"} - ${bName} - ${b.account_number || "—"} (${b.ifsc_code || "—"})`
+              }).join("; ")
+            : "None"
+          entries = [{ fieldName: "Bank Accounts", oldValue: "—", newValue: summary }]
+          masterUpdatePayload = { bank_accounts: banks }
+        } else if (activeSection === "ledger") {
+          const lg = ledgerGroupOptions.find((g: any) => String(g.id) === String(newVersionForm.ledger_group_id))
+          const label = lg?.group_name || newVersionForm.newValue || String(newVersionForm.ledger_group_id || "—")
+          entries = [{ fieldName: "Ledger Group ID", oldValue: "—", newValue: label }]
+          masterUpdatePayload = {
+            ledger_group_id: newVersionForm.ledger_group_id ? Number(newVersionForm.ledger_group_id) : null,
+          }
+        }
+
+        saveDraftHistoryVersion({
+          masterType: "customers",
+          section: activeSection,
+          applicableFrom: wef,
+          entries,
+          deleteOldIds,
+          masterUpdatePayload,
+          structuredData,
+        })
+
+        const mergedCust = computeMergedDraftMasterData("customers", customerForm || {})
+        if (onCustomerUpdated) {
+          onCustomerUpdated(mergedCust)
+        } else if (typeof (window as any).setCustomerFormGlobal === "function") {
+          (window as any).setCustomerFormGlobal(mergedCust)
+        }
+
+        toast({
+          title: "Draft Version Added",
+          description: `Queued draft ${activeSection === "mailing" ? "PRIMARY ADDRESS" : activeSection.toUpperCase()} version (W.E.F. ${wef}). It will be saved when you Create the customer.`,
+        })
+        setEditingVersion(null)
+        setIsAdding(false)
+        setNewVersionForm({ wefDate: getTodayStr() })
+        return
+      }
+
+      const saveRes = await customerApi.addSectionHistory(customerId, {
         section: activeSection,
         ...newVersionForm,
         stateId: newVersionForm.state_id ? Number(newVersionForm.state_id) : (newVersionForm.stateId ? Number(newVersionForm.stateId) : null),
         state_id: newVersionForm.state_id ? Number(newVersionForm.state_id) : (newVersionForm.stateId ? Number(newVersionForm.stateId) : null),
-      })
-      toast({
-        title: "Version Added Successfully",
-        description: `New ${activeSection === "mailing" ? "PRIMARY ADDRESS" : activeSection.toUpperCase()} version logged with W.E.F. date ${newVersionForm.wefDate}`,
+        deleteOldIds,
       })
 
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteSectionHistory(activeSection, oldId)
+      if (!saveRes?.pending) {
+        toast({
+          title: "Version Added Successfully",
+          description: `New ${activeSection === "mailing" ? "PRIMARY ADDRESS" : activeSection.toUpperCase()} version logged with W.E.F. date ${newVersionForm.wefDate}`,
+        })
+
+        // Refetch latest customer data from server to keep main Customer Edit Form in sync
+        const updatedCust = await customerApi.getById(customerId)
+        if (updatedCust?.success && updatedCust.data) {
+          if (typeof (window as any).setCustomerFormGlobal === 'function') {
+            (window as any).setCustomerFormGlobal(updatedCust.data)
+          }
         }
       }
       setEditingVersion(null)
 
       setIsAdding(false)
-      setNewVersionForm({ wefDate: new Date().toISOString().split("T")[0] })
-      await queryClient.invalidateQueries({ queryKey: ["customer-sectional-history", activeSection, customerId] })
-      await queryClient.invalidateQueries({ queryKey: ["master-edit-history"] })
-      await queryClient.invalidateQueries({ queryKey: ["master-customers"] })
-
-      // Refetch latest customer data from server to keep main Customer Edit Form in sync
-      const updatedCust = await customerApi.getById(customerId)
-      if (updatedCust?.success && updatedCust.data) {
-        if (typeof (window as any).setCustomerFormGlobal === 'function') {
-          (window as any).setCustomerFormGlobal(updatedCust.data)
-        }
-      }
+      setNewVersionForm({ wefDate: getTodayStr() })
+      await invalidateMasterHistoryAndLocks(queryClient, "customers", customerId, [
+        ["customer-sectional-history", activeSection, customerId],
+        ["master-customers"],
+      ])
       refetch()
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "customers", customerId)
       toast({
         title: "Failed to Save Version",
         description: err.message || "Something went wrong",
@@ -897,6 +1069,13 @@ export function CustomerEffectiveDatesModalView({
       </div>
       </div>
 
+      <HistoryPendingBanner
+        masterType="customers"
+        recordId={customerId}
+        lockState={lockState}
+        extraInvalidateKeys={[["customer-sectional-history", activeSection, customerId], ["master-customers"]]}
+      />
+
       {/* Section Action Bar */}
       <div className="mb-4 flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200">
         <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5 uppercase tracking-wider">
@@ -932,6 +1111,7 @@ export function CustomerEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
+            disabled={Boolean(customerId) && isLocked && !isAdding}
             className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${isAdding
               ? "bg-slate-600 hover:bg-slate-700 text-white"
               : "bg-emerald-600 hover:bg-emerald-700 text-white"
@@ -1256,7 +1436,7 @@ export function CustomerEffectiveDatesModalView({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-[11px] font-semibold text-slate-700">MSME Registration Type</Label>
+                  <Label className="text-[11px] font-semibold text-slate-700">MSME Enterprise Type</Label>
                   <Combobox
                     options={activeMsmeRegTypes.map((r: any) => ({ value: r.name, label: r.name }))}
                     value={newVersionForm.msme_registration_type || ""}
@@ -1267,21 +1447,15 @@ export function CustomerEffectiveDatesModalView({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-[11px] font-semibold text-slate-700">Activity Type</Label>
-                  <Select
+                  <Label className="text-[11px] font-semibold text-slate-700">MSME Activity Type</Label>
+                  <Combobox
+                    options={activeMsmeActivityTypes.map((r: any) => ({ value: r.name, label: r.name }))}
                     value={newVersionForm.msme_activity_type || ""}
                     onValueChange={(val) => setNewVersionForm({ ...newVersionForm, msme_activity_type: val })}
-                  >
-                    <SelectTrigger className="h-8 bg-white text-xs">
-                      <SelectValue placeholder="Select activity type" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="Unknown">Unknown</SelectItem>
-                      <SelectItem value="Manufacturing">Manufacturing</SelectItem>
-                      <SelectItem value="Services">Services</SelectItem>
-                      <SelectItem value="Trades">Trades</SelectItem>
-                    </SelectContent>
-                  </Select>
+                    placeholder="Select activity type"
+                    searchPlaceholder="Search..."
+                    className="h-8 bg-white text-xs"
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[11px] font-semibold text-slate-700">MSME Status</Label>
@@ -1541,7 +1715,7 @@ export function CustomerEffectiveDatesModalView({
               return (
                 <div className="space-y-1 sm:col-span-2">
                   <Label className="text-[11px] font-semibold text-slate-700">Ledger Group</Label>
-                  <Combobox
+                  <Combobox clearable
                     options={ledgerGroupOptions.map((g: any) => ({ value: String(g.id), label: g.group_name }))}
                     value={selectedVal}
                     onValueChange={(val) => {
@@ -1573,7 +1747,7 @@ export function CustomerEffectiveDatesModalView({
               type="button"
               size="sm"
               className="h-7 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               onClick={handleSaveNewVersion}
             >
               {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
@@ -1648,8 +1822,8 @@ export function CustomerEffectiveDatesModalView({
                 {activeSection === "msme" && (
                   <>
                     <th className="py-2.5 px-3 border-r border-slate-300">MSME Reg No</th>
-                    <th className="py-2.5 px-3 border-r border-slate-300">MSME Registration Type</th>
-                    <th className="py-2.5 px-3 border-r border-slate-300">Activity Type</th>
+                    <th className="py-2.5 px-3 border-r border-slate-300">MSME Enterprise Type</th>
+                    <th className="py-2.5 px-3 border-r border-slate-300">MSME Activity Type</th>
                     <th className="py-2.5 px-3 border-r border-slate-300">MSME Status</th>
                     <th className="py-2.5 px-3 border-r border-slate-300">MSME Certificate</th>
                   </>
@@ -1696,7 +1870,7 @@ export function CustomerEffectiveDatesModalView({
               {items.map((row: any, idx: number) => {
                 const rowId = row.id || idx
                 const wefStr = row.wefDate || row.wef_date || row.createdAt
-                const todayStr = new Date().toISOString().split("T")[0]
+                const todayStr = getTodayStr()
                 const itemDateStr = new Date(wefStr).toISOString().split("T")[0]
                 const isFuture = itemDateStr > todayStr
                 const isActive = row.id ? row.id === activeRecordId : idx === 0
@@ -1707,20 +1881,7 @@ export function CustomerEffectiveDatesModalView({
                     .replace(/ /g, "-")
                   : "—"
 
-                const renderFileLink = (url: string | null) => {
-                  if (!url || url === "—") return <span className="text-slate-400">—</span>
-                  return (
-                    <a
-                      href={url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:text-blue-800 underline text-[11px]"
-                    >
-                      <span>View File</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )
-                }
+                const renderFileLink = (url: string | null) => <FileLink url={url} />
 
                 const handleDeleteRow = async () => {
                   if (!confirm("Are you sure you want to delete this history version?")) return
@@ -1736,31 +1897,47 @@ export function CustomerEffectiveDatesModalView({
                       return
                     }
 
-                    for (const singleId of idsToDelete) {
-                      await masterHistoryApi.deleteSectionHistory(activeSection, singleId)
-                    }
-
-                    toast({
-                      title: "Success",
-                      description: "History version deleted successfully.",
+                    const delRes = await submitHistoryVersionDelete({
+                      masterType: "customers",
+                      recordId: customerId,
+                      ids: idsToDelete,
+                      section: activeSection,
+                      applicableFrom: itemDateStr,
                     })
 
-                    await queryClient.invalidateQueries({ queryKey: ["customer-sectional-history"] })
-                    await queryClient.invalidateQueries({ queryKey: ["master-edit-history"] })
-                    await queryClient.invalidateQueries({ queryKey: ["master-customers"] })
+                    if (!delRes?.pending) {
+                      toast({
+                        title: "Success",
+                        description: "History version deleted successfully.",
+                      })
 
-                    // Refetch latest customer data from server to keep parent Customer Edit Form in sync
-                    if (customerId) {
-                      const updatedCust = await customerApi.getById(customerId)
-                      if (updatedCust?.success && updatedCust.data) {
-                        if (typeof (window as any).setCustomerFormGlobal === 'function') {
-                          (window as any).setCustomerFormGlobal(updatedCust.data)
+                      if (!customerId) {
+                        const mergedCust = computeMergedDraftMasterData("customers", customerForm || {})
+                        if (onCustomerUpdated) {
+                          onCustomerUpdated(mergedCust)
+                        } else if (typeof (window as any).setCustomerFormGlobal === "function") {
+                          (window as any).setCustomerFormGlobal(mergedCust)
+                        }
+                      } else {
+                        const updatedCust = await customerApi.getById(customerId)
+                        if (updatedCust?.success && updatedCust.data) {
+                          if (typeof (window as any).setCustomerFormGlobal === 'function') {
+                            (window as any).setCustomerFormGlobal(updatedCust.data)
+                          }
                         }
                       }
                     }
 
-                    await refetch()
+                    if (customerId) {
+                      await invalidateMasterHistoryAndLocks(queryClient, "customers", customerId, [
+                        ["customer-sectional-history"],
+                        ["master-customers"],
+                      ])
+
+                      await refetch()
+                    }
                   } catch (err: any) {
+                    await invalidateMasterHistoryAndLocks(queryClient, "customers", customerId)
                     toast({
                       title: "Error",
                       description: err?.message || "Failed to delete history record",
@@ -1803,8 +1980,6 @@ export function CustomerEffectiveDatesModalView({
                       <div className="flex flex-row items-center justify-center gap-1.5">
                         <Calendar className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                         <span>{formattedWef}</span>
-                        
-                        
                       </div>
                     </td>
 
@@ -1915,25 +2090,13 @@ export function CustomerEffectiveDatesModalView({
                           {row.aadhaarNumber || row.aadhaar_number || "—"}
                         </td>
                         <td className="py-2 px-3 border-r border-slate-200 text-center">
-                          {(row.aadhaarUpload || row.aadhaar_upload) ? (
-                            <a href={row.aadhaarUpload || row.aadhaar_upload} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline">
-                              <ExternalLink className="h-3 w-3" /> View
-                            </a>
-                          ) : <span className="text-slate-400">—</span>}
+                          {<FileLink url={row.aadhaarUpload || row.aadhaar_upload} />}
                         </td>
                         <td className="py-2 px-3 border-r border-slate-200 text-center">
-                          {(row.panUpload || row.pan_upload) ? (
-                            <a href={row.panUpload || row.pan_upload} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline">
-                              <ExternalLink className="h-3 w-3" /> View
-                            </a>
-                          ) : <span className="text-slate-400">—</span>}
+                          {<FileLink url={row.panUpload || row.pan_upload} />}
                         </td>
                         <td className="py-2 px-3 border-r border-slate-200 text-center">
-                          {(row.gstCertificateUpload || row.gst_certificate_upload) ? (
-                            <a href={row.gstCertificateUpload || row.gst_certificate_upload} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline">
-                              <ExternalLink className="h-3 w-3" /> View
-                            </a>
-                          ) : <span className="text-slate-400">—</span>}
+                          {<FileLink url={row.gstCertificateUpload || row.gst_certificate_upload} />}
                         </td>
                       </>
                     )}
@@ -1957,11 +2120,7 @@ export function CustomerEffectiveDatesModalView({
                           </Badge>
                         </td>
                         <td className="py-2 px-3 border-r border-slate-200">
-                          {(row.msmeCertificateUpload || row.msme_certificate_upload) ? (
-                            <a href={row.msmeCertificateUpload || row.msme_certificate_upload} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline">
-                              <ExternalLink className="h-3 w-3" /> View
-                            </a>
-                          ) : <span className="text-slate-400">—</span>}
+                          {<FileLink url={row.msmeCertificateUpload || row.msme_certificate_upload} />}
                         </td>
                       </>
                     )}
@@ -1978,11 +2137,7 @@ export function CustomerEffectiveDatesModalView({
                           {row.fssaiValidUpto ? new Date(row.fssaiValidUpto).toLocaleDateString("en-IN") : "—"}
                         </td>
                         <td className="py-2 px-3 border-r border-slate-200">
-                          {(row.fssaiCertificateUpload || row.fssai_certificate_upload) ? (
-                            <a href={row.fssaiCertificateUpload || row.fssai_certificate_upload} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline">
-                              <ExternalLink className="h-3 w-3" /> View
-                            </a>
-                          ) : <span className="text-slate-400">—</span>}
+                          {<FileLink url={row.fssaiCertificateUpload || row.fssai_certificate_upload} />}
                         </td>
                       </>
                     )}
@@ -2112,7 +2267,7 @@ export function CustomerEffectiveDatesModalView({
                                           : "rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600"
                                       }
                                     >
-                                      {g.group_name}
+                                      <GroupNameLabel name={g.group_name} />
                                     </span>
                                   </span>
                                 ))}
@@ -2129,7 +2284,7 @@ export function CustomerEffectiveDatesModalView({
                       <div className="flex flex-col items-end gap-0.5 text-[11px]">
                         <div className="flex items-center justify-end gap-1 text-[11px]">
                         <User className="h-3 w-3 text-slate-400" />
-                        <span>{row.changedByName || "Admin"}</span>
+                        <span>{row.changedByName || "—"}</span>
                       </div>
                         <span className="text-[9px] text-slate-400 mr-1">
                           {row.createdAt ? new Date(row.createdAt).toLocaleString("en-IN", {
@@ -2166,6 +2321,7 @@ export function CustomerEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={handleEditRow}
                           title="Edit this version"
@@ -2175,6 +2331,7 @@ export function CustomerEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
                           onClick={handleDeleteRow}
                           title="Delete this version"

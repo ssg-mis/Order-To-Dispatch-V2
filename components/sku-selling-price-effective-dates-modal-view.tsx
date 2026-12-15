@@ -26,6 +26,9 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { masterHistoryApi, skuSellingPriceApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { useToast } from "@/hooks/use-toast"
 import { calculateSkuSellingPriceDerived } from "@/lib/utils"
 
@@ -163,7 +166,8 @@ export function SkuSellingPriceEffectiveDatesModalView({
     return version.snapshot?.[fieldName] ?? "—"
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("sku_selling_price", "default")
+  const rawItems = (skuSellingPriceId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -194,7 +198,7 @@ export function SkuSellingPriceEffectiveDatesModalView({
       if (!dateMap.has(key)) {
         dateMap.set(key, {
           wefDate: key,
-          changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null,
+          changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null,
           changedAt: null,
           changes: [],
           ids: [],
@@ -212,7 +216,7 @@ export function SkuSellingPriceEffectiveDatesModalView({
           fieldName: item.fieldName,
           oldValue: item.oldValue,
           newValue: item.newValue,
-          changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null,
+          changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null,
         })
         if (item.changedByName) entry.changedByName = item.changedByName
         if (item.approvedByName) { entry.approvedByName = item.approvedByName; entry.approvedAt = item.approvedAt }
@@ -236,11 +240,12 @@ export function SkuSellingPriceEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("sku_selling_price", skuSellingPriceId)
+
   const handleSaveNewVersion = async () => {
-    if (!skuSellingPriceId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -261,53 +266,53 @@ export function SkuSellingPriceEffectiveDatesModalView({
         }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "sku_selling_price",
-          recordId: skuSellingPriceId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      let masterUpdatePayload: Record<string, any> | undefined
+      if (Boolean(newVersionForm.wefDate)) {
+        masterUpdatePayload = { ...newVersionForm }
+        delete masterUpdatePayload.wefDate
+      }
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "sku_selling_price",
+        recordId: skuSellingPriceId,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries.map((e) => ({ fieldName: e.fieldName, oldValue: String(e.oldValue), newValue: String(e.newValue) })),
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (skuSellingPriceId && masterUpdatePayload && onSkuSellingPriceUpdated) {
+          onSkuSellingPriceUpdated({ ...skuSellingPriceForm, ...masterUpdatePayload })
+        }
+        if (!skuSellingPriceId && onSkuSellingPriceUpdated) {
+          onSkuSellingPriceUpdated(computeMergedDraftMasterData("sku_selling_price", skuSellingPriceForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New Pricing version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      // If this version is effective today or in the past, apply it to the live
-      // record now (same rule Customer/SKU/Price Level Master's use) - otherwise
-      // saving a version only ever logs history and the record itself never updates.
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const payload = { ...newVersionForm }
-        delete payload.wefDate
-        await skuSellingPriceApi.update(skuSellingPriceId, payload)
-
-        if (onSkuSellingPriceUpdated) {
-          onSkuSellingPriceUpdated({ ...skuSellingPriceForm, ...payload })
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-sku-selling-price"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New Pricing version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["sku-selling-price-history-modal", skuSellingPriceId] })
-      await queryClient.invalidateQueries({ queryKey: ["sku-selling-price-sectional-history"] })
-      await refetch()
+      if (skuSellingPriceId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "sku_selling_price", skuSellingPriceId, [
+        ["master-sku-selling-price"],
+        ["sku-selling-price-history-modal", skuSellingPriceId],
+        ["sku-selling-price-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "sku_selling_price", skuSellingPriceId)
       toast({
         title: "Failed to Save Version",
         description: err.message || "Something went wrong",
@@ -336,7 +341,7 @@ export function SkuSellingPriceEffectiveDatesModalView({
     })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -344,14 +349,28 @@ export function SkuSellingPriceEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) {
-        await masterHistoryApi.deleteHistory(id)
+      const res = await submitHistoryVersionDelete({
+        masterType: "sku_selling_price",
+        recordId: skuSellingPriceId,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!skuSellingPriceId && onSkuSellingPriceUpdated) {
+          onSkuSellingPriceUpdated(computeMergedDraftMasterData("sku_selling_price", skuSellingPriceForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
       }
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["sku-selling-price-history-modal", skuSellingPriceId] })
-      await queryClient.invalidateQueries({ queryKey: ["sku-selling-price-sectional-history"] })
-      await refetch()
+      if (skuSellingPriceId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "sku_selling_price", skuSellingPriceId, [
+        ["master-sku-selling-price"],
+        ["sku-selling-price-history-modal", skuSellingPriceId],
+        ["sku-selling-price-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "sku_selling_price", skuSellingPriceId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
@@ -397,6 +416,7 @@ export function SkuSellingPriceEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
+            disabled={Boolean(skuSellingPriceId) && isLocked && !isAdding}
             className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
               isAdding
                 ? "bg-slate-600 hover:bg-slate-700 text-white"
@@ -416,6 +436,13 @@ export function SkuSellingPriceEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="sku_selling_price"
+        recordId={skuSellingPriceId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-sku-selling-price"], ["sku-selling-price-history-modal", skuSellingPriceId], ["sku-selling-price-sectional-history"]]}
+      />
 
       {/* Add New Version Form Panel */}
       {isAdding && (
@@ -521,7 +548,7 @@ export function SkuSellingPriceEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -646,6 +673,7 @@ export function SkuSellingPriceEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -656,8 +684,9 @@ export function SkuSellingPriceEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

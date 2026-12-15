@@ -5,6 +5,15 @@ import { History } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { masterHistoryApi } from "@/lib/api-service"
+import { countHistoryVersionEntries } from "@/lib/history-badge-utils"
+import { useDraftHistoryRows } from "@/lib/draft-history-store"
+
+const SECTION_FIELD_NAMES: Record<"basic" | "tags" | "assigned" | "documents", string[]> = {
+  basic: ["Depot ID", "Depot Name", "Status", "State", "Depot Address", "District", "Sub-District", "Thana", "Post", "City", "Pincode"],
+  tags: ["Salesman / Broker Tags"],
+  assigned: ["Assigned To"],
+  documents: ["Agreement Paper", "Depot Owner GST Certificate", "PAN Card", "Aadhaar Card"],
+}
 
 interface SectionalHistoryTableProps {
   section: "basic" | "tags" | "assigned" | "documents"
@@ -21,64 +30,19 @@ export function DepotSectionalHistoryTable({ section, depotId, title, onOpenView
       if (!depotId) return []
       const numId = Number(depotId)
       const res = await masterHistoryApi.getHistory("depots", numId)
-      if (res?.success && Array.isArray(res.data)) {
-        if (section === "basic") {
-          return res.data.filter((h: any) =>
-            [
-              "depot_id", "Depot ID", "Depot Id", "depotCode", "Depot Code",
-              "depot_name", "Depot Name",
-              "status", "Status",
-              "state", "State", "state_id", "State Id",
-              "depot_address", "Depot Address",
-              "district", "District", "sub_district", "Sub-District", "thana", "Thana", "post", "Post", "city", "City", "pincode", "Pincode",
-              "salesman_broker_name", "Salesman/Broker Name", "Salesman Broker Name",
-              "Depot Info", "Depot Details"
-            ].includes(h.fieldName)
-          )
-        }
-else if (section === "assigned") {
-          return res.data.filter((h: any) => h.fieldName === "Assigned To" || h.fieldName === "assigned_to")
-        } else if (section === "tags") {
-          return res.data.filter((h: any) =>
-            h.fieldName === "Salesman / Broker Tags" ||
-            h.fieldName === "Salesperson / Broker Tags" ||
-            h.fieldName === "agent_tags"
-          )
-        } else if (section === "documents") {
-          return res.data.filter((h: any) =>
-            [
-              "agreement_paper_upload", "Agreement Paper Upload", "Agreement Paper",
-              "depot_owner_gst_certificate_upload", "Depot Owner Gst Certificate Upload", "Depot Owner GST Certificate Upload", "Depot Owner GST Certificate",
-              "pan_card_upload", "Pan Card Upload", "PAN Card Upload", "PAN Card",
-              "aadhaar_card_upload", "Aadhaar Card Upload", "Aadhaar Card",
-              "Document Uploads"
-            ].includes(h.fieldName)
-          )
-        }
-
-        return res.data
-      }
-      return []
+      if (!res?.success || !Array.isArray(res.data)) return []
+      const fields = SECTION_FIELD_NAMES[section]
+      return res.data.filter((h: any) => fields.includes(h.fieldName))
     },
     enabled: !!depotId,
-    staleTime: 30 * 1000,
+    staleTime: 0,
+    refetchOnMount: "always",
   })
 
-  if (!depotId) return null
-  const uniqueVersionDates = new Set(
-    (historyData || []).map((h: any) => {
-      const rawDateStr = h.applicableFrom || h.wef_date || h.wefDate || h.createdAt
-      if (!rawDateStr) return "unknown"
-      if (typeof rawDateStr === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawDateStr)) {
-        return rawDateStr.slice(0, 10)
-      }
-      const d = new Date(rawDateStr)
-      return !isNaN(d.getTime())
-        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-        : String(rawDateStr).slice(0, 10)
-    })
-  )
-  const count = uniqueVersionDates.size
+  const draftRows = useDraftHistoryRows("depots", section)
+  const effectiveRows = depotId ? historyData : draftRows
+
+  const count = countHistoryVersionEntries(effectiveRows)
 
   return (
     <Button

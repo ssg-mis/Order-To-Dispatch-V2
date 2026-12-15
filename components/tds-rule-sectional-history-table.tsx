@@ -5,6 +5,8 @@ import { History } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { masterHistoryApi } from "@/lib/api-service"
+import { countHistoryVersionEntries, SINGLE_SECTION_HISTORY_COLUMNS } from "@/lib/history-badge-utils"
+import { useDraftHistoryRows } from "@/lib/draft-history-store"
 
 interface TdsRuleSectionalHistoryTableProps {
   tdsRuleId?: number | string
@@ -22,28 +24,21 @@ export function TdsRuleSectionalHistoryTable({
     queryFn: async () => {
       if (!tdsRuleId) return []
       const res = await masterHistoryApi.getHistory("tds_rules", Number(tdsRuleId))
-      return res?.success && Array.isArray(res.data) ? res.data : []
+      const cols: readonly string[] = SINGLE_SECTION_HISTORY_COLUMNS.tds_rules
+      return res?.success && Array.isArray(res.data)
+        ? res.data.filter((h: any) => cols.includes(h.fieldName))
+        : []
     },
     enabled: !!tdsRuleId,
-    staleTime: 30 * 1000,
+    staleTime: 0,
+    refetchOnMount: "always",
   })
 
-  if (!tdsRuleId) return null
 
-  const uniqueVersionDates = new Set(
-    (historyData || []).map((h: any) => {
-      const rawDateStr = h.applicableFrom || h.createdAt
-      if (!rawDateStr) return "unknown"
-      if (typeof rawDateStr === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawDateStr)) {
-        return rawDateStr.slice(0, 10)
-      }
-      const d = new Date(rawDateStr)
-      return !isNaN(d.getTime())
-        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-        : String(rawDateStr).slice(0, 10)
-    })
-  )
-  const count = uniqueVersionDates.size
+  const draftRows = useDraftHistoryRows("tds_rules", "default")
+  const effectiveRows = tdsRuleId ? historyData : draftRows
+
+  const count = countHistoryVersionEntries(effectiveRows)
 
   return (
     <Button

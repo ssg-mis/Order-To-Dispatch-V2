@@ -5,6 +5,8 @@ import { History } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { customerApi, masterHistoryApi } from "@/lib/api-service"
+import { countHistoryVersionEntries } from "@/lib/history-badge-utils"
+import { useDraftHistoryRows } from "@/lib/draft-history-store"
 
 interface SectionalHistoryTableProps {
   section: "basic" | "mailing" | "gst" | "msme" | "fssai" | "godown" | "bank" | "ledger" | "documents"
@@ -25,7 +27,7 @@ export function CustomerSectionalHistoryTable({ section, customerId, title, onOp
         res = await masterHistoryApi.getHistory("customers", numId)
         if (res?.success && Array.isArray(res.data)) {
           return res.data.filter((h: any) =>
-            ["customer_name", "status", "email", "contact_person", "contact"].includes(h.fieldName)
+            ["customer_name", "status", "email", "contact_person", "contact", "Customer Info"].includes(h.fieldName)
           )
         }
         return []
@@ -56,24 +58,17 @@ export function CustomerSectionalHistoryTable({ section, customerId, title, onOp
       return res?.success ? (res.data || []) : []
     },
     enabled: !!customerId,
-    staleTime: 30 * 1000,
+    staleTime: 0,
+    refetchOnMount: "always",
   })
 
-  if (!customerId) return null
-  const uniqueVersionDates = new Set(
-    (historyData || []).map((h: any) => {
-      const rawDateStr = h.applicableFrom || h.wef_date || h.wefDate || h.effective_from || h.createdAt
-      if (!rawDateStr) return "unknown"
-      if (typeof rawDateStr === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawDateStr)) {
-        return rawDateStr.slice(0, 10)
-      }
-      const d = new Date(rawDateStr)
-      return !isNaN(d.getTime())
-        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-        : String(rawDateStr).slice(0, 10)
-    })
+  const draftRows = useDraftHistoryRows("customers", section)
+  const effectiveRows = customerId ? historyData : draftRows
+
+  const count = countHistoryVersionEntries(
+    effectiveRows,
+    (h: any) => h.applicableFrom || h.wef_date || h.wefDate || h.createdAt
   )
-  const count = uniqueVersionDates.size
 
   return (
     <Button

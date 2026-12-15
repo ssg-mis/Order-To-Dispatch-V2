@@ -21,6 +21,9 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { masterHistoryApi, oilTagApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { useToast } from "@/hooks/use-toast"
 import { STATUS_OPTIONS } from "@/components/masters/types"
 
@@ -124,7 +127,8 @@ export function OilTagEffectiveDatesModalView({
     return typeof raw === "string" ? raw : String(raw)
   }
 
-  const rawItems = (historyData || []).filter((item: any) =>
+  const draftRows = useDraftHistoryRows("oil_tags", "default")
+  const rawItems = (oilTagId ? (historyData || []) : draftRows).filter((item: any) =>
     DEDICATED_COLUMNS.includes(item.fieldName) || item.fieldName === "Oil Tag Name" || item.fieldName === "Name"
   )
 
@@ -155,7 +159,7 @@ export function OilTagEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
@@ -184,11 +188,12 @@ export function OilTagEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("oil_tags", oilTagId)
+
   const handleSaveNewVersion = async () => {
-    if (!oilTagId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -207,53 +212,62 @@ export function OilTagEffectiveDatesModalView({
         const key = FIELD_LABEL_TO_KEY[label]
         const oldValue = oilTagForm[key] ?? "—"
         const newValue = key === "wef_date" ? finalWefDate : (newVersionForm[key] || "—")
-        return { fieldName: label, oldValue, newValue }
+        return { fieldName: label, oldValue: String(oldValue), newValue: String(newValue) }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "oil_tags",
-          recordId: oilTagId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      const masterUpdatePayload: Record<string, any> | undefined =
+        Boolean(newVersionForm.wefDate)
+          ? {
+              wef_date: finalWefDate,
+              name: String(newVersionForm.name).trim(),
+              status: newVersionForm.status || "Active",
+            }
+          : undefined
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "oil_tags",
+        recordId: oilTagId,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (oilTagId && masterUpdatePayload) {
+          const updated = await oilTagApi.getById(String(oilTagId))
+          if (updated?.success && updated.data && onOilTagUpdated) {
+            onOilTagUpdated(updated.data)
+          }
+        }
+        if (!oilTagId && onOilTagUpdated) {
+          onOilTagUpdated(computeMergedDraftMasterData("oil_tags", oilTagForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New Oil Tag version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const payload: Record<string, any> = {
-          wef_date: finalWefDate,
-          name: String(newVersionForm.name).trim(),
-          status: newVersionForm.status || "Active",
-        }
-        await oilTagApi.update(oilTagId, payload)
-
-        const updated = await oilTagApi.getById(String(oilTagId))
-        if (updated?.success && updated.data && onOilTagUpdated) {
-          onOilTagUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-oil-tags"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New Oil Tag version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["oil-tag-history-modal", oilTagId] })
-      await queryClient.invalidateQueries({ queryKey: ["oil-tag-sectional-history"] })
-      await refetch()
+      if (oilTagId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "oil_tags", oilTagId, [
+        ["master-oil-tags"],
+        ["oil-tag-history-modal", oilTagId],
+        ["oil-tag-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "oil_tags", oilTagId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -278,7 +292,7 @@ export function OilTagEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -286,12 +300,28 @@ export function OilTagEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["oil-tag-history-modal", oilTagId] })
-      await queryClient.invalidateQueries({ queryKey: ["oil-tag-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "oil_tags",
+        recordId: oilTagId,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!oilTagId && onOilTagUpdated) {
+          onOilTagUpdated(computeMergedDraftMasterData("oil_tags", oilTagForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (oilTagId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "oil_tags", oilTagId, [
+        ["master-oil-tags"],
+        ["oil-tag-history-modal", oilTagId],
+        ["oil-tag-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "oil_tags", oilTagId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
@@ -334,6 +364,7 @@ export function OilTagEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
+            disabled={Boolean(oilTagId) && isLocked && !isAdding}
             className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
               isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
             }`}
@@ -350,6 +381,13 @@ export function OilTagEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="oil_tags"
+        recordId={oilTagId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-oil-tags"], ["oil-tag-history-modal", oilTagId], ["oil-tag-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -426,7 +464,7 @@ export function OilTagEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               onClick={handleSaveNewVersion}
               className="h-8 px-4 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5"
             >
@@ -527,6 +565,7 @@ export function OilTagEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -537,8 +576,9 @@ export function OilTagEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
