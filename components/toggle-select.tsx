@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Check, ChevronDown } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { DropdownClearButton, handleDropdownClearKeyDown } from "@/components/ui/dropdown-clear-button"
 import { cn } from "@/lib/utils"
 
 /**
@@ -24,6 +25,10 @@ export function ToggleSelect({
 }) {
   const [open, setOpen] = React.useState(false)
   const selected = options.find(o => o.value === value)
+  const clearSelection = () => {
+    onChange("")
+    setOpen(false)
+  }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -32,17 +37,25 @@ export function ToggleSelect({
           type="button"
           role="combobox"
           aria-expanded={open}
+          onKeyDown={(e) => handleDropdownClearKeyDown(e, Boolean(selected), clearSelection)}
           className={cn(
             "border-input focus-visible:border-ring focus-visible:ring-ring/50 flex h-9 w-full items-center justify-between gap-2 rounded-md border bg-transparent px-3 py-2 text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:ring-[3px]",
             !selected && "text-muted-foreground",
             className
           )}
         >
-          <span className="truncate">{selected ? selected.label : placeholder}</span>
-          <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
+          <span className="min-w-0 flex-1 truncate text-left">{selected ? selected.label : placeholder}</span>
+          <span className="flex shrink-0 items-center gap-1">
+            {selected && <DropdownClearButton onClear={clearSelection} />}
+            <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
+          </span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-1">
+      <PopoverContent
+        align="start"
+        className="w-(--radix-popover-trigger-width) p-1"
+        onKeyDown={(e) => handleDropdownClearKeyDown(e, Boolean(selected), clearSelection)}
+      >
         <ul role="listbox" className="max-h-64 overflow-y-auto">
           {options.map(o => {
             const isSelected = o.value === value

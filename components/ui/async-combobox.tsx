@@ -6,6 +6,7 @@ import { useInView } from "react-intersection-observer"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { DropdownClearButton, handleDropdownClearKeyDown } from "@/components/ui/dropdown-clear-button"
 import {
   Command,
   CommandEmpty,
@@ -53,6 +54,8 @@ interface AsyncComboboxProps {
   reloadToken?: number
   /** Keep the dropdown pinned under its trigger (no flipping/shifting) and close it when the page is scrolled. */
   fixedPosition?: boolean
+  /** Show a clear (×) button while a value is selected, to unselect it. */
+  clearable?: boolean
 }
 
 export function AsyncCombobox({
@@ -72,6 +75,7 @@ export function AsyncCombobox({
   onBeforeSelect,
   reloadToken,
   fixedPosition = false,
+  clearable = true,
 }: AsyncComboboxProps) {
   const [open, setOpen] = React.useState(false)
   const [search, setSearch] = React.useState("")
@@ -80,7 +84,7 @@ export function AsyncCombobox({
   const [hasMore, setHasMore] = React.useState(true)
   const [isLoading, setIsLoading] = React.useState(false)
   const [isInitialLoading, setIsInitialLoading] = React.useState(true)
-  
+
   const { ref: scrollRef, inView } = useInView({
     threshold: 0,
   })
@@ -124,7 +128,7 @@ export function AsyncCombobox({
         return isNewSearch ? fresh : [...prev, ...fresh]
       })
       setHasMore(result.hasMore)
-      
+
       // If we find the current value in the new options, update the label
       if (value) {
         const found = result.options.find(o => o.value === value)
@@ -182,6 +186,14 @@ export function AsyncCombobox({
     }
   }, [value, options])
 
+  const canClear = Boolean(clearable && value && !disabled)
+  const clearSelection = () => {
+    onValueChange?.("")
+    onSelectOption?.(null)
+    setSelectedLabel("")
+    setOpen(false)
+  }
+
   const popover = (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -190,15 +202,22 @@ export function AsyncCombobox({
           role="combobox"
           aria-expanded={open}
           disabled={disabled}
+          onKeyDown={(e) => handleDropdownClearKeyDown(e, canClear, clearSelection)}
           className={cn(
             "w-full justify-between font-normal",
             !value && "text-muted-foreground",
             className
           )}
         >
-          <span className="truncate">
+          <span className="min-w-0 flex-1 truncate text-left">
             {selectedLabel || placeholder}
           </span>
+          {canClear && (
+            <DropdownClearButton
+              onClear={clearSelection}
+              className="ml-1 h-5 w-5"
+            />
+          )}
           {disabled && lockedHint ? (
             <Lock className="ml-2 h-3.5 w-3.5 shrink-0 text-slate-400" />
           ) : (
@@ -209,15 +228,16 @@ export function AsyncCombobox({
       <PopoverContent
         className="w-[var(--radix-popover-trigger-width)] min-w-[320px] p-0 shadow-lg border-slate-200 rounded-xl"
         align="start"
+        onKeyDown={(e) => handleDropdownClearKeyDown(e, canClear, clearSelection)}
         {...(fixedPosition
           ? {
-              side: "bottom" as const,
-              sideOffset: 4,
-              avoidCollisions: false,
-              sticky: "always" as const,
-              hideWhenDetached: true,
-              updatePositionStrategy: "always" as const,
-            }
+            side: "bottom" as const,
+            sideOffset: 4,
+            avoidCollisions: false,
+            sticky: "always" as const,
+            hideWhenDetached: true,
+            updatePositionStrategy: "always" as const,
+          }
           : {})}
       >
         {headerAction && (

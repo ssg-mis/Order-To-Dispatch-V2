@@ -1,5 +1,6 @@
 "use client"
 
+import { LedgerGroupSelect } from "@/components/ledger-group-select"
 import React from "react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -93,12 +94,7 @@ export function QuickAddDialog({
             </div>
             <div className="space-y-2">
               <Label htmlFor="qa_ledger_group_id">Ledger Group</Label>
-              <Select value={quickAddForm.ledger_group_id ? String(quickAddForm.ledger_group_id) : ''} onValueChange={val => setQuickAddForm((prev: any) => ({ ...prev, ledger_group_id: val }))}>
-                <SelectTrigger className="w-full"><SelectValue placeholder="Select ledger group" /></SelectTrigger>
-                <SelectContent>
-                  {ledgerGroupOptions.map((g: any) => <SelectItem key={g.id} value={String(g.id)}>{g.group_name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <LedgerGroupSelect options={ledgerGroupOptions} value={quickAddForm.ledger_group_id} onChange={val => setQuickAddForm((prev: any) => ({ ...prev, ledger_group_id: val }))} className="w-full" />
             </div>
           </div>
         ) : quickAddDialog?.type === 'hsn_code' ? (

@@ -1,5 +1,6 @@
 "use client"
 
+import { LedgerGroupSelect } from "@/components/ledger-group-select"
 import {useState, useMemo, useEffect, useRef} from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -9,6 +10,7 @@ import {
   User,
   Loader2,
   Briefcase,
+  Percent,
   Receipt,
   Building2,
   ShieldCheck,
@@ -21,6 +23,7 @@ import {
   ExternalLink,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { WORKFLOW_STAGES, stageLabel, stageNoToLabel, labelToStageNo } from "@/lib/workflow-stages"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -28,10 +31,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Combobox } from "@/components/ui/combobox"
 import { FileUploadField } from "@/components/file-upload-field"
 import { masterHistoryApi, brokerApi, orderApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { fmtDate, fmtDateTime } from "@/lib/table-format"
 import { useToast } from "@/hooks/use-toast"
+import { FileLink } from "@/components/file-link"
 
-type BrokerSectionType = "basic" | "gst" | "msme" | "fssai" | "documents"
+type BrokerSectionType = "basic" | "brokerage" | "gst" | "msme" | "fssai" | "documents"
 
 interface BrokerEffectiveDatesModalViewProps {
   brokerId: number
@@ -44,6 +51,7 @@ interface BrokerEffectiveDatesModalViewProps {
   activeGstRegStatuses?: any[]
   activeGstRegTypes?: any[]
   activeMsmeRegTypes?: any[]
+  activeMsmeActivityTypes?: any[]
   activeFssaiLicenceTypes?: any[]
   onBack: () => void
   onBrokerUpdated?: (data: any) => void
@@ -60,6 +68,11 @@ export function BrokerEffectiveDatesModalView({
   activeGstRegStatuses = [],
   activeGstRegTypes = [],
   activeMsmeRegTypes = [],
+  activeMsmeActivityTypes = [
+    { id: "1", name: "Manufacturing" },
+    { id: "2", name: "Services" },
+    { id: "3", name: "Traders" },
+  ],
   activeFssaiLicenceTypes = [],
   onBack,
   onBrokerUpdated,
@@ -99,6 +112,9 @@ export function BrokerEffectiveDatesModalView({
     mobile_no: brokerForm.mobile_no || "",
     email_id: brokerForm.email_id || "",
     ledger_group_id: brokerForm.ledger_group_id ? String(brokerForm.ledger_group_id) : "",
+    brokerage_retail_per_main_uom: brokerForm.brokerage_retail_per_main_uom ?? "",
+    brokerage_bulk_per_main_uom: brokerForm.brokerage_bulk_per_main_uom ?? "",
+    brokerage_stage: brokerForm.brokerage_stage != null ? String(brokerForm.brokerage_stage) : "",
     // GST & Tax
     state_id: brokerForm.state_id ? String(brokerForm.state_id) : "",
     pan: brokerForm.pan || "",
@@ -109,6 +125,7 @@ export function BrokerEffectiveDatesModalView({
     // MSME
     msme_registration_no: brokerForm.msme_registration_no || "",
     msme_registration_type: brokerForm.msme_registration_type || "",
+    msme_activity_type: brokerForm.msme_activity_type || "",
     msme_registration_wef: brokerForm.msme_registration_wef?.split("T")[0] || "",
     // FSSAI
     fssai_no: brokerForm.fssai_no || "",
@@ -160,6 +177,7 @@ export function BrokerEffectiveDatesModalView({
 
   const sectionTitles: Record<BrokerSectionType, string> = {
     basic: "Broker Basic Details History Table",
+    brokerage: "Brokerage Conditions History Table",
     gst: "GST & Tax Details History Table",
     msme: "MSME History Table",
     fssai: "FSSAI History Table",
@@ -168,8 +186,9 @@ export function BrokerEffectiveDatesModalView({
 
   const DEDICATED_COLUMNS: Record<BrokerSectionType, string[]> = {
     basic: ["Broker ID", "Broker Name", "Status", "Mobile Number", "Email ID", "Ledger Group"],
+    brokerage: ["Retail Packaging Brokerage", "Bulk Packaging Brokerage", "Brokerage Stage"],
     gst: ["State", "PAN", "GSTIN", "GST Registered", "GST Registration Type", "GST Registration W.E.F"],
-    msme: ["MSME Registration No", "MSME Registration Type", "MSME Registration W.E.F"],
+    msme: ["MSME Registration No", "MSME Enterprise Type", "MSME Activity Type", "MSME Registration W.E.F"],
     fssai: ["FSSAI No", "FSSAI Valid Upto", "FSSAI Licence Type"],
     documents: ["Aadhaar Card", "PAN Card", "GST Certificate", "MSME Certificate", "FSSAI Certificate"],
   }
@@ -181,6 +200,9 @@ export function BrokerEffectiveDatesModalView({
     "Mobile Number": "mobile_no",
     "Email ID": "email_id",
     "Ledger Group": "ledger_group_id",
+    "Retail Packaging Brokerage": "brokerage_retail_per_main_uom",
+    "Bulk Packaging Brokerage": "brokerage_bulk_per_main_uom",
+    "Brokerage Stage": "brokerage_stage",
     "State": "state_id",
     "PAN": "pan",
     "GSTIN": "gstin",
@@ -188,7 +210,9 @@ export function BrokerEffectiveDatesModalView({
     "GST Registration Type": "gst_registration_type",
     "GST Registration W.E.F": "gst_registration_wef",
     "MSME Registration No": "msme_registration_no",
+    "MSME Enterprise Type": "msme_registration_type",
     "MSME Registration Type": "msme_registration_type",
+    "MSME Activity Type": "msme_activity_type",
     "MSME Registration W.E.F": "msme_registration_wef",
     "FSSAI No": "fssai_no",
     "FSSAI Valid Upto": "fssai_valid_upto",
@@ -201,6 +225,8 @@ export function BrokerEffectiveDatesModalView({
   }
 
   const REFERENCE_KEYS = new Set(["ledger_group_id", "state_id"])
+  // Rs per Main UOM rates (numeric columns - an empty box must be saved as NULL, not "")
+  const AMOUNT_KEYS = new Set(["brokerage_retail_per_main_uom", "brokerage_bulk_per_main_uom"])
   const UPLOAD_KEYS = new Set(["aadhaar_upload", "pan_upload", "gst_certificate_upload", "msme_certificate_upload", "fssai_certificate_upload"])
 
   // Reference fields are logged as "Readable Label (#id)" - human-readable in
@@ -235,7 +261,8 @@ export function BrokerEffectiveDatesModalView({
     return typeof raw === "string" ? raw.replace(/\s*\(#\d+\)/g, "") : raw
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("brokers", activeSection)
+  const rawItems = (brokerId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName) || (activeSection === "msme" && item.fieldName === "MSME Registration Type"))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -264,14 +291,15 @@ export function BrokerEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
       entry.changedAt = item.createdAt || item.updatedAt || item.changedAt || entry.changedAt
       if (item.id && !entry.ids.includes(item.id)) entry.ids.push(item.id)
       if (item.fieldName) {
-        entry.changes.push({ id: item.id, fieldName: item.fieldName, oldValue: item.oldValue, newValue: item.newValue })
+        const normField = item.fieldName === "MSME Registration Type" ? "MSME Enterprise Type" : item.fieldName
+        entry.changes.push({ id: item.id, fieldName: normField, oldValue: item.oldValue, newValue: item.newValue })
         if (item.changedByName) entry.changedByName = item.changedByName
         if (item.approvedByName) { entry.approvedByName = item.approvedByName; entry.approvedAt = item.approvedAt }
       }
@@ -292,11 +320,12 @@ export function BrokerEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("brokers", brokerId)
+
   const handleSaveNewVersion = async () => {
-    if (!brokerId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -308,67 +337,82 @@ export function BrokerEffectiveDatesModalView({
       const logEntries = DEDICATED_COLUMNS[activeSection].map((label) => {
         const key = FIELD_LABEL_TO_KEY[label]
         const isRef = REFERENCE_KEYS.has(key)
+        if (key === "brokerage_stage") {
+          return { fieldName: label, oldValue: stageNoToLabel(brokerForm[key]), newValue: stageNoToLabel(newVersionForm[key]) }
+        }
         const oldValue = isRef ? getRefLabel(key, brokerForm[key]) : (brokerForm[key] ?? "—")
         const newValue = isRef ? getRefLabel(key, newVersionForm[key]) : (newVersionForm[key] || "—")
-        return { fieldName: label, oldValue, newValue }
+        return { fieldName: label, oldValue: String(oldValue), newValue: String(newValue) }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "brokers",
-          recordId: brokerId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      let masterUpdatePayload: Record<string, any> | undefined
+      if (Boolean(newVersionForm.wefDate)) {
+        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
+        masterUpdatePayload = {}
+        for (const key of sectionKeys) {
+          if (REFERENCE_KEYS.has(key)) {
+            masterUpdatePayload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
+            if (key === "state_id") {
+              const selectedState = activeStates.find((s: any) => String(s.id) === String(newVersionForm[key]))
+              if (selectedState) masterUpdatePayload.state = selectedState.state_name
+            }
+          } else if (key === "brokerage_stage") {
+            const n = parseInt(newVersionForm[key], 10)
+            masterUpdatePayload[key] = Number.isFinite(n) ? n : null
+          } else if (AMOUNT_KEYS.has(key)) {
+            const n = parseFloat(newVersionForm[key])
+            masterUpdatePayload[key] = Number.isFinite(n) ? n : null
+          } else {
+            masterUpdatePayload[key] = newVersionForm[key]
+          }
+        }
+      }
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "brokers",
+        recordId: brokerId,
+        section: activeSection,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (brokerId && masterUpdatePayload) {
+          const updated = await brokerApi.getById(String(brokerId))
+          if (updated?.success && updated.data && onBrokerUpdated) {
+            onBrokerUpdated(updated.data)
+          }
+        }
+        if (!brokerId && onBrokerUpdated) {
+          onBrokerUpdated(computeMergedDraftMasterData("brokers", brokerForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
-        const payload: Record<string, any> = {}
-        for (const key of sectionKeys) {
-          if (REFERENCE_KEYS.has(key)) {
-            payload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
-            if (key === "state_id") {
-              const selectedState = activeStates.find((s: any) => String(s.id) === String(newVersionForm[key]))
-              if (selectedState) payload.state = selectedState.state_name
-            }
-          } else {
-            payload[key] = newVersionForm[key]
-          }
-        }
-        await brokerApi.update(brokerId, payload)
-
-        const updated = await brokerApi.getById(String(brokerId))
-        if (updated?.success && updated.data && onBrokerUpdated) {
-          onBrokerUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-brokers"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["broker-history-modal", brokerId] })
-      await queryClient.invalidateQueries({ queryKey: ["broker-sectional-history"] })
-      await refetch()
+      if (brokerId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "brokers", brokerId, [
+        ["master-brokers"],
+        ["broker-history-modal", brokerId],
+        ["broker-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "brokers", brokerId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -388,6 +432,9 @@ export function BrokerEffectiveDatesModalView({
       if (REFERENCE_KEYS.has(key)) {
         const id = parseIdFromLabel(loggedValue)
         if (id) overrides[key] = id
+      } else if (key === "brokerage_stage") {
+        const no = labelToStageNo(loggedValue)
+        if (no !== null) overrides[key] = String(no)
       } else {
         overrides[key] = loggedValue
       }
@@ -399,7 +446,7 @@ export function BrokerEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -407,25 +454,34 @@ export function BrokerEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["broker-history-modal", brokerId] })
-      await queryClient.invalidateQueries({ queryKey: ["broker-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "brokers",
+        recordId: brokerId,
+        section: activeSection,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!brokerId && onBrokerUpdated) {
+          onBrokerUpdated(computeMergedDraftMasterData("brokers", brokerForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (brokerId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "brokers", brokerId, [
+        ["master-brokers"],
+        ["broker-history-modal", brokerId],
+        ["broker-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "brokers", brokerId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
 
-  const renderFileLink = (url: string) => {
-    if (!url || url === "—") return <span className="text-slate-400">—</span>
-    return (
-      <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:text-blue-800 underline text-[11px]">
-        <span>View File</span>
-        <ExternalLink className="h-3 w-3" />
-      </a>
-    )
-  }
+  const renderFileLink = (url: string) => <FileLink url={url} />
 
   const renderField = (label: string) => {
     const key = FIELD_LABEL_TO_KEY[label]
@@ -433,7 +489,7 @@ export function BrokerEffectiveDatesModalView({
 
     if (key === "status") {
       return (
-        <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+        <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
           <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
             <SelectValue placeholder="Select Status" />
           </SelectTrigger>
@@ -446,14 +502,7 @@ export function BrokerEffectiveDatesModalView({
     }
     if (key === "ledger_group_id") {
       return (
-        <Select value={newVersionForm.ledger_group_id ? String(newVersionForm.ledger_group_id) : ""} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, ledger_group_id: val }))}>
-          <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-            <SelectValue placeholder="Select ledger group" />
-          </SelectTrigger>
-          <SelectContent>
-            {ledgerGroupOptions.map((g: any) => <SelectItem key={g.id} value={String(g.id)}>{g.group_name}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <LedgerGroupSelect options={ledgerGroupOptions} value={newVersionForm.ledger_group_id} onChange={(val) => setNewVersionForm(prev => ({ ...prev, ledger_group_id: val }))} className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors" />
       )
     }
     if (key === "state_id") {
@@ -504,6 +553,18 @@ export function BrokerEffectiveDatesModalView({
         />
       )
     }
+    if (key === "msme_activity_type") {
+      return (
+        <Combobox
+          options={activeMsmeActivityTypes.map((r: any) => ({ value: r.name, label: r.name }))}
+          value={newVersionForm.msme_activity_type}
+          onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, msme_activity_type: val }))}
+          placeholder="Select activity type"
+          searchPlaceholder="Search..."
+          className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+        />
+      )
+    }
     if (key === "fssai_licence_type") {
       return (
         <Combobox
@@ -535,6 +596,37 @@ export function BrokerEffectiveDatesModalView({
       )
     }
 
+    if (key === "brokerage_stage") {
+      return (
+        <Combobox
+          options={WORKFLOW_STAGES.map(st => ({ value: String(st.no), label: stageLabel(st) }))}
+          value={newVersionForm.brokerage_stage != null ? String(newVersionForm.brokerage_stage) : ""}
+          onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, brokerage_stage: val }))}
+          placeholder="Select stage"
+          searchPlaceholder="Search stage..."
+          emptyText="No stage found."
+          className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+        />
+      )
+    }
+    if (AMOUNT_KEYS.has(key)) {
+      return (
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold text-slate-500">Rs</span>
+          <Input
+            inputMode="decimal"
+            className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+            value={newVersionForm[key] ?? ""}
+            onChange={(e) => {
+              const val = e.target.value.replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1")
+              setNewVersionForm(prev => ({ ...prev, [key]: val }))
+            }}
+            placeholder="0.00"
+          />
+          <span className="whitespace-nowrap text-[11px] text-slate-500">per Primary UOM</span>
+        </div>
+      )
+    }
     return (
       <Input
         type={isDate ? "date" : "text"}
@@ -548,6 +640,7 @@ export function BrokerEffectiveDatesModalView({
 
   const SECTION_TABS: { key: BrokerSectionType; label: string; icon: any; activeClass: string }[] = [
     { key: "basic", label: "Broker History", icon: Briefcase, activeClass: "bg-slate-900" },
+    { key: "brokerage", label: "Brokerage History", icon: Percent, activeClass: "bg-amber-600" },
     { key: "gst", label: "GST & Tax History", icon: Receipt, activeClass: "bg-blue-600" },
     { key: "msme", label: "MSME History", icon: Building2, activeClass: "bg-purple-600" },
     { key: "fssai", label: "FSSAI History", icon: ShieldCheck, activeClass: "bg-emerald-600" },
@@ -610,6 +703,7 @@ export function BrokerEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
+            disabled={Boolean(brokerId) && isLocked && !isAdding}
             className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
               isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
             }`}
@@ -627,6 +721,13 @@ export function BrokerEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="brokers"
+        recordId={brokerId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-brokers"], ["broker-history-modal", brokerId], ["broker-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -673,7 +774,7 @@ export function BrokerEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -778,6 +879,7 @@ export function BrokerEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -788,8 +890,9 @@ export function BrokerEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

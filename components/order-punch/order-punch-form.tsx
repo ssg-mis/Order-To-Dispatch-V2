@@ -14,10 +14,12 @@ import { Calendar } from "@/components/ui/calendar"
 import { resolveStateName, gstSupplyTypeOf } from "@/lib/gst-state"
 import { LedgerChargesEditor, incompleteChargeIndex, validCharges, chargesTotal, type ChargeRow } from "@/components/order-punch/ledger-charges-editor"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Save, FileUp, Plus, Trash2, CalendarIcon, Pencil } from "lucide-react"
+import { Save, FileUp, Plus, Trash2, CalendarIcon, Pencil, CheckCircle2 } from "lucide-react"
+import { WhatsAppOrderPopup, buildOrderWhatsAppMessage } from "@/components/order-punch/whatsapp-order-popup"
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/hooks/use-auth"
-import { orderApi, customerApi, depotApi, skuApi, brokerApi, salespersonApi, conversionFormulaApi, returnApi } from "@/lib/api-service"
+import { orderApi, customerApi, depotApi, skuApi, brokerApi, salespersonApi, conversionFormulaApi, returnApi, depotPriceApi } from "@/lib/api-service"
+import { extractErrorMessage } from "@/lib/error-message"
 import { AsyncCombobox } from "@/components/ui/async-combobox"
 import { fetchCustomerDropdownOptions, customerApprovalState } from "@/components/order-punch/customer-dropdown"
 import { CustomerMasterDialog } from "@/components/masters/modals/customer-master-dialog"
@@ -29,6 +31,8 @@ import { cn, fuzzyMatch } from "@/lib/utils"
 import { fmtNum, fmtAmount } from "@/lib/table-format"
 import { fmtWeight } from "@/lib/weight-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
+import { WithdrawEditButton } from "@/components/masters/PendingEditBadge"
+import { ViewOnlyNotice } from "@/components/view-only-notice"
 import {
   Table,
   TableBody,
@@ -83,7 +87,7 @@ type PreApprovalProduct = {
 const forwardEvaluateSteps = (baseRate: number, steps: any[]): number => {
   let result = baseRate;
   if (!steps || steps.length === 0) return result;
-  
+
   for (const step of steps) {
     const operand = parseFloat(step.operand_value) || 0;
     switch (step.operation) {
@@ -100,11 +104,15 @@ interface OrderPunchFormProps {
   /** Called when the user clicks Cancel. Omit to hide/no-op the button (used
    * standalone, e.g. on the /order-punch/create page). */
   onCancel?: () => void
-  /** Called after an order is successfully created, with the generated DO number. */
+  /** Called after an order is successfully confirmed (or after closing the WhatsApp popup on Save Order). */
   onSuccess?: (orderNo: string) => void
+  /** Called immediately when Save Order saves/updates (so parent lists refresh before the WhatsApp popup closes). */
+  onSaved?: (orderNo: string) => void
+  /** Pre-populated order when editing an existing Saved order from the main table. */
+  initialOrder?: any | null
 }
 
-export function OrderPunchForm({ onCancel, onSuccess }: OrderPunchFormProps) {
+export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = null }: OrderPunchFormProps) {
   const wd = useWeightDecimals()
   const { toast } = useToast()
   const { isReadOnly, user, isAdmin, isLoading: isAuthLoading } = useAuth()
@@ -158,11 +166,11 @@ export function OrderPunchForm({ onCancel, onSuccess }: OrderPunchFormProps) {
         const customerData = response.data.customers || (Array.isArray(response.data) ? response.data : [])
         setCustomers(customerData)
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to fetch customers:", error)
       toast({
         title: "Error",
-        description: "Failed to load customer list",
+        description: `Failed to load customer list: ${extractErrorMessage(error)}`,
         variant: "destructive",
       })
     } finally {
@@ -180,11 +188,11 @@ export function OrderPunchForm({ onCancel, onSuccess }: OrderPunchFormProps) {
         const depotData = response.data.depots || (Array.isArray(response.data) ? response.data : [])
         setDepots(depotData)
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to fetch depots:", error)
       toast({
         title: "Error",
-        description: "Failed to load depot list",
+        description: `Failed to load depot list: ${extractErrorMessage(error)}`,
         variant: "destructive",
       })
     } finally {
@@ -215,6 +223,10 @@ export function OrderPunchForm({ onCancel, onSuccess }: OrderPunchFormProps) {
   }
 
   // Function to fetch SKUs
+  const isActiveSku = (s: any) =>
+    String(s?.status || "").trim().toLowerCase() === "active" &&
+    String(s?.approval_status || "approved").trim().toLowerCase() !== "rejected"
+
   const fetchSkus = async () => {
     try {
       setIsLoadingSkus(true)
@@ -222,13 +234,13 @@ export function OrderPunchForm({ onCancel, onSuccess }: OrderPunchFormProps) {
       if (response.success) {
         const skuData = response.data.skuDetails || (Array.isArray(response.data) ? response.data : [])
         skuData.forEach((s: any) => { if (s.sku_name) skuRegistryRef.current[s.sku_name] = s })
-        setSkus(skuData)
+        setSkus(skuData.filter(isActiveSku))
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to fetch SKUs:", error)
       toast({
         title: "Error",
-        description: "Failed to load product list",
+        description: `Failed to load product list: ${extractErrorMessage(error)}`,
         variant: "destructive",
       })
     } finally {
@@ -246,11 +258,11 @@ export function OrderPunchForm({ onCancel, onSuccess }: OrderPunchFormProps) {
         const brokerData = response.data.brokers || (Array.isArray(response.data) ? response.data : [])
         setBrokers(brokerData)
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to fetch brokers:", error)
       toast({
         title: "Error",
-        description: "Failed to load broker list",
+        description: `Failed to load broker list: ${extractErrorMessage(error)}`,
         variant: "destructive",
       })
     } finally {
@@ -268,11 +280,11 @@ export function OrderPunchForm({ onCancel, onSuccess }: OrderPunchFormProps) {
         const salespersonData = response.data.salespersons || (Array.isArray(response.data) ? response.data : [])
         setSalespersons(salespersonData)
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to fetch salespersons:", error)
       toast({
         title: "Error",
-        description: "Failed to load salesperson list",
+        description: `Failed to load salesperson list: ${extractErrorMessage(error)}`,
         variant: "destructive",
       })
     } finally {
@@ -280,7 +292,7 @@ export function OrderPunchForm({ onCancel, onSuccess }: OrderPunchFormProps) {
     }
   }
 
-type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
+  type OrderThroughType = "Broker" | "Direct" | "Salesperson"
 
 
   const [products, setProducts] = useState<ProductItem[]>([
@@ -338,7 +350,17 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
   const [futurePeriodDate, setFuturePeriodDate] = useState<string>("") // New state for future period date
   const [orderPunchRemarks, setOrderPunchRemarks] = useState<string>("")
   const [soFile, setSoFile] = useState<File | null>(null)
-  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [existingSoUrl, setExistingSoUrl] = useState<string | null>(null)
+  const [submittingAction, setSubmittingAction] = useState<"save" | "confirm" | null>(null)
+  const isSubmitting = submittingAction !== null
+  const [whatsappPopup, setWhatsappPopup] = useState<{ open: boolean; orderNo: string; message: string; isUpdate: boolean }>({
+    open: false,
+    orderNo: "",
+    message: "",
+    isUpdate: false,
+  })
+  const skipCustomerAutofillRef = useRef(false)
+  const hydratedOrderIdRef = useRef<number | null>(null)
   const [isDeliveryDatePickerOpen, setIsDeliveryDatePickerOpen] = useState(false)
   const [isFuturePeriodDatePickerOpen, setIsFuturePeriodDatePickerOpen] = useState(false)
   const [salespersonName, setSalespersonName] = useState<string>("")
@@ -362,10 +384,118 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
   }, [])
 
   useEffect(() => {
+    if (initialOrder) return
     const allowedDepos = user?.depo_access?.['Order Punch'] || []
     const banari = allowedDepos.find((d: string) => d.toLowerCase() === "banari")
     setDepoName(banari || (allowedDepos.length > 0 ? allowedDepos[0] : "Banari"))
-  }, [user])
+  }, [user, initialOrder])
+
+  // Hydrate all fields when opening a Saved order via the Modify (pencil) button
+  useEffect(() => {
+    if (!initialOrder || !initialOrder.id) {
+      hydratedOrderIdRef.current = null
+      return
+    }
+    if (hydratedOrderIdRef.current === initialOrder.id) return
+    hydratedOrderIdRef.current = initialOrder.id
+    skipCustomerAutofillRef.current = true
+
+    setCustomerType(initialOrder.customer_type || "existing")
+    setOrderCategory(initialOrder.order_category || "Sales")
+    if (initialOrder.depot_name) setDepoName(initialOrder.depot_name)
+    setIsBrokerOrder((initialOrder.order_through || "Direct") as OrderThroughType)
+    setOrderPurpose(initialOrder.delivery_purpose || "week-on-week")
+    setOrderType(initialOrder.order_type || "regular")
+    setAdvancePaymentTaken(initialOrder.advance_payment_to_be_taken ? "YES" : "NO")
+    setSoDate(initialOrder.party_so_date ? String(initialOrder.party_so_date).split("T")[0] : new Date().toISOString().split("T")[0])
+    setGst(initialOrder.gst || "")
+    setContactPerson(initialOrder.customer_contact_person_name || "")
+    setWhatsappNo(initialOrder.customer_contact_person_whatsapp_no || "")
+    setCustomerAddress(initialOrder.customer_address || "")
+    const deliv = initialOrder.customer_delivery_address || initialOrder.customer_address || ""
+    setDeliveryAddress(deliv)
+    setSameAsCustomerAddress(!initialOrder.customer_delivery_address || initialOrder.customer_delivery_address === initialOrder.customer_address)
+    setBrokerName(initialOrder.broker_name || "")
+    setSalespersonName(initialOrder.salesperson_name || "")
+    setDeliveryDate(initialOrder.delivery_date ? String(initialOrder.delivery_date).split("T")[0] : "")
+    setStartDate(initialOrder.start_date ? String(initialOrder.start_date).split("T")[0] : "")
+    setEndDate(initialOrder.end_date ? String(initialOrder.end_date).split("T")[0] : "")
+    setFuturePeriodDate(initialOrder.future_period_date ? String(initialOrder.future_period_date).split("T")[0] : "")
+    setPaymentTerms(initialOrder.payment_terms || "7days")
+    setTransportType(initialOrder.type_of_transporting || "self")
+    setAdvanceAmount(initialOrder.advance_amount != null ? String(initialOrder.advance_amount) : "")
+    setOrderPunchRemarks(initialOrder.order_punch_remarks || "")
+    setRefInvoiceNo(initialOrder.ref_invoice_no || "")
+    setReturnReason(initialOrder.return_reason || "")
+    setExistingSoUrl(initialOrder.upload_so || null)
+
+    if (Array.isArray(initialOrder.charges)) {
+      setChargeRows(
+        initialOrder.charges.map((c: any) => ({
+          key: String(c.id || Math.random().toString(36).slice(2)),
+          ledgerId: c.ledger_id != null ? Number(c.ledger_id) : null,
+          amount: c.amount != null ? String(c.amount) : "",
+        }))
+      )
+    }
+
+    if (Array.isArray(initialOrder.items) && initialOrder.items.length > 0) {
+      const mappedItems: ProductItem[] = initialOrder.items.map((it: any) => {
+        const reg = it.sku_name ? skuRegistryRef.current[it.sku_name] : null
+        return {
+          id: String(it.id || Math.random().toString(36).slice(2)),
+          skuId: it.sku_id != null ? Number(it.sku_id) : undefined,
+          productName: it.sku_name || "",
+          uom: it.uom || it.main_uom || reg?.main_uom || "Ltr",
+          orderQty: it.order_quantity != null ? String(it.order_quantity) : "",
+          altUom: it.alternate_uom || it.sku_alternate_uom || reg?.alternate_uom || "Kg",
+          altQty: it.alternate_qty_kg != null ? String(it.alternate_qty_kg) : "",
+          rate: it.rate_of_material != null ? String(it.rate_of_material) : "",
+          ratePer15Kg: it.rate_per_15kg != null ? String(it.rate_per_15kg) : "",
+          ratePerLtr: it.rate_per_ltr != null ? String(it.rate_per_ltr) : "",
+          oilType: it.oil_type || "",
+          skuWeight: it.sku_weight != null ? String(it.sku_weight) : (reg?.sku_weight != null ? String(reg.sku_weight) : ""),
+          nosPerMainUom: it.nos_per_main_uom != null ? String(it.nos_per_main_uom) : (reg?.nos_per_main_uom != null ? String(reg.nos_per_main_uom) : ""),
+        }
+      })
+      setProducts(mappedItems)
+
+      if (initialOrder.order_type === "pre-approval") {
+        const seenOil = new Set<string>()
+        const papList: PreApprovalProduct[] = []
+        for (const it of initialOrder.items) {
+          const ot = (it.oil_type || "").trim()
+          if (!ot || seenOil.has(ot.toLowerCase())) continue
+          seenOil.add(ot.toLowerCase())
+          papList.push({
+            id: Math.random().toString(36).slice(2),
+            oilType: ot,
+            ratePer15Kg: it.rate_per_15kg != null ? String(it.rate_per_15kg) : "",
+            ratePerLtr: it.rate_per_ltr != null ? String(it.rate_per_ltr) : "",
+          })
+        }
+        setPreApprovalProducts(papList)
+      }
+    }
+
+    if (initialOrder.customer_id) {
+      const existing = customers.find((c: any) => c.id === initialOrder.customer_id)
+      if (existing) {
+        skipCustomerAutofillRef.current = true
+        setCustomerName(`${existing.customer_name}|${existing.gstin || ""}|${existing.id}`)
+      } else {
+        customerApi.getById(initialOrder.customer_id).then((res: any) => {
+          const rec = res?.data?.customer || res?.data
+          if (rec?.id) {
+            setCustomers((prev) => (prev.find((c) => c.id === rec.id) ? prev : [...prev, rec]))
+            skipCustomerAutofillRef.current = true
+            setCustomerName(`${rec.customer_name}|${rec.gstin || ""}|${rec.id}`)
+          }
+        }).catch(() => {})
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialOrder])
 
   // Admins/Super Admins always see every option; other users only see the values
   // granted to them under Settings > Order Punch Field Access. Default is no access.
@@ -445,6 +575,10 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
 
   // Customer Auto-fill Effect
   useEffect(() => {
+    if (skipCustomerAutofillRef.current) {
+      skipCustomerAutofillRef.current = false
+      return
+    }
     if (customerType === "existing" && customerName) {
       // Find customer in the fetched list using unique combination
       const [name, gstin] = customerName.split('|')
@@ -459,7 +593,7 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
         setCustomerAddress(formatAddressForPrint(selectedCustomer))
       }
     } else if (customerType === "new") {
-        setGst("")
+      setGst("")
     }
   }, [customerName, customerType, customers])
 
@@ -495,17 +629,17 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
 
         newRate = baseRate.toString();
         if (formula.steps && formula.steps.length > 0) {
-           newRate = forwardEvaluateSteps(baseRate, formula.steps).toString();
+          newRate = forwardEvaluateSteps(baseRate, formula.steps).toString();
         }
       } else {
         // Fallback for base items that don't have a conversion formula
         const nameUpper = p.productName.toUpperCase();
         if (nameUpper.includes("15 KG") || nameUpper.includes("15KG")) {
-           newRate = baseRate15kg.toString();
+          newRate = baseRate15kg.toString();
         } else if (nameUpper.includes("1 LTR") || nameUpper.includes("1LTR") || nameUpper.includes("1 LITER")) {
-           newRate = baseRateLtr.toString();
+          newRate = baseRateLtr.toString();
         } else {
-           return p;
+          return p;
         }
       }
 
@@ -522,11 +656,11 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
   }, [products, preApprovalProducts, orderType, conversionFormulas]);
 
   // Track which fields are auto-filled from the database
-  const selectedCustomerRecord = customerType === "existing" && customerName 
+  const selectedCustomerRecord = customerType === "existing" && customerName
     ? (() => {
-        const [name, gstin] = customerName.split('|')
-        return customers.find(c => c.customer_name === name && (c.gstin || '') === gstin)
-      })()
+      const [name, gstin] = customerName.split('|')
+      return customers.find(c => c.customer_name === name && (c.gstin || '') === gstin)
+    })()
     : null;
 
   // ---- Sales Return support -------------------------------------------------------------
@@ -762,8 +896,8 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
     }
   }, [whatsappNo])
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleOrderSubmit = async (mode: "save" | "confirm") => {
+    if (isReadOnly) return // view-only: the form can be opened and looked through, never saved
 
     const unfinishedCharge = incompleteChargeIndex(chargeRows)
     if (unfinishedCharge !== -1) {
@@ -913,10 +1047,10 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
       return
     }
 
-    setIsSubmitting(true)
+    setSubmittingAction(mode)
 
     try {
-      let uploadedSoUrl = null
+      let uploadedSoUrl: string | null = existingSoUrl
 
       // Upload SO Copy if selected
       if (soFile) {
@@ -925,11 +1059,11 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
           if (uploadResponse.success) {
             uploadedSoUrl = uploadResponse.data.url
           }
-        } catch (uploadError) {
+        } catch (uploadError: any) {
           console.error('Error uploading SO copy:', uploadError)
           toast({
             title: "Upload Error",
-            description: "Failed to upload SO copy. Order will be submitted without it.",
+            description: `Failed to upload SO copy (${extractErrorMessage(uploadError)}). Order will be submitted without it.`,
             variant: "destructive",
           })
         }
@@ -942,7 +1076,7 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
       // has no id to send. Master-data self-serve creation isn't migrated yet,
       // so block here rather than silently submitting an unresolvable order.
       if (!selectedCustomerRecord) {
-        setIsSubmitting(false)
+        setSubmittingAction(null)
         toast({
           title: "Customer Not Found In Master Data",
           description: customerType === "new"
@@ -1050,7 +1184,7 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
         // v2 requires a real SKU FK - a free-typed product name that was never
         // selected from the dropdown has no id to send.
         if (missingSkuProducts.length > 0) {
-          setIsSubmitting(false)
+          setSubmittingAction(null)
           toast({
             title: "Product Not Selected From List",
             description: `Select these products from the dropdown (not typed manually) so they resolve to a master SKU: ${[...new Set(missingSkuProducts)].join(", ")}.`,
@@ -1062,7 +1196,7 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
         // Block submission if any pre-approval product is missing its rate,
         // otherwise it would save null and show blank in the WhatsApp message
         if (missingRateProducts.length > 0) {
-          setIsSubmitting(false)
+          setSubmittingAction(null)
           toast({
             title: "Missing Pre-Approval Rate",
             description: `No Pre-Approval rate found for: ${[...new Set(missingRateProducts)].join(", ")}. Add the matching oil-type rate in the Pre-Approval section before submitting.`,
@@ -1072,11 +1206,71 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
         }
       }
 
-      // Call backend API (v2 schema)
-      const response = await orderApi.create(orderData)
+      // Call backend API (v2 schema):
+      // - Editing an existing Saved order -> PUT /orders/saved/:id (confirm: mode === "confirm")
+      // - Creating a new order -> POST /orders (isSaved: mode === "save")
+      const isEditingSaved = Boolean(initialOrder?.id)
+      const response = isEditingSaved
+        ? await orderApi.updateSaved(initialOrder.id, { ...orderData, confirm: mode === "confirm" })
+        : await orderApi.create({ ...orderData, isSaved: mode === "save" })
 
       if (response.success) {
         const backendOrderNo = response.data.order.orderNo
+
+        if (mode === "save") {
+          onSaved?.(backendOrderNo)
+          toast({
+            title: isEditingSaved ? "Saved Order Updated" : "Order Saved",
+            description: `${backendOrderNo} saved in Order Punch (not yet sent for approval).`,
+          })
+
+          const pickedStateShortName = pickedShipAddress?.stateName
+            ? Array.from(statesById.values()).find(
+                (s) => s.name.toLowerCase() === pickedShipAddress.stateName!.toLowerCase()
+              )?.shortName
+            : null
+          const stateShortName =
+            pickedStateShortName ||
+            (selectedCustomerRecord?.state_id ? statesById.get(selectedCustomerRecord.state_id)?.shortName : null) ||
+            initialOrder?.customer_state_short_name ||
+            ""
+          const city =
+            pickedShipAddress?.city ||
+            selectedCustomerRecord?.city ||
+            initialOrder?.customer_city ||
+            ""
+
+          const waMessage = buildOrderWhatsAppMessage({
+            doDate: soDate,
+            orderNo: backendOrderNo,
+            customerCode: selectedCustomerRecord?.customer_code || initialOrder?.customer_code || "",
+            customerName: customerNameValue,
+            city,
+            stateShortName,
+            depotName: billingDepot?.depot_name || depoName || initialOrder?.depot_name || "",
+            orderThrough: isBrokerOrder,
+            brokerName,
+            salespersonName,
+            items: products.map((p) => {
+              const reg = skuRegistryRef.current[p.productName]
+              return {
+                skuCode: reg?.sku_code || "",
+                skuName: p.productName,
+                qty: p.orderQty || "0",
+                mainUom: p.uom || reg?.main_uom || "UOM",
+                rate: p.rate || p.ratePer15Kg || p.ratePerLtr || "0",
+              }
+            }),
+          })
+
+          setWhatsappPopup({
+            open: true,
+            orderNo: backendOrderNo,
+            message: waMessage,
+            isUpdate: isEditingSaved,
+          })
+          return
+        }
 
         // Prepare order entry for localStorage (for compatibility in existing workflow)
         const orderEntry = {
@@ -1115,8 +1309,6 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
           timestamp: new Date().toISOString()
         }
 
-        // saveWorkflowHistory(orderEntry) - Removed as per user request to disable localStorage history
-
         // Keep legacy keys for compatibility with current workflow stages
         localStorage.setItem("orderData", JSON.stringify(orderEntry))
         if (orderType === "regular") {
@@ -1125,8 +1317,8 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
 
         // Show success message with prominently displayed order number
         toast({
-          title: "✅ Order Created Successfully!",
-          description: `Order Number: ${backendOrderNo.replace(/[A-Z]$/i, '')} — this order has been saved to the database.`,
+          title: "✅ Order Confirmed Successfully!",
+          description: `Order Number: ${backendOrderNo.replace(/[A-Z]$/i, '')} — this order has been sent for approval.`,
         })
 
         resetForm()
@@ -1151,7 +1343,7 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
         variant: "destructive",
       })
     } finally {
-      setIsSubmitting(false)
+      setSubmittingAction(null)
     }
   }
 
@@ -1328,6 +1520,8 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
     setGstRatePercent("5")
     setChargeRows([])
     setSoFile(null)
+    setExistingSoUrl(null)
+    hydratedOrderIdRef.current = null
     const fileInput = document.getElementById("soFile") as HTMLInputElement
     if (fileInput) fileInput.value = ""
     setProducts([{ id: Math.random().toString(36).substr(2, 9), productName: "", uom: "", orderQty: "", altUom: "", altQty: "", rate: "", ratePer15Kg: "", ratePerLtr: "", oilType: "", skuWeight: "", nosPerMainUom: "" }])
@@ -1341,6 +1535,18 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
     staleTime: 10 * 60 * 1000,
   })
   const billingDepots: any[] = billingRes?.data?.depots || []
+  // Reference FOR / Ex rates from the Price Level master for the DO date + Dispatch-From depot
+  const refDepotId = (billingRes?.data?.depots || []).find((d: any) =>
+    String(d.depot_name || "").trim().toLowerCase() === depoName.trim().toLowerCase()
+  )?.id
+  const { data: refPriceRes } = useQuery({
+    queryKey: ['depot-price-lookup', refDepotId, soDate],
+    queryFn: () => depotPriceApi.lookup(refDepotId, soDate),
+    enabled: !!refDepotId && !!soDate,
+    staleTime: 60 * 1000,
+  })
+  const refPrices: Record<string, { for_price: any; ex_price: any; effective_date: string }> = {}
+  for (const r of (refPriceRes?.data as any[]) || []) refPrices[String(r.sku_id)] = r
   const billingDepot = billingDepots.find((d: any) =>
     d.depot_name?.toLowerCase() === depoName.toLowerCase()
   ) || billingDepots[0]
@@ -1388,1077 +1594,1126 @@ type OrderThroughType =  "Broker" | "Direct" | "Salesperson"
 
   return (
     <>
-      <form onSubmit={handleSubmit} className="space-y-6" suppressHydrationWarning>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="soDate">DO Date</Label>
-                <Input id="soDate" type="date" value={soDate} onChange={(e) => setSoDate(e.target.value)} />
-              </div>
+      <form onSubmit={(e) => { e.preventDefault(); handleOrderSubmit("confirm") }} className="space-y-6" suppressHydrationWarning>
+        {isReadOnly && <ViewOnlyNotice>View only: you can fill in this form to look around, but it cannot be saved and customers cannot be added or edited.</ViewOnlyNotice>}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <Label htmlFor="soDate">DO Date</Label>
+            <Input id="soDate" type="date" value={soDate} onChange={(e) => setSoDate(e.target.value)} />
+          </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="orderCategory">ORDER CATEGORY</Label>
-                <Select value={orderCategory} onValueChange={setOrderCategory}>
-                  <SelectTrigger id="orderCategory">
-                    <SelectValue placeholder="Select Category" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {allowedOrderCategories.includes("Sales") && (
-                      <SelectItem value="Sales">Sales</SelectItem>
-                    )}
-                    {allowedOrderCategories.includes("Stock Transfer") && (
-                      <SelectItem value="Stock Transfer">Stock Transfer</SelectItem>
-                    )}
-                    {allowedOrderCategories.includes("Sales Return") && (
-                      <SelectItem value="Sales Return">Sales Return</SelectItem>
-                    )}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="orderPurpose">ORDER TYPE (DELIVERY PURPOSE)</Label>
-                <Select value={orderPurpose} onValueChange={setOrderPurpose}>
-                  <SelectTrigger id="orderPurpose">
-                    <SelectValue placeholder="Select purpose" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="week-on-week">Week On Week</SelectItem>
-                    <SelectItem value="future-period">Future Period</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-
-              <div className="space-y-2">
-                <Label htmlFor="orderType">ORDER TYPE</Label>
-                <Select value={orderType} onValueChange={setOrderType}>
-                  <SelectTrigger id="orderType">
-                    <SelectValue placeholder="Select type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {allowedOrderTypes.includes("regular") && (
-                      <SelectItem value="regular">Regular</SelectItem>
-                    )}
-                    {allowedOrderTypes.includes("pre-approval") && (
-                      <SelectItem value="pre-approval">Pre-Approval</SelectItem>
-                    )}
-                  </SelectContent>
-                </Select>
-                {orderType === "regular" && (
-                  <p className="text-xs text-blue-600 mt-1">
-                    ℹ️ Regular orders will skip Pre-Approval and go directly to Approval Of Order
-                  </p>
+          <div className="space-y-2">
+            <Label htmlFor="orderCategory">ORDER CATEGORY</Label>
+            <Select value={orderCategory} onValueChange={setOrderCategory}>
+              <SelectTrigger id="orderCategory">
+                <SelectValue placeholder="Select Category" />
+              </SelectTrigger>
+              <SelectContent>
+                {allowedOrderCategories.includes("Sales") && (
+                  <SelectItem value="Sales">Sales</SelectItem>
                 )}
-              </div>
-
-              {(orderPurpose === "week-on-week" || orderPurpose === "future-period") && (
-                <>
-                  <div className="space-y-2">
-                    <Label htmlFor="startDate">Start Date</Label>
-                    <Input
-                      id="startDate"
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="endDate">End Date</Label>
-                    <Input
-                      id="endDate"
-                      type="date"
-                      value={endDate}
-                      readOnly
-                      className="bg-muted"
-                    />
-                  </div>
-                  {orderPurpose === "week-on-week" && (
-                    <div className="space-y-2">
-                      <Label htmlFor="deliveryDate">Expected Delivery Date</Label>
-                      <Input
-                        id="deliveryDate"
-                        type="date"
-                        value={deliveryDate}
-                        min={startDate || undefined}
-                        max={endDate || undefined}
-                        onChange={(e) => setDeliveryDate(e.target.value)}
-                        className={cn(deliveryDateError && "border-red-500")}
-                      />
-                      {deliveryDateError && (
-                        <p className="text-xs text-red-600 font-medium">{deliveryDateError}</p>
-                      )}
-                    </div>
-                  )}
-
-                  {orderPurpose === "future-period" && (
-                    <div className="space-y-2">
-                      <Label htmlFor="futurePeriodDate">Future Period Date</Label>
-                      <Input
-                        id="futurePeriodDate"
-                        type="date"
-                        value={futurePeriodDate}
-                        onChange={(e) => setFuturePeriodDate(e.target.value)}
-                      />
-                      <p className="text-xs text-blue-600 mt-1">
-                        ℹ️ This date will be saved for future period delivery
-                      </p>
-                    </div>
-                  )}
-                  <div className="hidden md:block"></div>
-                </>
-              )}
-
-              {/* Note for Pre-Approval Orders */}
-              {orderType === "pre-approval" && (orderPurpose === "week-on-week" || orderPurpose === "future-period") && (
-                <div className="md:col-span-2 p-4 bg-amber-50 border border-amber-200 rounded-lg">
-                  <p className="text-sm font-semibold text-amber-800 flex items-center gap-2">
-                    <span className="text-lg">⚠️</span>
-                    15 KG and 1 Ltr rate is compulsory for Pre-Approval orders
-                  </p>
-                </div>
-              )}
-
-              {/* Dispatch From (Depot) is selected BEFORE Customer - the Customer
-                  list below is filtered by whichever Godown is picked here. */}
-              <div className="space-y-2">
-                <Label htmlFor="depoName">Dispatch From (Depo)</Label>
-                {isAuthLoading ? (
-                  <div className="h-9 w-full rounded-md border border-input bg-muted animate-pulse" />
-                ) : (
-                  <AsyncCombobox
-                    placeholder="Select Depo"
-                    searchPlaceholder="Search depots..."
-                    value={depoName}
-                    onValueChange={handleDepoChange}
-                    onSelectOption={(opt: any) => {
-                      if (opt?.original) {
-                        setDepots(prev => {
-                          const exists = prev.find(d => d.depot_id === opt.original.depot_id);
-                          return exists ? prev : [...prev, opt.original];
-                        });
-                      }
-                    }}
-                    fetchOptions={async (search: string, page: number) => {
-                      const res = await depotApi.getAll({ search, page, limit: 20 });
-                      let list = res.data.depots || [];
-                      const fetchedCount = list.length;
-                      const allowedDepos = user?.depo_access?.['Order Punch'] || [];
-                      if (allowedDepos.length > 0) {
-                        list = list.filter((d: any) =>
-                          allowedDepos.some((ad: string) => ad.toLowerCase() === d.depot_name.toLowerCase())
-                        );
-                      }
-                      return {
-                        options: list.map((d: any) => ({ value: d.depot_name, label: d.depot_name, original: d })),
-                        hasMore: (fetchedCount + (page - 1) * 20) < (res.data.pagination?.total || 0)
-                      };
-                    }}
-                    className="w-full"
-                  />
+                {allowedOrderCategories.includes("Stock Transfer") && (
+                  <SelectItem value="Stock Transfer">Stock Transfer</SelectItem>
                 )}
-              </div>
-
-              <div className="space-y-2 hidden">
-                <Label htmlFor="customerType">Customer Type</Label>
-                <Select value={customerType} onValueChange={setCustomerType}>
-                  <SelectTrigger id="customerType">
-                    <SelectValue placeholder="Select type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="existing">Existing Customer</SelectItem>
-                    <SelectItem value="new">New Customer</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-2 md:col-span-2">
-                <Label htmlFor="customerName">Customer Name</Label>
-                {customerType === "existing" ? (
-                  <AsyncCombobox
-                    placeholder={!depoName ? "Select a Godown first" : (isLoadingCustomers ? "Loading..." : "Select existing customer")}
-                    disabled={!depoName}
-                    searchPlaceholder="Search by name, city, state, GST, mobile or contact person..."
-                    value={customerName}
-                    onValueChange={setCustomerName}
-                    onSelectOption={(opt: any) => {
-                      if (opt?.original) {
-                        setCustomers(prev => {
-                          const exists = prev.find(c => c.id === opt.original.id);
-                          return exists ? prev : [...prev, opt.original];
-                        });
-                      }
-                    }}
-                    fetchOptions={(search: string, page: number) => {
-                      const selectedDepot = depots.find(d => d.depot_name === depoName);
-                      // Godown-gated: only customers tagged to the selected Godown, filtered
-                      // server-side (not by loading every customer and filtering in the browser).
-                      return fetchCustomerDropdownOptions(search, page, selectedDepot?.id, 20, { includePending: true })
-                    }}
-                    reloadToken={customerListReloadToken}
-                    fixedPosition
-                    onBeforeSelect={(opt: any) => {
-                      if (customerApprovalState(opt.original || {}) === "pending") {
-                        toast({
-                          title: "Pending Approval",
-                          description: `Customer ${opt.original?.customer_name || ""} is awaiting approver verification and cannot be used yet.`,
-                          variant: "destructive",
-                        })
-                        return false
-                      }
-                      return true
-                    }}
-                    headerAction={(close: () => void) => (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => { close(); setEditingCustomer(null); setIsCustomerModalOpen(true) }}
-                        className="w-full justify-center gap-1.5 h-8 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-white border-dashed border-slate-300 bg-white"
-                      >
-                        <Plus className="h-3.5 w-3.5 text-primary" />
-                        <span>Add Customer</span>
-                      </Button>
-                    )}
-                    renderItemAction={(opt: any, close: () => void) => (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        title="Edit / Modify Customer"
-                        onClick={() => { close(); setEditingCustomer(opt.original); setIsCustomerModalOpen(true) }}
-                        className="h-6 px-2 text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 rounded gap-1"
-                      >
-                        <Pencil className="h-3 w-3" />
-                        <span>Edit</span>
-                      </Button>
-                    )}
-                  />
-                ) : (
-                  <Input
-                    id="customerName"
-                    placeholder="Enter customer name"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                  />
+                {allowedOrderCategories.includes("Sales Return") && (
+                  <SelectItem value="Sales Return">Sales Return</SelectItem>
                 )}
-              </div>
+              </SelectContent>
+            </Select>
+          </div>
 
-              {/* Only shown once the selected customer actually has more than one
-                  saved address (its default row + customer_addresses rows). */}
-              {hasMultipleAddresses && (
-                <div className="space-y-2 md:col-span-2">
-                  <Label htmlFor="customerAddressSelect">Address</Label>
-                  <Select value={String(selectedAddressId)} onValueChange={(v) => setSelectedAddressId(v === "default" ? "default" : Number(v))}>
-                    <SelectTrigger id="customerAddressSelect">
-                      <SelectValue placeholder="Select an address" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {customerAddressOptions.map((a) => (
-                        <SelectItem key={String(a.id)} value={String(a.id)}>{a.label}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
+          <div className="space-y-2">
+            <Label htmlFor="orderPurpose">ORDER TYPE (DELIVERY PURPOSE)</Label>
+            <Select value={orderPurpose} onValueChange={setOrderPurpose}>
+              <SelectTrigger id="orderPurpose">
+                <SelectValue placeholder="Select purpose" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="week-on-week">Week On Week</SelectItem>
+                <SelectItem value="future-period">Future Period</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
 
-              {gst && (
-                <div className="space-y-2 md:col-span-2">
-                  <Label htmlFor="gst">GST Number</Label>
-                  <Input
-                    id="gst"
-                    value={gst}
-                    readOnly
-                    className="bg-muted font-mono"
-                  />
-                </div>
-              )}
 
+          <div className="space-y-2">
+            <Label htmlFor="orderType">ORDER TYPE</Label>
+            <Select value={orderType} onValueChange={setOrderType}>
+              <SelectTrigger id="orderType">
+                <SelectValue placeholder="Select type" />
+              </SelectTrigger>
+              <SelectContent>
+                {allowedOrderTypes.includes("regular") && (
+                  <SelectItem value="regular">Regular</SelectItem>
+                )}
+                {allowedOrderTypes.includes("pre-approval") && (
+                  <SelectItem value="pre-approval">Pre-Approval</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+            {orderType === "regular" && (
+              <p className="text-xs text-blue-600 mt-1">
+                ℹ️ Regular orders will skip Pre-Approval and go directly to Approval Of Order
+              </p>
+            )}
+          </div>
+
+          {(orderPurpose === "week-on-week" || orderPurpose === "future-period") && (
+            <>
               <div className="space-y-2">
-                <Label htmlFor="contactPerson">Customer Contact Person Name <span className="text-red-500">*</span></Label>
+                <Label htmlFor="startDate">Start Date</Label>
                 <Input
-                  id="contactPerson"
-                  placeholder="Enter name"
-                  value={contactPerson}
-                  onChange={(e) => setContactPerson(e.target.value)}
-                  required
-                  disabled={isContactPersonAutoFilled}
-                  className={isContactPersonAutoFilled ? "bg-muted" : ""}
+                  id="startDate"
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
                 />
               </div>
-
               <div className="space-y-2">
-                <Label htmlFor="whatsappNo">Customer Contact Person WhatsApp No.<span className="text-red-500">*</span></Label>
+                <Label htmlFor="endDate">End Date</Label>
                 <Input
-                  id="whatsappNo"
-                  placeholder="Enter WhatsApp number"
-                  value={whatsappNo}
-                  onChange={(e) => {
-                    const cleaned = e.target.value.replace(/\D/g, "");
-                    setWhatsappNo(cleaned);
-                  }}
-                  required
-                  disabled={isWhatsappNoAutoFilled}
-                  className={cn(
-                    isWhatsappNoAutoFilled ? "bg-muted" : "",
-                    whatsappNoError && "border-red-500 focus-visible:ring-red-500"
-                  )}
-                />
-                {whatsappNoError && (
-                  <p className="text-xs text-red-600 font-medium">{whatsappNoError}</p>
-                )}
-              </div>
-
-              <div className="space-y-2 md:col-span-2">
-                <Label htmlFor="customerAddress">Customer Address<span className="text-red-500">*</span></Label>
-                <Input
-                  id="customerAddress"
-                  placeholder="Enter full address"
-                  value={customerAddress}
-                  onChange={(e) => setCustomerAddress(e.target.value)}
-                  required
-                  disabled={isAddressAutoFilled}
-                  className={isAddressAutoFilled ? "bg-muted" : ""}
+                  id="endDate"
+                  type="date"
+                  value={endDate}
+                  readOnly
+                  className="bg-muted"
                 />
               </div>
-
-              <div className="space-y-2 md:col-span-2">
-                <div className="flex items-center space-x-2 mb-2">
-                  <Checkbox
-                    id="sameAsCustomer"
-                    checked={sameAsCustomerAddress}
-                    onCheckedChange={(checked) => setSameAsCustomerAddress(checked as boolean)}
-                  />
-                  <Label htmlFor="sameAsCustomer" className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-                    Same as Customer Address
-                  </Label>
-                </div>
-                <Label htmlFor="deliveryAddress">Delivery Address</Label>
-                <Input
-                  id="deliveryAddress"
-                  placeholder="Enter delivery address"
-                  value={deliveryAddress}
-                  onChange={(e) => setDeliveryAddress(e.target.value)}
-                  readOnly={sameAsCustomerAddress}
-                  className={sameAsCustomerAddress ? "bg-muted" : ""}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="advancePayment">Advance Payment to Be Taken</Label>
-                <Select value={advancePaymentTaken} onValueChange={setAdvancePaymentTaken}>
-                  <SelectTrigger id="advancePayment">
-                    <SelectValue placeholder="Select YES/NO" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NO">NO</SelectItem>
-                    <SelectItem value="YES">YES</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {advancePaymentTaken === "YES" && (
-                <div className="space-y-2">
-                  <Label htmlFor="advanceAmount">Advance Amount</Label>
-                  <Input
-                    id="advanceAmount"
-                    type="number"
-                    placeholder="0.00"
-                    value={advanceAmount}
-                    onChange={(e) => setAdvanceAmount(e.target.value)}
-                  />
-                </div>
-              )}
-
-
-
-              {/* Pre-Approval Rates Section */}
-              {orderType === "pre-approval" && (
-                <div className="md:col-span-2 space-y-4 p-4 bg-blue-50/50 rounded-lg border border-blue-100">
-                  <div className="flex flex-col space-y-1">
-                    <Label className="text-lg font-semibold text-blue-900">Pre-Approval Rates</Label>
-                    <p className="text-sm text-blue-600">Add 15 KG and 1 LTR rates for different oil types.</p>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end bg-white p-4 rounded-md shadow-sm border border-blue-100">
-                    <div className="space-y-2">
-                      <Label htmlFor="currentOilType">Oil Type</Label>
-                      <Select
-                        value={currentPreApproval.oilType}
-                        onValueChange={(val) => setCurrentPreApproval(prev => ({ ...prev, oilType: val }))}
-                      >
-                        <SelectTrigger id="currentOilType">
-                          <SelectValue placeholder="Select Oil" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="Palm Oil">Palm Oil</SelectItem>
-                          <SelectItem value="Rice Oil">Rice Oil</SelectItem>
-                          <SelectItem value="Soya Oil">Soya Oil</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="currentRate15Kg">15 KG Rate</Label>
-                      <Input
-                        id="currentRate15Kg"
-                        type="number"
-                        value={currentPreApproval.ratePer15Kg}
-                        onChange={(e) => setCurrentPreApproval(prev => ({ ...prev, ratePer15Kg: e.target.value }))}
-                        placeholder="0.00"
-                        className="font-semibold text-green-600"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="currentRateLtr">1 LTR Rate</Label>
-                      <Input
-                        id="currentRateLtr"
-                        type="number"
-                        value={currentPreApproval.ratePerLtr}
-                        onChange={(e) => setCurrentPreApproval(prev => ({ ...prev, ratePerLtr: e.target.value }))}
-                        placeholder="0.00"
-                        className="font-semibold text-blue-600"
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      onClick={addPreApprovalProduct}
-                      disabled={isReadOnly}
-                      className="bg-blue-600 hover:bg-blue-700 text-white font-medium"
-                      title={isReadOnly ? "View Only Access" : "Add to List"}
-                    >
-                      <Plus className="h-4 w-4 mr-2" /> Add to List
-                    </Button>
-                  </div>
-
-                  {preApprovalProducts.length > 0 && (
-                    <div className="overflow-hidden rounded-md border border-blue-100 bg-white">
-                      <Table>
-                        <TableHeader className="bg-slate-50 border-b">
-                          <TableRow>
-                            <TableHead className="px-4">Oil Type</TableHead>
-                            <TableHead className="px-4 text-right">15 KG Rate (₹)</TableHead>
-                            <TableHead className="px-4 text-right">1 LTR Rate (₹)</TableHead>
-                            <TableHead className="w-[50px] px-4"></TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {preApprovalProducts.map((p) => (
-                            <TableRow key={p.id} className="hover:bg-blue-50/30">
-                              <TableCell className="font-medium py-2 px-4">{p.oilType}</TableCell>
-                              <TableCell className="font-semibold text-green-600 py-2 px-4 text-right font-mono tabular-nums">{fmtAmount(p.ratePer15Kg || null, 2)}</TableCell>
-                              <TableCell className="font-semibold text-blue-600 py-2 px-4 text-right font-mono tabular-nums">{fmtAmount(p.ratePerLtr || null, 2)}</TableCell>
-                              <TableCell className="py-2 px-4 text-left">
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => removePreApprovalProduct(p.id)}
-                                  className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </Button>
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Stock Return (Cases I / II): send stock back against the original transfer */}
-              {isStockTransferCat && (
-                <div className="md:col-span-2 space-y-4 rounded-lg border border-sky-200 bg-sky-50/60 p-4">
-                  <div className="flex items-start gap-3">
-                    <Checkbox id="isStockReturn" checked={isStockReturn} onCheckedChange={(v) => setIsStockReturn(v === true)} className="mt-1" />
-                    <div>
-                      <Label htmlFor="isStockReturn" className="cursor-pointer text-base font-semibold">This is a Stock Return</Label>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        Send stock back to the depot it came from, against the original transfer. Only stock that reached this depot and has not already been returned can be sent back.
-                      </p>
-                    </div>
-                  </div>
-                  {stockReturnActive && (
-                    !depoName ? (
-                      <p className="text-sm text-amber-800">Select the depot that is returning the stock under "Dispatch From (Depo)" first.</p>
-                    ) : (
-                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                        <div className="space-y-2">
-                          <Label>Original Transfer <span className="text-red-500">*</span></Label>
-                          <Select value={refInvoiceNo} onValueChange={handleTransferSelect}>
-                            <SelectTrigger className="h-10">
-                              <SelectValue placeholder={isLoadingTransfers ? "Loading transfers..." : returnableTransfers.length ? "Select the transfer" : "No returnable transfers at this depot"} />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {returnableTransfers.map((t: any) => (
-                                <SelectItem key={t.order_no} value={t.order_no}>
-                                  {t.order_no} · from {t.source_depot || "—"} · {t.date ? new Date(t.date).toLocaleDateString("en-GB") : "—"} · returnable {t.returnable_qty}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="space-y-2">
-                          <Label>Return Reason <span className="text-red-500">*</span></Label>
-                          <Select value={returnReason} onValueChange={setReturnReason}>
-                            <SelectTrigger className="h-10"><SelectValue placeholder="Select reason" /></SelectTrigger>
-                            <SelectContent>
-                              {(returnOptions?.stockReturnReasons || []).map((r: string) => (
-                                <SelectItem key={r} value={r}>{r}</SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-                    )
-                  )}
-                  {stockReturnActive && returnLines.length > 0 && (
-                    <div className="overflow-x-auto rounded-md border bg-white">
-                      <table className="w-full text-xs">
-                        <thead className="bg-slate-50 text-slate-600">
-                          <tr className="bg-slate-100/90 border-b-2 border-slate-300 font-bold text-slate-800">
-                            <td className="px-4 py-2 text-left font-black text-slate-900 uppercase tracking-wider text-[11px]">Total ({returnLines.length})</td>
-                            <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.received_qty) || 0), 0), 3)}</td>
-                            <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.already_returned_qty) || 0), 0), 3)}</td>
-                            <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.returnable_qty) || 0), 0), 3)}</td>
-                          </tr>
-                          <tr>
-                            <th className="px-4 py-2 text-left">Product</th>
-                            <th className="px-4 py-2 text-right">Received</th>
-                            <th className="px-4 py-2 text-right">Already returned</th>
-                            <th className="px-4 py-2 text-right">Returnable</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {returnLines.map((l: any) => (
-                            <tr key={l.sku_id} className="border-t">
-                              <td className="px-4 py-2 text-left font-medium">{l.sku_name}</td>
-                              <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(l.received_qty, 3)}</td>
-                              <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(l.already_returned_qty, 3)}</td>
-                              <td className="px-4 py-2 text-right font-semibold font-mono tabular-nums">{fmtNum(l.returnable_qty, 3)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Sales Return: which invoice is being returned, and why */}
-              {isSalesReturn && (
-                <div className="md:col-span-2 space-y-4 p-4 bg-amber-50/60 rounded-lg border border-amber-200">
-                  <div>
-                    <Label className="text-lg font-semibold">Return Against Invoice</Label>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Pick the customer's original invoice. Products load with the quantity still returnable and the original invoice rate.
-                    </p>
-                  </div>
-                  {!selectedCustomerRecord ? (
-                    <p className="text-sm text-amber-800">Select the customer first to see their invoices.</p>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <div className="space-y-2">
-                        <Label>Original Invoice <span className="text-red-500">*</span></Label>
-                        <Select value={refInvoiceNo} onValueChange={handleReturnInvoiceSelect}>
-                          <SelectTrigger className="h-10">
-                            <SelectValue placeholder={isLoadingReturnInvoices ? "Loading invoices..." : returnInvoices.length ? "Select invoice" : "No returnable invoices"} />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {returnInvoices.map((inv: any) => (
-                              <SelectItem key={inv.invoice_no} value={inv.invoice_no}>
-                                {inv.invoice_no} · {inv.invoice_date ? new Date(inv.invoice_date).toLocaleDateString("en-GB") : "—"} · amount (₹) {fmtAmount(inv.bill_amount || 0, 2)} · returnable {inv.returnable_qty}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="space-y-2">
-                        <Label>Return Reason <span className="text-red-500">*</span></Label>
-                        <Select value={returnReason} onValueChange={setReturnReason}>
-                          <SelectTrigger className="h-10"><SelectValue placeholder="Select reason" /></SelectTrigger>
-                          <SelectContent>
-                            {(returnOptions?.reasons || []).map((r: string) => (
-                              <SelectItem key={r} value={r}>{r}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-                  )}
-                  {isLoadingReturnLines && <p className="text-xs text-muted-foreground">Loading invoice lines...</p>}
-                  {returnLines.length > 0 && (
-                    <div className="overflow-x-auto rounded-md border bg-white">
-                      <table className="w-full text-xs">
-                        <thead className="bg-slate-50 text-slate-600">
-                          <tr className="bg-slate-100/90 border-b-2 border-slate-300 font-bold text-slate-800">
-                            <td className="px-4 py-2 text-left font-black text-slate-900 uppercase tracking-wider text-[11px]">Total ({returnLines.length})</td>
-                            <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.invoiced_qty) || 0), 0), 3)}</td>
-                            <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.already_returned_qty) || 0), 0), 3)}</td>
-                            <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.returnable_qty) || 0), 0), 3)}</td>
-                            <td className="px-4 py-2"></td>
-                          </tr>
-                          <tr>
-                            <th className="px-4 py-2 text-left">Product</th>
-                            <th className="px-4 py-2 text-right">Invoiced</th>
-                            <th className="px-4 py-2 text-right">Already returned</th>
-                            <th className="px-4 py-2 text-right">Returnable</th>
-                            <th className="px-4 py-2 text-right">Invoice rate (₹)</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {returnLines.map((l: any) => (
-                            <tr key={l.sku_id} className="border-t">
-                              <td className="px-4 py-2 text-left font-medium">{l.sku_name}</td>
-                              <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(l.invoiced_qty, 3)}</td>
-                              <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(l.already_returned_qty, 3)}</td>
-                              <td className="px-4 py-2 text-right font-semibold font-mono tabular-nums">{fmtNum(l.returnable_qty, 3)}</td>
-                              <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtAmount(l.rate, 2)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Show Product List for both regular and pre-approval */}
-              {(orderType === "regular" || orderType === "pre-approval") && (
-                <div className="md:col-span-2 space-y-4 p-4 bg-muted/50 rounded-lg border">
-                  <div className="flex justify-between items-center">
-                    <Label className="text-lg font-semibold">Product List</Label>
-                  </div>
-                  <div className="space-y-4">
-                    {products.map((product, idx) => (
-                      <div key={product.id} className="flex gap-4 items-end p-4 border rounded-lg bg-card shadow-sm relative pt-8">
-                        <div className="absolute top-2 left-4 text-[10px] font-bold text-blue-500/80 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 uppercase tracking-widest">
-                          Product {idx + 1}
-                        </div>
-                        <div className="grid grid-cols-2 gap-4 flex-1 md:grid-cols-13">
-                          <div className={`space-y-1.5 col-span-2 md:col-span-5`}>
-                            <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Product Name</Label>
-                            <AsyncCombobox
-                              placeholder={isLoadingSkus ? "Loading..." : "Select product"}
-                              searchPlaceholder="Search products..."
-                              value={product.productName}
-                              onValueChange={(val) => handleProductSelect(product.id, val)}
-                              onSelectOption={(opt: any) => {
-                                if (!opt) {
-                                  handleProductSelect(product.id, "")
-                                  return
-                                }
-                                if (opt.original) {
-                                  if (opt.original.sku_name) skuRegistryRef.current[opt.original.sku_name] = opt.original
-                                  setSkus(prev => {
-                                    const exists = prev.find(s => s.sku_id === opt.original.sku_id);
-                                    return exists ? prev : [...prev, opt.original];
-                                  });
-                                  handleProductSelect(product.id, opt.original.sku_name, opt.original)
-                                }
-                              }}
-                              fetchOptions={async (search: string, page: number) => {
-                                // Fuzzy search needs the whole list, so filter the SKUs we already
-                                // hold locally and page through them; fall back to the server only
-                                // if that list hasn't loaded.
-                                let list: any[] = skus.length > 0
-                                  ? skus.filter((s: any) => fuzzyMatch(search, s.sku_name || ""))
-                                  : ((await skuApi.getAll({ all: "true" })).data.skuDetails || [])
-                                      .filter((s: any) => fuzzyMatch(search, s.sku_name || ""));
-
-                                // Local filter for pre-approval types if needed
-                                if (orderType === "pre-approval" && preApprovalProducts.length > 0) {
-                                  list = list.filter((s: any) => {
-                                    const skuNameLower = s.sku_name.toLowerCase();
-                                    return (Array.isArray(preApprovalProducts) ? preApprovalProducts : []).some(pap => {
-                                      const oilType = pap.oilType.toLowerCase();
-                                      if (oilType.includes("palm")) return skuNameLower.includes("palm") || skuNameLower.includes("p.o.");
-                                      if (oilType.includes("rice")) return skuNameLower.includes("rice") || skuNameLower.includes("r.o.") || skuNameLower.includes("rbo");
-                                      if (oilType.includes("soya")) return skuNameLower.includes("soya") || skuNameLower.includes("s.o.") || skuNameLower.includes("sbo");
-                                      return false;
-                                    });
-                                  });
-                                }
-
-                                const pageSize = 20;
-                                const slice = list.slice((page - 1) * pageSize, page * pageSize);
-
-                                return {
-                                  options: slice.map((sku: any) => ({
-                                    value: sku.sku_name,
-                                    label: sku.sku_name,
-                                    original: sku
-                                  })),
-                                  hasMore: page * pageSize < list.length
-                                };
-                              }}
-                              className="h-10"
-                            />
-                          </div>
-
-                          <div className="space-y-1.5 col-span-1 md:col-span-2">
-                            <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">UOM</Label>
-                            <Input
-                              value={product.uom}
-                              onChange={(e) => updateProduct(product.id, "uom", e.target.value)}
-                              placeholder="UOM"
-                              className="h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400 bg-muted"
-                              readOnly
-                            />
-                          </div>
-
-                          <div className="space-y-1.5 col-span-1 md:col-span-2">
-                            <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Order Qty <span className="text-red-500">*</span></Label>
-                            <Input
-                              type="number"
-                              name={`qty-${Math.random().toString(36).substring(7)}`}
-                              value={product.orderQty}
-                              onChange={(e) => updateProduct(product.id, "orderQty", e.target.value)}
-                              placeholder="0"
-                              autoComplete="new-password"
-                              className="bg-background h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400"
-                            />
-                          </div>
-
-                          {/* Rate field for both types, but auto-filled for Pre-Approval */}
-                          <div className="space-y-1.5 col-span-2 md:col-span-2">
-                            <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Rate {orderCategory !== "Stock Transfer" && <span className="text-red-500">*</span>} {orderCategory === "Stock Transfer" && <span className="text-[10px] lowercase">(Optional)</span>}</Label>
-                            <Input
-                              type="number"
-                              name={`rate-${Math.random().toString(36).substring(7)}`}
-                              value={product.rate}
-                              onChange={(e) => updateProduct(product.id, "rate", e.target.value)}
-                              placeholder="0.00"
-                              autoComplete="new-password"
-                              className="bg-background h-11 min-w-[120px] border-slate-200 focus:border-blue-400 focus:ring-blue-400 font-semibold text-blue-600 text-base px-3"
-                            />
-                          </div>
-
-                          <div className="space-y-1.5 col-span-2 md:col-span-2">
-                            <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Taxable Amount</Label>
-                            <Input
-                              readOnly
-                              value={(() => {
-                                const rate = parseFloat(product.rate) || 0;
-                                const nos = parseFloat(product.nosPerMainUom) || 0;
-                                const qty = parseFloat(product.orderQty) || 0;
-                                const rateWoGst = parseFloat(((rate * nos) / 1.05).toFixed(2));
-                                return `₹${fmtAmount(rateWoGst * qty, 2)}`;
-                              })()}
-                              className="bg-background h-11 min-w-[120px] border-slate-200 font-semibold text-blue-600 text-base px-3"
-                            />
-                          </div>
-
-
-                        </div>
-
-                        <div className="flex-none mb-1 pt-6">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => removeProduct(product.id)}
-                            className="text-destructive hover:text-destructive hover:bg-destructive/10 h-8 w-8 cursor-pointer"
-                            title={products.length > 1 ? "Remove this product" : "Reset / clear product details"}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                    <div className="flex justify-end pt-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={addProduct}
-                        disabled={isReadOnly}
-                        className="gap-2 bg-white hover:bg-blue-50 text-blue-600 border-blue-200 shadow-sm"
-                        title={isReadOnly ? "View Only Access" : "Add Product"}
-                      >
-                        <Plus className="h-4 w-4" /> Add Product
-                      </Button>
-                    </div>
-                    <LedgerChargesEditor rows={chargeRows} onChange={setChargeRows} disabled={isReadOnly} />
-                    {products.length > 0 && (
-                      <div className="flex items-center justify-between px-4 py-3 bg-blue-50 border border-blue-100 rounded-lg">
-                        <div className="space-y-0.5">
-                          <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Weight (KG)</p>
-                          <p className="text-sm font-bold text-blue-700">
-                            {fmtWeight(products.reduce((sum, p) => sum + (parseFloat(p.skuWeight) || 0) * (parseFloat(p.orderQty) || 0), 0), wd)}
-                          </p>
-                        </div>
-                        <div className="space-y-0.5">
-                          <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Qty</p>
-                          <p className="text-sm font-bold text-blue-700">
-                            {fmtNum(products.reduce((sum, p) => sum + (parseFloat(p.orderQty) || 0), 0), 3)}
-                          </p>
-                        </div>
-                        <div className="space-y-0.5">
-                          <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Taxable Amount (₹)</p>
-                          <p className="text-sm font-bold text-blue-700">
-                            {fmtAmount(taxableWithCharges, 2)}
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                    {products.length > 0 && (
-                      <div className="border border-slate-200 rounded-xl bg-white overflow-hidden shadow-xs">
-                        <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                          <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">GST Breakdown (Indicative)</p>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] font-bold text-slate-500">GST Rate:</span>
-                            <input
-                              type="number"
-                              step="0.1"
-                              min="0"
-                              max="100"
-                              value={gstRatePercent}
-                              onChange={(e) => setGstRatePercent(e.target.value)}
-                              placeholder="5"
-                              className="w-14 h-5 px-1 text-[11px] font-mono font-bold text-blue-700 bg-white border border-slate-300 rounded text-right focus:outline-none focus:border-blue-500"
-                            />
-                            <span className="text-[10px] font-bold text-slate-600">%</span>
-                          </div>
-                        </div>
-                        <div className="p-4 max-w-sm ml-auto space-y-2 text-xs">
-                          {/* Same / Other State is auto-detected from the Depot and Customer masters */}
-                          <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide", gstSupplyType === null ? (gstWaitingFor ? "bg-slate-100 text-slate-600" : "bg-red-100 text-red-700") : gstSupplyType === "INTRA" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}>
-  {gstSupplyType === null ? (gstWaitingFor ? `Select ${gstWaitingFor}` : "State unknown") : gstSupplyType === "INTRA" ? "Same State" : "Other State"}
-</span>
-                              <span className="font-medium text-slate-600">
-                                {billingState || "—"} <span className="text-slate-400">→</span> {shippingState || "—"}
-                              </span>
-                            </div>
-                            {(!billingState || !shippingState) && (
-  <p className={cn("mt-1 text-[10px] font-medium", gstWaitingFor ? "text-slate-500" : "text-red-600")}>
-    {gstWaitingFor ? `Select the ${gstWaitingFor} to detect Same / Other State.` : null}
-    {!gstWaitingFor && <>
-    {!billingState ? "Depot" : "Customer"} state is not set in Master (no state, State Master link or GSTIN), so GST cannot be calculated. Update it in Master to see the breakdown.</>}
-</p>
-)}
-                          </div>
-
-                          {gstSupplyType === null ? (
-                            <div className="flex items-center justify-between">
-                              <span className="text-[10px] font-black uppercase text-slate-500">CGST / SGST / IGST (₹)</span>
-                              <span className="font-mono font-bold text-slate-400">—</span>
-                            </div>
-                          ) : gstSupplyType === "INTRA" ? (
-                            <>
-                              <div className="flex justify-between items-center">
-                                <span className="font-black uppercase text-slate-500 text-[10px]">CGST ({halfRate.toFixed(1)}%) (₹)</span>
-                                <span className="font-mono font-bold text-slate-700">{fmtAmount(orderCgst, 2)}</span>
-                              </div>
-                              <div className="flex justify-between items-center">
-                                <span className="font-black uppercase text-slate-500 text-[10px]">SGST ({halfRate.toFixed(1)}%) (₹)</span>
-                                <span className="font-mono font-bold text-slate-700">{fmtAmount(orderSgst, 2)}</span>
-                              </div>
-                            </>
-                          ) : (
-                            <div className="flex justify-between items-center">
-                              <span className="font-black uppercase text-slate-500 text-[10px]">IGST ({numericGstRate.toFixed(1)}%) (₹)</span>
-                              <span className="font-mono font-bold text-slate-700">{fmtAmount(orderIgst, 2)}</span>
-                            </div>
-                          )}
-                          <div className="flex justify-between items-center">
-                            <span className="font-black uppercase text-slate-500 text-[10px]">Round Off (₹)</span>
-                            <span className="font-mono font-bold text-slate-500">
-                              {gstSupplyType === null ? "—" : `${orderRoundOff >= 0 ? "+" : "-"}${fmtAmount(Math.abs(orderRoundOff), 2)}`}
-                            </span>
-                          </div>
-                          <div className="flex justify-between items-center border-t border-slate-200 pt-2 mt-1">
-                            <span className="font-black uppercase text-slate-800 text-[11px]">Total Order Value (₹)</span>
-                            <span className="font-mono font-black text-blue-700 text-sm">{gstSupplyType === null ? "—" : fmtAmount(orderRoundedTotal, 2)}</span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {allowedOrderThroughTypes.length > 0 && (
-                <div className="space-y-2">
-                  <Label htmlFor="isBroker"> Is This Order Through</Label>
-                  <Select value={orderThrough} onValueChange={(value: OrderThroughType) => setOrderThrough(value)}>
-                    <SelectTrigger id="isBroker">
-                      <SelectValue placeholder="Select type" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {allowedOrderThroughTypes.includes("Direct") && <SelectItem value="Direct">Direct</SelectItem>}
-                      {allowedOrderThroughTypes.includes("Broker") && <SelectItem value="Broker">Broker</SelectItem>}
-                      {allowedOrderThroughTypes.includes("Salesperson") && <SelectItem value="Salesperson">Salesperson</SelectItem>}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-
-              {isBrokerOrder === "Broker" && allowedOrderThroughTypes.includes("Broker") && (
-                <div className="space-y-2">
-                  <Label htmlFor="brokerName">Broker Name (IF ORDER THROUGH BROKER)</Label>
-                  <AsyncCombobox
-                    placeholder={isLoadingBrokers ? "Loading..." : "Select broker"}
-                    searchPlaceholder="Search brokers..."
-                    value={brokerName}
-                    onValueChange={setBrokerName}
-                    onSelectOption={(opt: any) => {
-                      if (opt?.original) {
-                        setBrokers(prev => {
-                          const exists = prev.find(b => b.id === opt.original.id);
-                          return exists ? prev : [...prev, opt.original];
-                        });
-                      }
-                    }}
-                    fetchOptions={async (search: string, page: number) => {
-                      if (allowedBrokerNames) {
-                        const allowedSet = new Set(allowedBrokerNames.map(b => b.toLowerCase()))
-                        const filtered = brokers.filter(b =>
-                          allowedSet.has((b.salesman_name || "").toLowerCase()) &&
-                          (b.status || "").toLowerCase() === "active" &&
-                          (!search || (b.salesman_name || "").toLowerCase().includes(search.toLowerCase()))
-                        )
-                        const start = (page - 1) * 20
-                        const pageItems = filtered.slice(start, start + 20)
-                        return {
-                          options: pageItems.map((b: any) => ({ value: b.salesman_name, label: b.salesman_name, original: b })),
-                          hasMore: start + 20 < filtered.length
-                        };
-                      }
-                      const res = await brokerApi.getAll({ search, page, limit: 20 });
-                      const list = res.data.brokers || [];
-                      return {
-                        options: list.map((b: any) => ({ value: b.salesman_name, label: b.salesman_name, original: b })),
-                        hasMore: (list.length + (page - 1) * 20) < (res.data.pagination?.total || 0)
-                      };
-                    }}
-                    disabled={isLoadingBrokers}
-                  />
-                </div>
-              )}
-
-              {isBrokerOrder === "Salesperson" && (
-                <div className="space-y-2">
-                  <Label htmlFor="salespersonName">Salesperson Name</Label>
-                  <AsyncCombobox
-                    placeholder={isLoadingSalespersons ? "Loading..." : "Select salesperson"}
-                    searchPlaceholder="Search salespersons..."
-                    value={salespersonName}
-                    onValueChange={setSalespersonName}
-                    onSelectOption={(opt: any) => {
-                      if (opt?.original) {
-                        setSalespersons(prev => {
-                          const exists = prev.find(s => s.id === opt.original.id);
-                          return exists ? prev : [...prev, opt.original];
-                        });
-                      }
-                    }}
-                    fetchOptions={async (search: string, page: number) => {
-                      if (allowedSalespersonNames) {
-                        const allowedSet = new Set(allowedSalespersonNames.map(s => s.toLowerCase()))
-                        const filtered = salespersons.filter(s =>
-                          allowedSet.has((s.salesman_name || "").toLowerCase()) &&
-                          (s.status || "").toLowerCase() === "active" &&
-                          (!search || (s.salesman_name || "").toLowerCase().includes(search.toLowerCase()))
-                        )
-                        const start = (page - 1) * 20
-                        const pageItems = filtered.slice(start, start + 20)
-                        return {
-                          options: pageItems.map((s: any) => ({ value: s.salesman_name, label: s.salesman_name, original: s })),
-                          hasMore: start + 20 < filtered.length
-                        };
-                      }
-                      const res = await salespersonApi.getAll({ search, page, limit: 20 });
-                      const list = res.data.salespersons || [];
-                      return {
-                        options: list.map((s: any) => ({ value: s.salesman_name, label: s.salesman_name, original: s })),
-                        hasMore: (list.length + (page - 1) * 20) < (res.data.pagination?.total || 0)
-                      };
-                    }}
-                    disabled={isLoadingSalespersons}
-                  />
-                </div>
-              )}
-
-              {orderPurpose === "future-period" && (
+              {orderPurpose === "week-on-week" && (
                 <div className="space-y-2">
                   <Label htmlFor="deliveryDate">Expected Delivery Date</Label>
                   <Input
                     id="deliveryDate"
                     type="date"
                     value={deliveryDate}
+                    min={startDate || undefined}
+                    max={endDate || undefined}
                     onChange={(e) => setDeliveryDate(e.target.value)}
+                    className={cn(deliveryDateError && "border-red-500")}
                   />
+                  {deliveryDateError && (
+                    <p className="text-xs text-red-600 font-medium">{deliveryDateError}</p>
+                  )}
                 </div>
               )}
 
-              <div className="space-y-2">
-                <Label htmlFor="paymentTerms">Payment Terms</Label>
-                <Select value={paymentTerms} onValueChange={setPaymentTerms}>
-                  <SelectTrigger id="paymentTerms">
-                    <SelectValue placeholder="Select terms" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="advance">Advance</SelectItem>
-                    <SelectItem value="7days">7 Days After Delivery</SelectItem>
-                    <SelectItem value="delivery">On Delivery</SelectItem>
-                  </SelectContent>
-                </Select>
+              {orderPurpose === "future-period" && (
+                <div className="space-y-2">
+                  <Label htmlFor="futurePeriodDate">Future Period Date</Label>
+                  <Input
+                    id="futurePeriodDate"
+                    type="date"
+                    value={futurePeriodDate}
+                    onChange={(e) => setFuturePeriodDate(e.target.value)}
+                  />
+                  <p className="text-xs text-blue-600 mt-1">
+                    ℹ️ This date will be saved for future period delivery
+                  </p>
+                </div>
+              )}
+              <div className="hidden md:block"></div>
+            </>
+          )}
+
+          {/* Note for Pre-Approval Orders */}
+          {orderType === "pre-approval" && (orderPurpose === "week-on-week" || orderPurpose === "future-period") && (
+            <div className="md:col-span-2 p-4 bg-amber-50 border border-amber-200 rounded-lg">
+              <p className="text-sm font-semibold text-amber-800 flex items-center gap-2">
+                <span className="text-lg">⚠️</span>
+                15 KG and 1 Ltr rate is compulsory for Pre-Approval orders
+              </p>
+            </div>
+          )}
+
+          {/* Dispatch From (Depot) is selected BEFORE Customer - the Customer
+                  list below is filtered by whichever Godown is picked here. */}
+          <div className="space-y-2">
+            <Label htmlFor="depoName">Dispatch From (Depo)</Label>
+            {isAuthLoading ? (
+              <div className="h-9 w-full rounded-md border border-input bg-muted animate-pulse" />
+            ) : (
+              <AsyncCombobox
+                placeholder="Select Depo"
+                searchPlaceholder="Search depots..."
+                value={depoName}
+                onValueChange={handleDepoChange}
+                onSelectOption={(opt: any) => {
+                  if (opt?.original) {
+                    setDepots(prev => {
+                      const exists = prev.find(d => d.depot_id === opt.original.depot_id);
+                      return exists ? prev : [...prev, opt.original];
+                    });
+                  }
+                }}
+                fetchOptions={async (search: string, page: number) => {
+                  const res = await depotApi.getAll({ search, page, limit: 20 });
+                  let list = res.data.depots || [];
+                  const fetchedCount = list.length;
+                  const allowedDepos = user?.depo_access?.['Order Punch'] || [];
+                  if (allowedDepos.length > 0) {
+                    list = list.filter((d: any) =>
+                      allowedDepos.some((ad: string) => ad.toLowerCase() === d.depot_name.toLowerCase())
+                    );
+                  }
+                  return {
+                    options: list.map((d: any) => ({ value: d.depot_name, label: d.depot_name, original: d })),
+                    hasMore: (fetchedCount + (page - 1) * 20) < (res.data.pagination?.total || 0)
+                  };
+                }}
+                className="w-full"
+              />
+            )}
+          </div>
+
+          <div className="space-y-2 hidden">
+            <Label htmlFor="customerType">Customer Type</Label>
+            <Select value={customerType} onValueChange={setCustomerType}>
+              <SelectTrigger id="customerType">
+                <SelectValue placeholder="Select type" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="existing">Existing Customer</SelectItem>
+                <SelectItem value="new">New Customer</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2 md:col-span-2">
+            <Label htmlFor="customerName">Customer Name</Label>
+            {customerType === "existing" ? (
+              <AsyncCombobox
+                placeholder={!depoName ? "Select a Godown first" : (isLoadingCustomers ? "Loading..." : "Select existing customer")}
+                disabled={!depoName}
+                searchPlaceholder="Search by name, city, state, GST, mobile or contact person..."
+                value={customerName}
+                onValueChange={setCustomerName}
+                onSelectOption={(opt: any) => {
+                  if (opt?.original) {
+                    setCustomers(prev => {
+                      const exists = prev.find(c => c.id === opt.original.id);
+                      return exists ? prev : [...prev, opt.original];
+                    });
+                  }
+                }}
+                fetchOptions={(search: string, page: number) => {
+                  const selectedDepot = depots.find(d => d.depot_name === depoName);
+                  // Godown-gated: only customers tagged to the selected Godown, filtered
+                  // server-side (not by loading every customer and filtering in the browser).
+                  return fetchCustomerDropdownOptions(search, page, selectedDepot?.id, 20, { includePending: true })
+                }}
+                reloadToken={customerListReloadToken}
+                fixedPosition
+                onBeforeSelect={(opt: any) => {
+                  if (customerApprovalState(opt.original || {}) === "pending") {
+                    toast({
+                      title: "Pending Approval",
+                      description: `Customer ${opt.original?.customer_name || ""} is awaiting approver verification and cannot be used yet.`,
+                      variant: "destructive",
+                    })
+                    return false
+                  }
+                  return true
+                }}
+                headerAction={(close: () => void) => (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isReadOnly}
+                    title={isReadOnly ? "View Only Access" : "Add Customer"}
+                    onClick={() => { if (isReadOnly) return; close(); setEditingCustomer(null); setIsCustomerModalOpen(true) }}
+                    className="w-full justify-center gap-1.5 h-8 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-white border-dashed border-slate-300 bg-white"
+                  >
+                    <Plus className="h-3.5 w-3.5 text-primary" />
+                    <span>Add Customer</span>
+                  </Button>
+                )}
+                renderItemAction={(opt: any, close: () => void) => (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {opt.original?.has_pending_edit && !isReadOnly && <WithdrawEditButton item={opt.original} master="customers" />}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      title={isReadOnly ? "View Only Access" : opt.original?.has_pending_edit ? "Edit pending approval - this customer can be edited again once it is approved, rejected or withdrawn" : "Edit / Modify Customer"}
+                      disabled={isReadOnly || Boolean(opt.original?.has_pending_edit)}
+                      onClick={() => { if (isReadOnly || opt.original?.has_pending_edit) return; close(); setEditingCustomer(opt.original); setIsCustomerModalOpen(true) }}
+                      className="h-6 px-2 text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 rounded gap-1"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>Edit</span>
+                    </Button>
+                  </div>
+                )}
+              />
+            ) : (
+              <Input
+                id="customerName"
+                placeholder="Enter customer name"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+              />
+            )}
+          </div>
+
+          {/* Only shown once the selected customer actually has more than one
+                  saved address (its default row + customer_addresses rows). */}
+          {hasMultipleAddresses && (
+            <div className="space-y-2 md:col-span-2">
+              <Label htmlFor="customerAddressSelect">Address</Label>
+              <Select clearable={false} value={String(selectedAddressId)} onValueChange={(v) => setSelectedAddressId(v === "default" ? "default" : Number(v))}>
+                <SelectTrigger id="customerAddressSelect">
+                  <SelectValue placeholder="Select an address" />
+                </SelectTrigger>
+                <SelectContent>
+                  {customerAddressOptions.map((a) => (
+                    <SelectItem key={String(a.id)} value={String(a.id)}>{a.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          {gst && (
+            <div className="space-y-2 md:col-span-2">
+              <Label htmlFor="gst">GST Number</Label>
+              <Input
+                id="gst"
+                value={gst}
+                readOnly
+                className="bg-muted font-mono"
+              />
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <Label htmlFor="contactPerson">Customer Contact Person Name <span className="text-red-500">*</span></Label>
+            <Input
+              id="contactPerson"
+              placeholder="Enter name"
+              value={contactPerson}
+              onChange={(e) => setContactPerson(e.target.value)}
+              required
+              disabled={isContactPersonAutoFilled}
+              className={isContactPersonAutoFilled ? "bg-muted" : ""}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="whatsappNo">Customer Contact Person WhatsApp No.<span className="text-red-500">*</span></Label>
+            <Input
+              id="whatsappNo"
+              placeholder="Enter WhatsApp number"
+              value={whatsappNo}
+              onChange={(e) => {
+                const cleaned = e.target.value.replace(/\D/g, "");
+                setWhatsappNo(cleaned);
+              }}
+              required
+              disabled={isWhatsappNoAutoFilled}
+              className={cn(
+                isWhatsappNoAutoFilled ? "bg-muted" : "",
+                whatsappNoError && "border-red-500 focus-visible:ring-red-500"
+              )}
+            />
+            {whatsappNoError && (
+              <p className="text-xs text-red-600 font-medium">{whatsappNoError}</p>
+            )}
+          </div>
+
+          <div className="space-y-2 md:col-span-2">
+            <Label htmlFor="customerAddress">Customer Address<span className="text-red-500">*</span></Label>
+            <Input
+              id="customerAddress"
+              placeholder="Enter full address"
+              value={customerAddress}
+              onChange={(e) => setCustomerAddress(e.target.value)}
+              required
+              disabled={isAddressAutoFilled}
+              className={isAddressAutoFilled ? "bg-muted" : ""}
+            />
+          </div>
+
+          <div className="space-y-2 md:col-span-2">
+            <div className="flex items-center space-x-2 mb-2">
+              <Checkbox
+                id="sameAsCustomer"
+                checked={sameAsCustomerAddress}
+                onCheckedChange={(checked) => setSameAsCustomerAddress(checked as boolean)}
+              />
+              <Label htmlFor="sameAsCustomer" className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
+                Same as Customer Address
+              </Label>
+            </div>
+            <Label htmlFor="deliveryAddress">Delivery Address</Label>
+            <Input
+              id="deliveryAddress"
+              placeholder="Enter delivery address"
+              value={deliveryAddress}
+              onChange={(e) => setDeliveryAddress(e.target.value)}
+              readOnly={sameAsCustomerAddress}
+              className={sameAsCustomerAddress ? "bg-muted" : ""}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="advancePayment">Advance Payment to Be Taken</Label>
+            <Select value={advancePaymentTaken} onValueChange={setAdvancePaymentTaken}>
+              <SelectTrigger id="advancePayment">
+                <SelectValue placeholder="Select YES/NO" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="NO">NO</SelectItem>
+                <SelectItem value="YES">YES</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {advancePaymentTaken === "YES" && (
+            <div className="space-y-2">
+              <Label htmlFor="advanceAmount">Advance Amount</Label>
+              <Input
+                id="advanceAmount"
+                type="number"
+                placeholder="0.00"
+                value={advanceAmount}
+                onChange={(e) => setAdvanceAmount(e.target.value)}
+              />
+            </div>
+          )}
+
+
+
+          {/* Pre-Approval Rates Section */}
+          {orderType === "pre-approval" && (
+            <div className="md:col-span-2 space-y-4 p-4 bg-blue-50/50 rounded-lg border border-blue-100">
+              <div className="flex flex-col space-y-1">
+                <Label className="text-lg font-semibold text-blue-900">Pre-Approval Rates</Label>
+                <p className="text-sm text-blue-600">Add 15 KG and 1 LTR rates for different oil types.</p>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="transportType">Transport Type</Label>
-                <Select value={transportType} onValueChange={setTransportType}>
-                  <SelectTrigger id="transportType">
-                    <SelectValue placeholder="Select transport" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="self">FOR</SelectItem>
-                    <SelectItem value="others">EX-Depot</SelectItem>
-                  </SelectContent>
-                </Select>
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end bg-white p-4 rounded-md shadow-sm border border-blue-100">
+                <div className="space-y-2">
+                  <Label htmlFor="currentOilType">Oil Type</Label>
+                  <Select
+                    value={currentPreApproval.oilType}
+                    onValueChange={(val) => setCurrentPreApproval(prev => ({ ...prev, oilType: val }))}
+                  >
+                    <SelectTrigger id="currentOilType">
+                      <SelectValue placeholder="Select Oil" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Palm Oil">Palm Oil</SelectItem>
+                      <SelectItem value="Rice Oil">Rice Oil</SelectItem>
+                      <SelectItem value="Soya Oil">Soya Oil</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="currentRate15Kg">15 KG Rate</Label>
+                  <Input
+                    id="currentRate15Kg"
+                    type="number"
+                    value={currentPreApproval.ratePer15Kg}
+                    onChange={(e) => setCurrentPreApproval(prev => ({ ...prev, ratePer15Kg: e.target.value }))}
+                    placeholder="0.00"
+                    className="font-semibold text-green-600"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="currentRateLtr">1 LTR Rate</Label>
+                  <Input
+                    id="currentRateLtr"
+                    type="number"
+                    value={currentPreApproval.ratePerLtr}
+                    onChange={(e) => setCurrentPreApproval(prev => ({ ...prev, ratePerLtr: e.target.value }))}
+                    placeholder="0.00"
+                    className="font-semibold text-blue-600"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  onClick={addPreApprovalProduct}
+                  disabled={isReadOnly}
+                  className="bg-blue-600 hover:bg-blue-700 text-white font-medium"
+                  title={isReadOnly ? "View Only Access" : "Add to List"}
+                >
+                  <Plus className="h-4 w-4 mr-2" /> Add to List
+                </Button>
               </div>
 
-              <div className="space-y-2 md:col-span-2">
-                <FileUploadField
-                  label="Upload SO Copy"
-                  accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf"
-                  fileName={soFile?.name || ""}
-                  helperText="Max file size: 20 MB"
-                  buttonText="Select SO Copy"
-                  onFilesSelected={(files) => {
-                    if (files[0]) {
-                      setSoFile(files[0])
-                    }
-                  }}
-                />
-              </div>
+              {preApprovalProducts.length > 0 && (
+                <div className="overflow-hidden rounded-md border border-blue-100 bg-white">
+                  <Table>
+                    <TableHeader className="bg-slate-50 border-b">
+                      <TableRow>
+                        <TableHead className="px-4">Oil Type</TableHead>
+                        <TableHead className="px-4 text-right">15 KG Rate (₹)</TableHead>
+                        <TableHead className="px-4 text-right">1 LTR Rate (₹)</TableHead>
+                        <TableHead className="w-[50px] px-4"></TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {preApprovalProducts.map((p) => (
+                        <TableRow key={p.id} className="hover:bg-blue-50/30">
+                          <TableCell className="font-medium py-2 px-4">{p.oilType}</TableCell>
+                          <TableCell className="font-semibold text-green-600 py-2 px-4 text-right font-mono tabular-nums">{fmtAmount(p.ratePer15Kg || null, 2)}</TableCell>
+                          <TableCell className="font-semibold text-blue-600 py-2 px-4 text-right font-mono tabular-nums">{fmtAmount(p.ratePerLtr || null, 2)}</TableCell>
+                          <TableCell className="py-2 px-4 text-left">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => removePreApprovalProduct(p.id)}
+                              className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </div>
+          )}
 
-              <div className="space-y-2 md:col-span-2">
-                <Label htmlFor="orderPunchRemarks">Remarks</Label>
-                <Textarea
-                  id="orderPunchRemarks"
-                  placeholder="Enter any additional remarks here..."
-                  value={orderPunchRemarks}
-                  onChange={(e) => setOrderPunchRemarks(e.target.value)}
-                  className="min-h-25"
-                />
+          {/* Stock Return (Cases I / II): send stock back against the original transfer */}
+          {isStockTransferCat && (
+            <div className="md:col-span-2 space-y-4 rounded-lg border border-sky-200 bg-sky-50/60 p-4">
+              <div className="flex items-start gap-3">
+                <Checkbox id="isStockReturn" checked={isStockReturn} onCheckedChange={(v) => setIsStockReturn(v === true)} className="mt-1" />
+                <div>
+                  <Label htmlFor="isStockReturn" className="cursor-pointer text-base font-semibold">This is a Stock Return</Label>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Send stock back to the depot it came from, against the original transfer. Only stock that reached this depot and has not already been returned can be sent back.
+                  </p>
+                </div>
+              </div>
+              {stockReturnActive && (
+                !depoName ? (
+                  <p className="text-sm text-amber-800">Select the depot that is returning the stock under "Dispatch From (Depo)" first.</p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label>Original Transfer <span className="text-red-500">*</span></Label>
+                      <Select value={refInvoiceNo} onValueChange={handleTransferSelect}>
+                        <SelectTrigger className="h-10">
+                          <SelectValue placeholder={isLoadingTransfers ? "Loading transfers..." : returnableTransfers.length ? "Select the transfer" : "No returnable transfers at this depot"} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {returnableTransfers.map((t: any) => (
+                            <SelectItem key={t.order_no} value={t.order_no}>
+                              {t.order_no} · from {t.source_depot || "—"} · {t.date ? new Date(t.date).toLocaleDateString("en-GB") : "—"} · returnable {t.returnable_qty}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Return Reason <span className="text-red-500">*</span></Label>
+                      <Select value={returnReason} onValueChange={setReturnReason}>
+                        <SelectTrigger className="h-10"><SelectValue placeholder="Select reason" /></SelectTrigger>
+                        <SelectContent>
+                          {(returnOptions?.stockReturnReasons || []).map((r: string) => (
+                            <SelectItem key={r} value={r}>{r}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                )
+              )}
+              {stockReturnActive && returnLines.length > 0 && (
+                <div className="overflow-x-auto rounded-md border bg-white">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-50 text-slate-600">
+                      <tr className="bg-slate-100/90 border-b-2 border-slate-300 font-bold text-slate-800">
+                        <td className="px-4 py-2 text-left font-black text-slate-900 uppercase tracking-wider text-[11px]">Total ({returnLines.length})</td>
+                        <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.received_qty) || 0), 0), 3)}</td>
+                        <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.already_returned_qty) || 0), 0), 3)}</td>
+                        <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.returnable_qty) || 0), 0), 3)}</td>
+                      </tr>
+                      <tr>
+                        <th className="px-4 py-2 text-left">Product</th>
+                        <th className="px-4 py-2 text-right">Received</th>
+                        <th className="px-4 py-2 text-right">Already returned</th>
+                        <th className="px-4 py-2 text-right">Returnable</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {returnLines.map((l: any) => (
+                        <tr key={l.sku_id} className="border-t">
+                          <td className="px-4 py-2 text-left font-medium">{l.sku_name}</td>
+                          <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(l.received_qty, 3)}</td>
+                          <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(l.already_returned_qty, 3)}</td>
+                          <td className="px-4 py-2 text-right font-semibold font-mono tabular-nums">{fmtNum(l.returnable_qty, 3)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Sales Return: which invoice is being returned, and why */}
+          {isSalesReturn && (
+            <div className="md:col-span-2 space-y-4 p-4 bg-amber-50/60 rounded-lg border border-amber-200">
+              <div>
+                <Label className="text-lg font-semibold">Return Against Invoice</Label>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Pick the customer's original invoice. Products load with the quantity still returnable and the original invoice rate.
+                </p>
+              </div>
+              {!selectedCustomerRecord ? (
+                <p className="text-sm text-amber-800">Select the customer first to see their invoices.</p>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label>Original Invoice <span className="text-red-500">*</span></Label>
+                    <Select value={refInvoiceNo} onValueChange={handleReturnInvoiceSelect}>
+                      <SelectTrigger className="h-10">
+                        <SelectValue placeholder={isLoadingReturnInvoices ? "Loading invoices..." : returnInvoices.length ? "Select invoice" : "No returnable invoices"} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {returnInvoices.map((inv: any) => (
+                          <SelectItem key={inv.invoice_no} value={inv.invoice_no}>
+                            {inv.invoice_no} · {inv.invoice_date ? new Date(inv.invoice_date).toLocaleDateString("en-GB") : "—"} · amount (₹) {fmtAmount(inv.bill_amount || 0, 2)} · returnable {inv.returnable_qty}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Return Reason <span className="text-red-500">*</span></Label>
+                    <Select value={returnReason} onValueChange={setReturnReason}>
+                      <SelectTrigger className="h-10"><SelectValue placeholder="Select reason" /></SelectTrigger>
+                      <SelectContent>
+                        {(returnOptions?.reasons || []).map((r: string) => (
+                          <SelectItem key={r} value={r}>{r}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
+              {isLoadingReturnLines && <p className="text-xs text-muted-foreground">Loading invoice lines...</p>}
+              {returnLines.length > 0 && (
+                <div className="overflow-x-auto rounded-md border bg-white">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-50 text-slate-600">
+                      <tr className="bg-slate-100/90 border-b-2 border-slate-300 font-bold text-slate-800">
+                        <td className="px-4 py-2 text-left font-black text-slate-900 uppercase tracking-wider text-[11px]">Total ({returnLines.length})</td>
+                        <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.invoiced_qty) || 0), 0), 3)}</td>
+                        <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.already_returned_qty) || 0), 0), 3)}</td>
+                        <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(returnLines.reduce((a: number, l: any) => a + (Number(l.returnable_qty) || 0), 0), 3)}</td>
+                        <td className="px-4 py-2"></td>
+                      </tr>
+                      <tr>
+                        <th className="px-4 py-2 text-left">Product</th>
+                        <th className="px-4 py-2 text-right">Invoiced</th>
+                        <th className="px-4 py-2 text-right">Already returned</th>
+                        <th className="px-4 py-2 text-right">Returnable</th>
+                        <th className="px-4 py-2 text-right">Invoice rate (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {returnLines.map((l: any) => (
+                        <tr key={l.sku_id} className="border-t">
+                          <td className="px-4 py-2 text-left font-medium">{l.sku_name}</td>
+                          <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(l.invoiced_qty, 3)}</td>
+                          <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtNum(l.already_returned_qty, 3)}</td>
+                          <td className="px-4 py-2 text-right font-semibold font-mono tabular-nums">{fmtNum(l.returnable_qty, 3)}</td>
+                          <td className="px-4 py-2 text-right font-mono tabular-nums">{fmtAmount(l.rate, 2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {allowedOrderThroughTypes.length > 0 && (
+            <div className="space-y-2">
+              <Label htmlFor="isBroker"> Is This Order Through</Label>
+              <Select value={orderThrough} onValueChange={(value: OrderThroughType) => setOrderThrough(value)}>
+                <SelectTrigger id="isBroker">
+                  <SelectValue placeholder="Select type" />
+                </SelectTrigger>
+                <SelectContent>
+                  {allowedOrderThroughTypes.includes("Direct") && <SelectItem value="Direct">Direct</SelectItem>}
+                  {allowedOrderThroughTypes.includes("Broker") && <SelectItem value="Broker">Broker</SelectItem>}
+                  {allowedOrderThroughTypes.includes("Salesperson") && <SelectItem value="Salesperson">Salesperson</SelectItem>}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          {isBrokerOrder === "Broker" && allowedOrderThroughTypes.includes("Broker") && (
+            <div className="space-y-2">
+              <Label htmlFor="brokerName">Broker Name (IF ORDER THROUGH BROKER)</Label>
+              <AsyncCombobox
+                placeholder={isLoadingBrokers ? "Loading..." : "Select broker"}
+                searchPlaceholder="Search brokers..."
+                value={brokerName}
+                onValueChange={setBrokerName}
+                onSelectOption={(opt: any) => {
+                  if (opt?.original) {
+                    setBrokers(prev => {
+                      const exists = prev.find(b => b.id === opt.original.id);
+                      return exists ? prev : [...prev, opt.original];
+                    });
+                  }
+                }}
+                fetchOptions={async (search: string, page: number) => {
+                  if (allowedBrokerNames) {
+                    const allowedSet = new Set(allowedBrokerNames.map(b => b.toLowerCase()))
+                    const filtered = brokers.filter(b =>
+                      allowedSet.has((b.salesman_name || "").toLowerCase()) &&
+                      (b.status || "").toLowerCase() === "active" &&
+                      (!search || (b.salesman_name || "").toLowerCase().includes(search.toLowerCase()))
+                    )
+                    const start = (page - 1) * 20
+                    const pageItems = filtered.slice(start, start + 20)
+                    return {
+                      options: pageItems.map((b: any) => ({ value: b.salesman_name, label: b.salesman_name, original: b })),
+                      hasMore: start + 20 < filtered.length
+                    };
+                  }
+                  const res = await brokerApi.getAll({ search, page, limit: 20 });
+                  const list = res.data.brokers || [];
+                  return {
+                    options: list.map((b: any) => ({ value: b.salesman_name, label: b.salesman_name, original: b })),
+                    hasMore: (list.length + (page - 1) * 20) < (res.data.pagination?.total || 0)
+                  };
+                }}
+                disabled={isLoadingBrokers}
+              />
+            </div>
+          )}
+
+          {isBrokerOrder === "Salesperson" && (
+            <div className="space-y-2">
+              <Label htmlFor="salespersonName">Salesperson Name</Label>
+              <AsyncCombobox
+                placeholder={isLoadingSalespersons ? "Loading..." : "Select salesperson"}
+                searchPlaceholder="Search salespersons..."
+                value={salespersonName}
+                onValueChange={setSalespersonName}
+                onSelectOption={(opt: any) => {
+                  if (opt?.original) {
+                    setSalespersons(prev => {
+                      const exists = prev.find(s => s.id === opt.original.id);
+                      return exists ? prev : [...prev, opt.original];
+                    });
+                  }
+                }}
+                fetchOptions={async (search: string, page: number) => {
+                  if (allowedSalespersonNames) {
+                    const allowedSet = new Set(allowedSalespersonNames.map(s => s.toLowerCase()))
+                    const filtered = salespersons.filter(s =>
+                      allowedSet.has((s.salesman_name || "").toLowerCase()) &&
+                      (s.status || "").toLowerCase() === "active" &&
+                      (!search || (s.salesman_name || "").toLowerCase().includes(search.toLowerCase()))
+                    )
+                    const start = (page - 1) * 20
+                    const pageItems = filtered.slice(start, start + 20)
+                    return {
+                      options: pageItems.map((s: any) => ({ value: s.salesman_name, label: s.salesman_name, original: s })),
+                      hasMore: start + 20 < filtered.length
+                    };
+                  }
+                  const res = await salespersonApi.getAll({ search, page, limit: 20 });
+                  const list = res.data.salespersons || [];
+                  return {
+                    options: list.map((s: any) => ({ value: s.salesman_name, label: s.salesman_name, original: s })),
+                    hasMore: (list.length + (page - 1) * 20) < (res.data.pagination?.total || 0)
+                  };
+                }}
+                disabled={isLoadingSalespersons}
+              />
+            </div>
+          )}
+
+          {orderPurpose === "future-period" && (
+            <div className="space-y-2">
+              <Label htmlFor="deliveryDate">Expected Delivery Date</Label>
+              <Input
+                id="deliveryDate"
+                type="date"
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+              />
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <Label htmlFor="paymentTerms">Payment Terms</Label>
+            <Select value={paymentTerms} onValueChange={setPaymentTerms}>
+              <SelectTrigger id="paymentTerms">
+                <SelectValue placeholder="Select terms" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="advance">Advance</SelectItem>
+                <SelectItem value="7days">7 Days After Delivery</SelectItem>
+                <SelectItem value="delivery">On Delivery</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="transportType">Transport Type</Label>
+            <Select value={transportType} onValueChange={setTransportType}>
+              <SelectTrigger id="transportType">
+                <SelectValue placeholder="Select transport" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="self">FOR</SelectItem>
+                <SelectItem value="others">EX-Depot</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2 md:col-span-2">
+            <FileUploadField
+              label="Upload SO Copy"
+              accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf"
+              value={existingSoUrl || undefined}
+              fileName={soFile?.name || (existingSoUrl ? "Existing SO Copy attached" : "")}
+              helperText="Max file size: 20 MB"
+              buttonText="Select SO Copy"
+              onFilesSelected={(files) => {
+                if (files[0]) {
+                  setSoFile(files[0])
+                }
+              }}
+              onRemove={() => {
+                setSoFile(null)
+                setExistingSoUrl(null)
+              }}
+            />
+          </div>
+
+          <div className="space-y-2 md:col-span-2">
+            <Label htmlFor="orderPunchRemarks">Remarks</Label>
+            <Textarea
+              id="orderPunchRemarks"
+              placeholder="Enter any additional remarks here..."
+              value={orderPunchRemarks}
+              onChange={(e) => setOrderPunchRemarks(e.target.value)}
+              className="min-h-25"
+            />
+          </div>
+
+          {/* Show Product List for both regular and pre-approval */}
+          {(orderType === "regular" || orderType === "pre-approval") && (
+            <div className="md:col-span-2 space-y-4 p-4 bg-muted/50 rounded-lg border">
+              <div className="flex justify-between items-center">
+                <Label className="text-lg font-semibold">Product List</Label>
+              </div>
+              <div className="space-y-4">
+                {products.map((product, idx) => (
+                  <div key={product.id} className="flex gap-4 items-end p-4 border rounded-lg bg-card shadow-sm relative pt-8">
+                    <div className="absolute top-2 left-4 text-[10px] font-bold text-blue-500/80 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 uppercase tracking-widest">
+                      Product {idx + 1}
+                    </div>
+                    <div className="grid grid-cols-2 gap-4 flex-1 md:grid-cols-13">
+                      <div className={`space-y-1.5 col-span-2 md:col-span-5`}>
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Product Name</Label>
+                        <AsyncCombobox
+                          placeholder={isLoadingSkus ? "Loading..." : "Select product"}
+                          searchPlaceholder="Search products..."
+                          value={product.productName}
+                          onValueChange={(val) => handleProductSelect(product.id, val)}
+                          onSelectOption={(opt: any) => {
+                            if (!opt) {
+                              handleProductSelect(product.id, "")
+                              return
+                            }
+                            if (opt.original) {
+                              if (opt.original.sku_name) skuRegistryRef.current[opt.original.sku_name] = opt.original
+                              setSkus(prev => {
+                                const exists = prev.find(s => s.sku_id === opt.original.sku_id);
+                                return exists ? prev : [...prev, opt.original];
+                              });
+                              handleProductSelect(product.id, opt.original.sku_name, opt.original)
+                            }
+                          }}
+                          fetchOptions={async (search: string, page: number) => {
+                            // Fuzzy search needs the whole list, so filter the SKUs we already
+                            // hold locally and page through them; fall back to the server only
+                            // if that list hasn't loaded.
+                            let list: any[] = skus.length > 0
+                              ? skus.filter((s: any) => isActiveSku(s) && fuzzyMatch(search, s.sku_name || ""))
+                              : ((await skuApi.getAll({ all: "true" })).data.skuDetails || [])
+                                .filter((s: any) => isActiveSku(s) && fuzzyMatch(search, s.sku_name || ""));
+
+                            // Local filter for pre-approval types if needed
+                            if (orderType === "pre-approval" && preApprovalProducts.length > 0) {
+                              list = list.filter((s: any) => {
+                                const skuNameLower = s.sku_name.toLowerCase();
+                                return (Array.isArray(preApprovalProducts) ? preApprovalProducts : []).some(pap => {
+                                  const oilType = pap.oilType.toLowerCase();
+                                  if (oilType.includes("palm")) return skuNameLower.includes("palm") || skuNameLower.includes("p.o.");
+                                  if (oilType.includes("rice")) return skuNameLower.includes("rice") || skuNameLower.includes("r.o.") || skuNameLower.includes("rbo");
+                                  if (oilType.includes("soya")) return skuNameLower.includes("soya") || skuNameLower.includes("s.o.") || skuNameLower.includes("sbo");
+                                  return false;
+                                });
+                              });
+                            }
+
+                            const pageSize = 20;
+                            const slice = list.slice((page - 1) * pageSize, page * pageSize);
+
+                            return {
+                              options: slice.map((sku: any) => ({
+                                value: sku.sku_name,
+                                label: sku.sku_name,
+                                original: sku
+                              })),
+                              hasMore: page * pageSize < list.length
+                            };
+                          }}
+                          className="h-10"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 col-span-1 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">UOM</Label>
+                        <Input
+                          value={product.uom}
+                          onChange={(e) => updateProduct(product.id, "uom", e.target.value)}
+                          placeholder="UOM"
+                          className="h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400 bg-muted"
+                          readOnly
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 col-span-1 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Order Qty <span className="text-red-500">*</span></Label>
+                        <Input
+                          type="number"
+                          name={`qty-${Math.random().toString(36).substring(7)}`}
+                          value={product.orderQty}
+                          onChange={(e) => updateProduct(product.id, "orderQty", e.target.value)}
+                          placeholder="0"
+                          autoComplete="new-password"
+                          className="bg-background h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400"
+                        />
+                      </div>
+
+                      {/* Rate field for both types, but auto-filled for Pre-Approval */}
+                      <div className="space-y-1.5 col-span-2 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Rate {orderCategory !== "Stock Transfer" && <span className="text-red-500">*</span>} {orderCategory === "Stock Transfer" && <span className="text-[10px] lowercase">(Optional)</span>}</Label>
+                        <Input
+                          type="number"
+                          name={`rate-${Math.random().toString(36).substring(7)}`}
+                          value={product.rate}
+                          onChange={(e) => updateProduct(product.id, "rate", e.target.value)}
+                          placeholder="0.00"
+                          autoComplete="new-password"
+                          className="bg-background h-11 min-w-[120px] border-slate-200 focus:border-blue-400 focus:ring-blue-400 font-semibold text-blue-600 text-base px-3"
+                        />
+                        {product.skuId && depoName && soDate && (() => {
+                          const rp = refPrices[String(product.skuId)]
+                          const fmtP = (v: any) => (v === null || v === undefined ? "—" : `₹${fmtAmount(Number(v), 2)}`)
+                          // Transport Type decides which Price Level column is shown: FOR -> FOR rate, EX-Depot -> Ex rate
+                          const isFor = transportType !== "others"
+                          return rp ? (
+                            <p className="text-[11px] font-medium text-slate-600" title={`Price Level effective ${rp.effective_date}`}>
+                              Price Level {isFor ? "FOR" : "Ex"}: <span className={isFor ? "text-emerald-700" : "text-blue-700"}>{fmtP(isFor ? rp.for_price : rp.ex_price)}</span>
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-slate-400">No Price Level rate for this date &amp; depot</p>
+                          )
+                        })()}
+                      </div>
+
+                      <div className="space-y-1.5 col-span-2 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Taxable Amount</Label>
+                        <Input
+                          readOnly
+                          value={(() => {
+                            const rate = parseFloat(product.rate) || 0;
+                            const nos = parseFloat(product.nosPerMainUom) || 0;
+                            const qty = parseFloat(product.orderQty) || 0;
+                            const rateWoGst = parseFloat(((rate * nos) / 1.05).toFixed(2));
+                            return `₹${fmtAmount(rateWoGst * qty, 2)}`;
+                          })()}
+                          className="bg-background h-11 min-w-[120px] border-slate-200 font-semibold text-blue-600 text-base px-3"
+                        />
+                      </div>
+
+
+                    </div>
+
+                    <div className="flex-none mb-1 pt-6">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => removeProduct(product.id)}
+                        className="text-destructive hover:text-destructive hover:bg-destructive/10 h-8 w-8 cursor-pointer"
+                        title={products.length > 1 ? "Remove this product" : "Reset / clear product details"}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex justify-end pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addProduct}
+                    disabled={isReadOnly}
+                    className="gap-2 bg-white hover:bg-blue-50 text-blue-600 border-blue-200 shadow-sm"
+                    title={isReadOnly ? "View Only Access" : "Add Product"}
+                  >
+                    <Plus className="h-4 w-4" /> Add Product
+                  </Button>
+                </div>
+                <LedgerChargesEditor rows={chargeRows} onChange={setChargeRows} disabled={isReadOnly} />
+                {products.length > 0 && (
+                  <div className="flex items-center justify-between px-4 py-3 bg-blue-50 border border-blue-100 rounded-lg">
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Weight (KG)</p>
+                      <p className="text-sm font-bold text-blue-700">
+                        {fmtWeight(products.reduce((sum, p) => sum + (parseFloat(p.skuWeight) || 0) * (parseFloat(p.orderQty) || 0), 0), wd)}
+                      </p>
+                    </div>
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Qty</p>
+                      <p className="text-sm font-bold text-blue-700">
+                        {fmtNum(products.reduce((sum, p) => sum + (parseFloat(p.orderQty) || 0), 0), 3)}
+                      </p>
+                    </div>
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Taxable Amount (₹)</p>
+                      <p className="text-sm font-bold text-blue-700">
+                        {fmtAmount(taxableWithCharges, 2)}
+                      </p>
+                    </div>
+                  </div>
+                )}
+                {products.length > 0 && (
+                  <div className="border border-slate-200 rounded-xl bg-white overflow-hidden shadow-xs">
+                    <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">GST Breakdown (Indicative)</p>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-bold text-slate-500">GST Rate:</span>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="100"
+                          value={gstRatePercent}
+                          onChange={(e) => setGstRatePercent(e.target.value)}
+                          placeholder="5"
+                          className="w-14 h-5 px-1 text-[11px] font-mono font-bold text-blue-700 bg-white border border-slate-300 rounded text-right focus:outline-none focus:border-blue-500"
+                        />
+                        <span className="text-[10px] font-bold text-slate-600">%</span>
+                      </div>
+                    </div>
+                    <div className="p-4 max-w-sm ml-auto space-y-2 text-xs">
+                      {/* Same / Other State is auto-detected from the Depot and Customer masters */}
+                      <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide", gstSupplyType === null ? (gstWaitingFor ? "bg-slate-100 text-slate-600" : "bg-red-100 text-red-700") : gstSupplyType === "INTRA" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}>
+                            {gstSupplyType === null ? (gstWaitingFor ? `Select ${gstWaitingFor}` : "State unknown") : gstSupplyType === "INTRA" ? "Same State" : "Other State"}
+                          </span>
+                          <span className="font-medium text-slate-600">
+                            {billingState || "—"} <span className="text-slate-400">→</span> {shippingState || "—"}
+                          </span>
+                        </div>
+                        {(!billingState || !shippingState) && (
+                          <p className={cn("mt-1 text-[10px] font-medium", gstWaitingFor ? "text-slate-500" : "text-red-600")}>
+                            {gstWaitingFor ? `Select the ${gstWaitingFor} to detect Same / Other State.` : null}
+                            {!gstWaitingFor && <>
+                              {!billingState ? "Depot" : "Customer"} state is not set in Master (no state, State Master link or GSTIN), so GST cannot be calculated. Update it in Master to see the breakdown.</>}
+                          </p>
+                        )}
+                      </div>
+
+                      {gstSupplyType === null ? (
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-black uppercase text-slate-500">CGST / SGST / IGST (₹)</span>
+                          <span className="font-mono font-bold text-slate-400">—</span>
+                        </div>
+                      ) : gstSupplyType === "INTRA" ? (
+                        <>
+                          <div className="flex justify-between items-center">
+                            <span className="font-black uppercase text-slate-500 text-[10px]">CGST ({halfRate.toFixed(1)}%) (₹)</span>
+                            <span className="font-mono font-bold text-slate-700">{fmtAmount(orderCgst, 2)}</span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="font-black uppercase text-slate-500 text-[10px]">SGST ({halfRate.toFixed(1)}%) (₹)</span>
+                            <span className="font-mono font-bold text-slate-700">{fmtAmount(orderSgst, 2)}</span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex justify-between items-center">
+                          <span className="font-black uppercase text-slate-500 text-[10px]">IGST ({numericGstRate.toFixed(1)}%) (₹)</span>
+                          <span className="font-mono font-bold text-slate-700">{fmtAmount(orderIgst, 2)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between items-center">
+                        <span className="font-black uppercase text-slate-500 text-[10px]">Round Off (₹)</span>
+                        <span className="font-mono font-bold text-slate-500">
+                          {gstSupplyType === null ? "—" : `${orderRoundOff >= 0 ? "+" : "-"}${fmtAmount(Math.abs(orderRoundOff), 2)}`}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center border-t border-slate-200 pt-2 mt-1">
+                        <span className="font-black uppercase text-slate-800 text-[11px]">Total Order Value (₹)</span>
+                        <span className="font-mono font-black text-blue-700 text-sm">{gstSupplyType === null ? "—" : fmtAmount(orderRoundedTotal, 2)}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
+          )}
+        </div>
 
-        <div className="flex justify-end gap-4">
+        <div className="flex flex-wrap justify-end gap-3">
           {onCancel && (
             <Button variant="ghost" type="button" disabled={isSubmitting} onClick={onCancel}>
               Cancel
             </Button>
           )}
+          <Button
+            type="button"
+            variant="outline"
+            className="gap-2 px-6 border-blue-300 text-blue-700 hover:bg-blue-50"
+            disabled={isSubmitting || isReadOnly}
+            title={isReadOnly ? "View Only Access" : "Save Order (stays in Order Punch without moving to approval)"}
+            onClick={() => handleOrderSubmit("save")}
+          >
+            <Save className="h-4 w-4" />
+            {submittingAction === "save" ? "Saving..." : "Save Order"}
+          </Button>
           <Button type="submit" className="gap-2 px-8" disabled={isSubmitting || isReadOnly} title={isReadOnly ? "View Only Access" : "Confirm Order"}>
-            <Save className="h-4 w-4" /> {isSubmitting ? "Confirming..." : "Confirm Order"}
+            <CheckCircle2 className="h-4 w-4" /> {submittingAction === "confirm" ? "Confirming..." : "Confirm Order"}
           </Button>
         </div>
       </form>
+
+      <WhatsAppOrderPopup
+        open={whatsappPopup.open}
+        orderNo={whatsappPopup.orderNo}
+        initialMessage={whatsappPopup.message}
+        isUpdate={whatsappPopup.isUpdate}
+        onClose={() => {
+          const confirmedNo = whatsappPopup.orderNo
+          setWhatsappPopup({ open: false, orderNo: "", message: "", isUpdate: false })
+          resetForm()
+          onSuccess?.(confirmedNo)
+        }}
+      />
 
       <CustomerMasterDialog
         open={isCustomerModalOpen}

@@ -2,26 +2,35 @@
 
 import React from "react"
 import { TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/components/ui/table"
+import { MasterDataTable } from "./MasterDataTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Pencil, Trash2, SortAsc, SortDesc } from "lucide-react"
 import { fmtAmount } from "@/lib/table-format"
 import { fmtWeight } from "@/lib/weight-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
+import { PendingEditBadge } from "@/components/masters/PendingEditBadge"
+import { PendingApprovalTable } from "@/components/masters/PendingApprovalTable"
 
 interface SkuSellingPriceMasterTableProps {
+  subTab?: "active" | "pending"
   isLoading: boolean
   items: any[]
   sortedItems: any[]
+  pendingItems?: any[]
   sortState: { col: string; dir: "asc" | "desc" }
   toggleSort: (col: string, current: { col: string; dir: "asc" | "desc" }, setter: any) => void
   setSortState: any
   endRef: (node?: Element | null) => void
   isFetchingNext: boolean
+  canEditActiveTab?: boolean
   canEditExisting: boolean
+  isReviewing?: boolean
   openEditDialog: (item: any) => void
   setDeletingItem: (item: any) => void
   setIsDeleteDialogOpen: (open: boolean) => void
+  openApprovalModal?: (tab: string, item: any) => void
+  setRejectDialogContext?: (context: { tab: string; id: any }) => void
 }
 
 const SortIcon = ({ col, sort }: { col: string; sort: { col: string; dir: "asc" | "desc" } }) => {
@@ -34,20 +43,46 @@ const SortIcon = ({ col, sort }: { col: string; sort: { col: string; dir: "asc" 
 }
 
 export const SkuSellingPriceMasterTable: React.FC<SkuSellingPriceMasterTableProps> = ({
+  subTab = "active",
   isLoading,
   items,
   sortedItems,
+  pendingItems = [],
   sortState,
   toggleSort,
   setSortState,
   endRef,
   isFetchingNext,
+  canEditActiveTab = true,
   canEditExisting,
+  isReviewing = false,
   openEditDialog,
   setDeletingItem,
   setIsDeleteDialogOpen,
+  openApprovalModal,
+  setRejectDialogContext,
 }) => {
   const wd = useWeightDecimals()
+  if (subTab === "pending") {
+    return (
+      <PendingApprovalTable
+        pendingItems={pendingItems}
+        tabName="sku_selling_price"
+        isReviewing={isReviewing}
+        openApprovalModal={openApprovalModal}
+        setRejectDialogContext={setRejectDialogContext}
+        codeLabel="ID"
+        getCode={(item) => `#${item.id}`}
+        nameLabel="Packing Material"
+        getName={(item) => item.packing_material || "—"}
+        extraColumns={[
+          { key: "weight", header: "Weight", render: (item) => `${fmtWeight(item.sku_weight, wd)} ${item.sku_unit || ""}` },
+          { key: "landing", header: "Landing Cost", render: (item) => fmtAmount(item.landing_cost) },
+          { key: "selling", header: "Selling Cost", render: (item) => fmtAmount(item.selling_cost) },
+        ]}
+      />
+    )
+  }
   return (
     <>
       {/* Mobile card view */}
@@ -78,8 +113,8 @@ export const SkuSellingPriceMasterTable: React.FC<SkuSellingPriceMasterTableProp
                       size="icon"
                       onClick={() => openEditDialog(item)}
                       className="h-8 w-8 text-blue-600 hover:bg-blue-50"
-                      disabled={!canEditExisting}
-                      title={!canEditExisting ? "Admin Only" : "Edit"}
+                      disabled={!canEditActiveTab || Boolean(item.has_pending_edit)}
+                      title={!canEditActiveTab ? "View Only" : item.has_pending_edit ? "Edit pending approval - it can be edited again once approved, rejected or withdrawn" : "Edit"}
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
@@ -124,6 +159,12 @@ export const SkuSellingPriceMasterTable: React.FC<SkuSellingPriceMasterTableProp
                     {item.var}
                   </div>
                 </div>
+                <div className="flex items-center gap-2 flex-wrap pt-1">
+                  <Badge variant="outline" className={item.status === 'Inactive' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}>
+                    {item.status || 'Active'}
+                  </Badge>
+                  {item.has_pending_edit && <PendingEditBadge item={item} master="sku-selling-price" label="Pending approval" />}
+                </div>
               </div>
             ))}
             {isFetchingNext && (
@@ -141,7 +182,7 @@ export const SkuSellingPriceMasterTable: React.FC<SkuSellingPriceMasterTableProp
       {/* Desktop table */}
       <div className="hidden md:flex flex-col h-[600px]">
         <div className="flex-1 overflow-auto rounded-b-2xl">
-          <table className="w-full caption-bottom text-sm">
+          <MasterDataTable tableKey="sku_selling_price" className="w-full caption-bottom text-sm">
             <TableHeader className="sticky top-0 z-20 bg-slate-50 shadow-sm">
               <TableRow className="hover:bg-transparent border-b">
                 <TableHead
@@ -309,9 +350,12 @@ export const SkuSellingPriceMasterTable: React.FC<SkuSellingPriceMasterTableProp
                         </span>
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className={item.status === 'Inactive' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}>
-                          {item.status || 'Active'}
-                        </Badge>
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline" className={item.status === 'Inactive' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}>
+                            {item.status || 'Active'}
+                          </Badge>
+                          {item.has_pending_edit && <PendingEditBadge item={item} master="sku-selling-price" label="Pending approval" />}
+                        </div>
                       </TableCell>
                       <TableCell className="text-right pr-6">
                         <div className="flex justify-end gap-2">
@@ -320,8 +364,8 @@ export const SkuSellingPriceMasterTable: React.FC<SkuSellingPriceMasterTableProp
                             size="icon"
                             onClick={() => openEditDialog(item)}
                             className="h-8 w-8 text-blue-600 hover:bg-blue-50"
-                            disabled={!canEditExisting}
-                            title={!canEditExisting ? "Admin Only" : "Edit SKU Price"}
+                            disabled={!canEditActiveTab || Boolean(item.has_pending_edit)}
+                            title={!canEditActiveTab ? "View Only" : item.has_pending_edit ? "Edit pending approval - it can be edited again once approved, rejected or withdrawn" : "Edit SKU Price"}
                           >
                             <Pencil className="h-4 w-4" />
                           </Button>
@@ -360,7 +404,7 @@ export const SkuSellingPriceMasterTable: React.FC<SkuSellingPriceMasterTableProp
                 </>
               )}
             </TableBody>
-          </table>
+          </MasterDataTable>
         </div>
       </div>
     </>

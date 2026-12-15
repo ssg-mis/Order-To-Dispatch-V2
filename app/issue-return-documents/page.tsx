@@ -21,6 +21,8 @@ import { ArrowLeftRight, FileText, Loader2, Printer, Receipt, Undo2 } from "luci
 import { cn } from "@/lib/utils"
 import { fmtDate, fmtNum, fmtAmount } from "@/lib/table-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 const money = (v: any) =>
   `₹${(parseFloat(v || 0) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -273,7 +275,7 @@ export default function IssueReturnDocumentsPage() {
     >
       <div className="space-y-4">
         <StageActionBar>
-          <Button onClick={openDialog} disabled={!selected || isReadOnly} className="bg-blue-600 hover:bg-blue-700">
+          <Button onClick={openDialog} disabled={!selected} className="bg-blue-600 hover:bg-blue-700">
             <Receipt className="mr-2 h-4 w-4" />
             Issue Documents
           </Button>
@@ -321,6 +323,7 @@ export default function IssueReturnDocumentsPage() {
               </DialogTitle>
               <DialogDescription className="sr-only">Record the customer's debit note and issue a credit note against the original invoice</DialogDescription>
             </DialogHeader>
+            <StageTimestampBar label="Issue Return Documents" />
 
             {selected && (
               <div className="mt-6 min-w-0 space-y-6">
@@ -373,19 +376,23 @@ export default function IssueReturnDocumentsPage() {
                   <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-3">
                     <div className="space-y-2">
                       <Label>Original Invoice No. <span className="text-red-500">*</span></Label>
-                      <select
-                        className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                        value={form.invoiceNo}
-                        onChange={(e) => setForm((f) => ({ ...f, invoiceNo: e.target.value, cnAmount: "" }))}
+                      <Select
+                        value={form.invoiceNo ?? ""}
+                        onValueChange={(v) => setForm((f) => ({ ...f, invoiceNo: v, cnAmount: "" }))}
                       >
-                        {isOptionsLoading && <option value="">Loading invoices…</option>}
-                        {!isOptionsLoading && invoiceOptions.length === 0 && <option value="">No invoice has this product available</option>}
-                        {invoiceOptions.map((o) => (
-                          <option key={o.invoice_no} value={o.invoice_no}>
-                            {o.invoice_no} · {fmtDate(o.invoice_date)} · {fmtNum(o.available_qty, 4)} available @ {fmtAmount(o.rate, 2)}
-                          </option>
-                        ))}
-                      </select>
+                        <SelectTrigger className="h-10 w-full">
+                          <SelectValue
+                            placeholder={isOptionsLoading ? "Loading invoices…" : invoiceOptions.length === 0 ? "No invoice has this product available" : "Select invoice"}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {invoiceOptions.map((o) => (
+                            <SelectItem key={o.invoice_no} value={o.invoice_no}>
+                              {o.invoice_no} · {fmtDate(o.invoice_date)} · {fmtNum(o.available_qty, 4)} available @ {fmtAmount(o.rate, 2)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
                     <div className="space-y-2">
                       <Label>Quantity against this invoice <span className="text-red-500">*</span></Label>

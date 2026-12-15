@@ -6,6 +6,8 @@ import { ExternalLink, FileText, Image as ImageIcon, Upload, X } from "lucide-re
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
+import { matchesAccept } from "@/lib/file-accept"
+import { toast } from "@/hooks/use-toast"
 
 type UploadValue = string | string[] | null | undefined
 
@@ -28,6 +30,31 @@ type FileUploadFieldProps = {
   previewClassName?: string
   onRemove?: (index: number) => void
   onFilesSelected: (files: File[]) => void
+  /**
+   * Called when the user clicks to open the file picker. Return false to keep the picker closed - e.g. the
+   * "confirm field change" question was raised instead (see confirmBeforePicker).
+   */
+  onBeforeOpen?: () => boolean | void
+}
+
+/**
+ * Master forms ask "are you sure you want to change <field>?" before an edit of an existing record, and the
+ * answer redirects to the History screen (where the new file is attached). For an attachment that question must
+ * come BEFORE the file picker opens, not after a file was already chosen. `attempt` is the form's usual
+ * field-change gate (fieldName, section, applyChange): for a new record it applies at once, for an existing record
+ * it opens the confirm popup and does not apply. Returns true when the picker may open.
+ */
+export function confirmBeforePicker(
+  attempt: ((fieldName: string, section: any, applyChange: () => void) => void) | undefined,
+  fieldName: string,
+  section: string
+): boolean {
+  if (!attempt) return true
+  let proceed = false
+  attempt(fieldName, section, () => {
+    proceed = true
+  })
+  return proceed
 }
 
 function toArray(value: UploadValue) {
@@ -73,6 +100,7 @@ export function FileUploadField({
   previewClassName,
   onRemove,
   onFilesSelected,
+  onBeforeOpen,
 }: FileUploadFieldProps) {
   const inputRef = React.useRef<HTMLInputElement | null>(null)
   const inputId = React.useId()
@@ -88,11 +116,20 @@ export function FileUploadField({
 
   const openPicker = () => {
     if (disabled || uploading) return
+    if (onBeforeOpen && onBeforeOpen() === false) return
     inputRef.current?.click()
   }
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files || [])
+    const picked = Array.from(event.target.files || [])
+    const files = picked.filter((f) => matchesAccept(f, accept))
+    if (files.length < picked.length) {
+      toast({
+        title: "Unsupported file type",
+        description: "Please choose a supported file (image or PDF).",
+        variant: "destructive",
+      })
+    }
     if (files.length) onFilesSelected(files)
     event.target.value = ""
   }
@@ -117,7 +154,6 @@ export function FileUploadField({
         ref={inputRef}
         id={inputId}
         type="file"
-        accept={accept}
         multiple={multiple}
         disabled={disabled}
         onChange={handleChange}

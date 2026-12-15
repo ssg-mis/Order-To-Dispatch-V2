@@ -432,7 +432,7 @@ function CustomerEffectiveDatesContent() {
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <Label className="text-xs font-semibold text-slate-700">MSME Registration Type</Label>
+                      <Label className="text-xs font-semibold text-slate-700">MSME Enterprise Type</Label>
                       <Input
                         className="h-9 text-xs bg-white"
                         placeholder="Micro / Small / Medium"

@@ -85,7 +85,7 @@ export function RawMaterialBulkImportModal({
 
   // Download CSV Template for Raw Materials
   const handleDownloadTemplate = () => {
-    const headers = "Raw Material Name,Main UOM,Stock Group,Type of Supply,GST Rate,HSN Code,SAC Code,Default Accounting Ledger,Batch Tracking Enabled,Status"
+    const headers = "Raw Material Name,Primary UOM,Stock Group,Type of Supply,GST Rate,HSN Code,SAC Code,Default Accounting Ledger,Batch Tracking Enabled,Status"
     const sampleRow = "Mustard Seed Oil Grade A,Kilograms,Oil Seeds,Goods,5%,12075090,,Raw Material Purchase,Yes,Active"
 
     const csvContent = "data:text/csv;charset=utf-8," + encodeURIComponent(`${headers}\n${sampleRow}\n`)

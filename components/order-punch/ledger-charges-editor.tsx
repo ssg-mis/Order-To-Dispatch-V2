@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import * as React from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Plus, Trash2, Receipt } from "lucide-react"
@@ -78,7 +79,7 @@ export function LedgerChargesEditor({
                 }}
                 fetchOptions={async (search: string, page: number) => {
                   const q = (search || "").toLowerCase().trim()
-                  const list = ledgers.filter((l) => !q || l.name.toLowerCase().includes(q))
+                  const list = ledgers.filter((l) => !q || matchesSearch(l.name, q))
                   const size = 20
                   return {
                     options: list.slice((page - 1) * size, page * size).map((l) => ({ value: l.name, label: l.name, original: l })),

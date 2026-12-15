@@ -41,12 +41,10 @@ export function OilTagForm({
           <Tag className="h-4.5 w-4.5 text-blue-600" />
           <span>Oil Tag Details</span>
         </Label>
-        {editingItem?.id && (
-          <OilTagSectionalHistoryTable
-            oilTagId={editingItem.id}
+        <OilTagSectionalHistoryTable
+            oilTagId={editingItem?.id}
             onOpenView={handleOpenEffectiveDatesView(() => setOilTagEffectiveDatesOpen?.(true))}
           />
-        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

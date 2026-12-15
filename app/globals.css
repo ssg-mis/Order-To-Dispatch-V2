@@ -179,6 +179,35 @@
   background: oklch(0.38 0.12 258);
 }
 
+/* === Vehicle Master table: larger, high-visibility horizontal & vertical scrollbars === */
+.vehicle-master-scroll {
+  scrollbar-width: auto;
+  scrollbar-color: oklch(0.55 0.08 250) oklch(0.93 0.015 245);
+}
+.vehicle-master-scroll::-webkit-scrollbar {
+  width: 16px;
+  height: 16px;
+}
+.vehicle-master-scroll::-webkit-scrollbar-track {
+  background: oklch(0.93 0.015 245);
+}
+.vehicle-master-scroll::-webkit-scrollbar-thumb {
+  background: oklch(0.58 0.07 250);
+  border-radius: 99px;
+  border: 2px solid oklch(0.93 0.015 245);
+  min-width: 48px;
+  min-height: 48px;
+}
+.vehicle-master-scroll::-webkit-scrollbar-thumb:hover {
+  background: oklch(0.45 0.1 255);
+}
+.vehicle-master-scroll::-webkit-scrollbar-thumb:active {
+  background: oklch(0.38 0.12 258);
+}
+.vehicle-master-scroll::-webkit-scrollbar-corner {
+  background: oklch(0.93 0.015 245);
+}
+
 /* === Selection color === */
 ::selection {
   background: oklch(0.42 0.18 265 / 0.25);

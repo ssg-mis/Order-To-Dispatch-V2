@@ -122,12 +122,12 @@ export function RateInclusiveTaxPopover({
           <div className="rounded-xl border border-slate-200/80 bg-white/70">
             {[
               { op: "", label: "Order Punch Rate / Unit", tag: "Order Punch", hint: "Rate of 1 piece / bottle / tin", value: `₹${fmtAmount(punchRate)}` },
-              { op: "×", label: "Nos per Main UOM", tag: "SKU", hint: nos > 1 ? `${nos} pcs per box` : "1 tin (1*1)", value: `${nos}` },
-              { op: "=", label: "Base Rate per Main UOM", hint: "Order Punch Rate × Nos", value: `₹${fmtAmount(baseRate)}`, subtotal: true },
-              { op: "+", label: "Additional Freight", tag: "Dispatch Plan", hint: "Tax inclusive, per main UOM", value: `₹${fmtAmount(freight)}` },
+              { op: "×", label: "Nos per Primary UOM", tag: "SKU", hint: nos > 1 ? `${nos} pcs per box` : "1 tin (1*1)", value: `${nos}` },
+              { op: "=", label: "Base Rate per Primary UOM", hint: "Order Punch Rate × Nos", value: `₹${fmtAmount(baseRate)}`, subtotal: true },
+              { op: "+", label: "Additional Freight", tag: "Dispatch Plan", hint: "Tax inclusive, per primary UOM", value: `₹${fmtAmount(freight)}` },
               {
-                op: "−", label: "CD per Main UOM", tag: "Make Invoice",
-                hint: "Tax inclusive, per main UOM",
+                op: "−", label: "CD per Primary UOM", tag: "Make Invoice",
+                hint: "Tax inclusive, per primary UOM",
                 value: `₹${fmtAmount(cd)}`,
               },
             ].map((row, i) => (

@@ -21,6 +21,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Info, BadgeCheck, Fuel, Loader2, Lock, Plus, Save, Truck } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { fmtDate, fmtNum, fmtAmount } from "@/lib/table-format"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 const money = (v: any) =>
   `₹${(parseFloat(v || 0) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -372,6 +374,7 @@ export default function DieselBillsPage() {
               </DialogTitle>
               <DialogDescription className="sr-only">Trip-wise diesel bill with planned and actual diesel</DialogDescription>
             </DialogHeader>
+            <StageTimestampBar label="Diesel Bill" />
 
             {isDetailLoading || !detail ? (
               <div className="py-16 text-center text-slate-500"><Loader2 className="mr-2 inline h-5 w-5 animate-spin" />Loading…</div>
@@ -479,17 +482,20 @@ export default function DieselBillsPage() {
                       {locked ? (
                         <Input className="h-10 bg-slate-50" readOnly value={ledgers.find((l) => l.id === bill.ledger_id)?.ledger_name || detail.posting?.[0]?.ledger_name || "—"} />
                       ) : (
-                        <select
-                          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                          value={form.ledgerId}
+                        <Select
+                          value={String(form.ledgerId ?? "")}
                           disabled={isReadOnly || isProcessing}
-                          onChange={(e) => setForm((f) => ({ ...f, ledgerId: e.target.value }))}
+                          onValueChange={(v) => setForm((f) => ({ ...f, ledgerId: v }))}
                         >
-                          <option value="">{ledgers.length ? "Select the fuel station ledger" : `No ledger under ${detail.ledgerGroup} yet`}</option>
-                          {ledgers.map((l) => (
-                            <option key={l.id} value={l.id}>{l.ledger_name} ({l.ledger_code})</option>
-                          ))}
-                        </select>
+                          <SelectTrigger className="h-10 w-full">
+                            <SelectValue placeholder={ledgers.length ? "Select the fuel station ledger" : `No ledger under ${detail.ledgerGroup} yet`} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {ledgers.map((l) => (
+                              <SelectItem key={l.id} value={String(l.id)}>{l.ledger_name} ({l.ledger_code})</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       )}
                       {!locked && canApprove && form.pumpName.trim() && !pumpHasLedger && (
                         <Button type="button" variant="outline" size="sm" className="mt-1 h-8 text-xs" onClick={handleCreateLedger} disabled={isProcessing}>

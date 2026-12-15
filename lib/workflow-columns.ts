@@ -12,7 +12,7 @@ export const ALL_WORKFLOW_COLUMNS = [
   { id: "productName", label: "Product Name" },
   { id: "uom", label: "UOM" },
   { id: "orderQty", label: "Order Quantity" },
-  { id: "altUom", label: "Alternate UOM" },
+  { id: "altUom", label: "Additional UOM" },
   { id: "altQty", label: "Alternate Qty (Kg)" },
   { id: "rate", label: "Rate" },
   { id: "oilType", label: "Oil Type" },

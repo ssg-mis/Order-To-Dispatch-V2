@@ -1,6 +1,8 @@
 "use client"
 
 import {useState, useMemo, useEffect, useRef} from "react"
+import { formatUnitOption } from "@/lib/unit-label"
+import { GroupNameLabel } from "@/components/ui/group-name-label"
 import { fmtDate, fmtDateTime, fmtHistoryAmount } from "@/lib/table-format"
 import { fmtHistoryWeight } from "@/lib/weight-col"
 import { getWeightDecimals } from "@/lib/weight-format"
@@ -16,6 +18,7 @@ import {
   Scale,
   Receipt,
   Landmark,
+  Warehouse,
   Plus,
   Save,
   X,
@@ -28,10 +31,15 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OpeningStockQtyGrid } from "@/components/masters/forms/OpeningStockByDepotFields"
+import { getOpeningStocksLabel, parseOpeningStocksFromLabel, cleanOpeningStocks } from "@/lib/depot-order"
 import { masterHistoryApi, semiFinishedGoodApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { useToast } from "@/hooks/use-toast"
 
-type SemiFinishedGoodSectionType = "basic" | "weight_conversion" | "tax_compliance" | "accounting"
+type SemiFinishedGoodSectionType = "basic" | "weight_conversion" | "tax_compliance" | "accounting" | "depots"
 
 interface SemiFinishedGoodEffectiveDatesModalViewProps {
   semiFinishedGoodId: number
@@ -45,6 +53,7 @@ interface SemiFinishedGoodEffectiveDatesModalViewProps {
   activeHsnCodes?: any[]
   activeSacCodes?: any[]
   ledgerOptions?: any[]
+  activeDepots?: any[]
   onBack: () => void
   onSemiFinishedGoodUpdated?: (data: any) => void
 }
@@ -61,6 +70,7 @@ export function SemiFinishedGoodEffectiveDatesModalView({
   activeHsnCodes = [],
   activeSacCodes = [],
   ledgerOptions = [],
+  activeDepots = [],
   onBack,
   onSemiFinishedGoodUpdated,
 }: SemiFinishedGoodEffectiveDatesModalViewProps) {
@@ -86,6 +96,7 @@ export function SemiFinishedGoodEffectiveDatesModalView({
   const [isAdding, setIsAdding] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const wefDateInputRef = useRef<HTMLInputElement | null>(null)
+  const [uomDraft, setUomDraft] = useState({ uom_id: "", conversion_ratio: "" })
   // Tracks the version currently loaded via "Edit" (its row ids + original
   // W.E.F date) so that saving under a CHANGED date can delete the original
   // rows instead of leaving a stale duplicate version behind at the old date.
@@ -102,6 +113,9 @@ export function SemiFinishedGoodEffectiveDatesModalView({
     name: semiFinishedGoodForm.name || "",
     main_uom_id: semiFinishedGoodForm.main_uom_id ? String(semiFinishedGoodForm.main_uom_id) : "",
     stock_group_id: semiFinishedGoodForm.stock_group_id ? String(semiFinishedGoodForm.stock_group_id) : "",
+    additional_uoms: Array.isArray(semiFinishedGoodForm.additional_uoms) ? JSON.parse(JSON.stringify(semiFinishedGoodForm.additional_uoms)) : [],
+    opening_stocks: Array.isArray(semiFinishedGoodForm.opening_stocks) ? JSON.parse(JSON.stringify(semiFinishedGoodForm.opening_stocks)) : [],
+    opening_stock_wef_date: semiFinishedGoodForm.opening_stock_wef_date ? String(semiFinishedGoodForm.opening_stock_wef_date).slice(0, 10) : "",
     oil_filling_per_unit: semiFinishedGoodForm.oil_filling_per_unit ?? "",
     filling_unit_id: semiFinishedGoodForm.filling_unit_id ? String(semiFinishedGoodForm.filling_unit_id) : "",
     converted_kg: semiFinishedGoodForm.converted_kg ?? "",
@@ -160,19 +174,22 @@ export function SemiFinishedGoodEffectiveDatesModalView({
     weight_conversion: "Weight Conversion History Table",
     tax_compliance: "Tax & Compliance History Table",
     accounting: "Accounting & Settings History Table",
+    depots: "Opening Stock by Depot History Table",
   }
 
   const DEDICATED_COLUMNS: Record<SemiFinishedGoodSectionType, string[]> = {
-    basic: ["Name", "UOM", "Stock Group"],
+    basic: ["Name", "UOM", "Stock Group", "Additional UOMs"],
     weight_conversion: ["Oil Filling per Unit", "Filling Unit", "Converted Kg", "Packing Weight per Main Unit", "Packing Weight Unit", "Weight Difference", "Standard Weight", "Standard Weight Unit"],
     tax_compliance: ["Type of Supply", "GST Rate", "HSN Code", "SAC Code"],
     accounting: ["Default Accounting Ledger", "Status", "Batch Tracking Enabled"],
+    depots: ["Opening Stock W.E.F.", "Opening Stock by Depot"],
   }
 
   const FIELD_LABEL_TO_KEY: Record<string, string> = {
     "Name": "name",
     "UOM": "main_uom_id",
     "Stock Group": "stock_group_id",
+    "Additional UOMs": "additional_uoms",
     "Oil Filling per Unit": "oil_filling_per_unit",
     "Filling Unit": "filling_unit_id",
     "Converted Kg": "converted_kg",
@@ -188,6 +205,8 @@ export function SemiFinishedGoodEffectiveDatesModalView({
     "Default Accounting Ledger": "default_accounting_ledger_id",
     "Status": "status",
     "Batch Tracking Enabled": "batch_tracking_enabled",
+    "Opening Stock W.E.F.": "opening_stock_wef_date",
+    "Opening Stock by Depot": "opening_stocks",
   }
 
   const REFERENCE_KEYS = new Set(["main_uom_id", "stock_group_id", "filling_unit_id", "packing_weight_unit_id", "standard_weight_unit_id", "gst_rate_id", "hsn_code_id", "sac_code_id", "default_accounting_ledger_id"])
@@ -242,12 +261,41 @@ export function SemiFinishedGoodEffectiveDatesModalView({
     return match ? match[1] : null
   }
 
-  const getSnapshotValue = (version: any, fieldName: string): string => {
-    const raw = version.snapshot?.[fieldName] ?? "—"
-    return typeof raw === "string" ? raw.replace(/\s*\(#\d+\)/g, "") : raw
+  // Names shown on screen. The stored field names ("UOM", "Additional UOMs") stay as they are so existing history keeps working.
+  const DISPLAY_LABELS: Record<string, string> = { "UOM": "Primary UOM", "Additional UOMs": "Additional UOM" }
+  const displayLabel = (label: string) => DISPLAY_LABELS[label] ?? label
+
+  // Logged as "1 Primary UOM = N Name (#uomId:N)" so a historical version can be parsed back exactly.
+  const getAdditionalUomsLabel = (items: any[]) => {
+    if (!items || items.length === 0) return "—"
+    return items
+      .map((item: any) => {
+        const unit = unitOptions.find((u: any) => String(u.id) === String(item.uom_id))
+        const name = unit?.unit_name || `#${item.uom_id}`
+        return `1 Primary UOM = ${item.conversion_ratio} ${name} (#${item.uom_id}:${item.conversion_ratio})`
+      })
+      .join(", ")
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
+  const parseAdditionalUomsFromLabel = (label: string): { uom_id: string; conversion_ratio: string }[] => {
+    if (!label) return []
+    return [...label.matchAll(/\(#(\d+):([\d.]+)\)/g)].map((m) => ({ uom_id: m[1], conversion_ratio: m[2] }))
+  }
+
+  const getSnapshotValue = (version: any, fieldName: string): string => {
+    // Goods use HSN only, Services use SAC only: the other one always reads "—", whatever was logged before.
+    const supply = version.snapshot?.["Type of Supply"]
+    if (fieldName === "SAC Code" && supply === "Goods") return "—"
+    if (fieldName === "HSN Code" && supply === "Services") return "—"
+    const raw = version.snapshot?.[fieldName] ?? "—"
+    if (typeof raw !== "string") return raw
+    if (fieldName === "Additional UOMs" || fieldName === "Opening Stock by Depot") return raw.replace(/\s*\(#[\d.:]+\)/g, "")
+    if (fieldName === "Opening Stock W.E.F.") return raw === "—" ? raw : fmtDate(raw)
+    return raw.replace(/\s*\(#\d+\)/g, "")
+  }
+
+  const draftRows = useDraftHistoryRows("semi_finished_goods", activeSection)
+  const rawItems = (semiFinishedGoodId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -276,7 +324,7 @@ export function SemiFinishedGoodEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
@@ -304,11 +352,12 @@ export function SemiFinishedGoodEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("semi_finished_goods", semiFinishedGoodId)
+
   const handleSaveNewVersion = async () => {
-    if (!semiFinishedGoodId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -319,72 +368,100 @@ export function SemiFinishedGoodEffectiveDatesModalView({
 
       const logEntries = DEDICATED_COLUMNS[activeSection].map((label) => {
         const key = FIELD_LABEL_TO_KEY[label]
+        if (key === "opening_stocks") {
+          return { fieldName: label, oldValue: getOpeningStocksLabel(semiFinishedGoodForm[key] || [], activeDepots), newValue: getOpeningStocksLabel(newVersionForm[key] || [], activeDepots) }
+        }
+        if (key === "opening_stock_wef_date") {
+          return { fieldName: label, oldValue: semiFinishedGoodForm[key] ? String(semiFinishedGoodForm[key]).slice(0, 10) : "—", newValue: newVersionForm[key] || "—" }
+        }
+        if (key === "additional_uoms") {
+          return { fieldName: label, oldValue: String(getAdditionalUomsLabel(semiFinishedGoodForm[key] || [])), newValue: String(getAdditionalUomsLabel(newVersionForm[key] || [])) }
+        }
         if (key === "batch_tracking_enabled") {
           return { fieldName: label, oldValue: semiFinishedGoodForm[key] ? "Yes" : "No", newValue: newVersionForm[key] ? "Yes" : "No" }
+        }
+        // Goods use HSN only, Services use SAC only: log "—" for the one that does not apply.
+        if (label === "SAC Code" || label === "HSN Code") {
+          const notApplicable = (supply: any) => (label === "SAC Code" ? supply === "Goods" : supply === "Services")
+          return {
+            fieldName: label,
+            oldValue: notApplicable(semiFinishedGoodForm.type_of_supply) ? "—" : String(getRefLabel(key, semiFinishedGoodForm[key])),
+            newValue: notApplicable(newVersionForm.type_of_supply) ? "—" : String(getRefLabel(key, newVersionForm[key])),
+          }
         }
         const isRef = REFERENCE_KEYS.has(key)
         const oldValue = isRef ? getRefLabel(key, semiFinishedGoodForm[key]) : (semiFinishedGoodForm[key] ?? "—")
         const newValue = isRef ? getRefLabel(key, newVersionForm[key]) : (newVersionForm[key] || "—")
-        return { fieldName: label, oldValue, newValue }
+        return { fieldName: label, oldValue: String(oldValue), newValue: String(newValue) }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "semi_finished_goods",
-          recordId: semiFinishedGoodId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      let masterUpdatePayload: Record<string, any> | undefined
+      if (Boolean(newVersionForm.wefDate)) {
+        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
+        masterUpdatePayload = {}
+        for (const key of sectionKeys) {
+          if (key === "weight_difference") continue
+          if (key === "opening_stocks") {
+            masterUpdatePayload[key] = cleanOpeningStocks(newVersionForm[key])
+          } else if (key === "opening_stock_wef_date") {
+            masterUpdatePayload[key] = newVersionForm[key] || null
+          } else if (key === "additional_uoms") {
+            masterUpdatePayload[key] = newVersionForm[key]
+          } else if (REFERENCE_KEYS.has(key)) {
+            masterUpdatePayload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
+          } else if (key === "batch_tracking_enabled") {
+            masterUpdatePayload[key] = !!newVersionForm[key]
+          } else {
+            masterUpdatePayload[key] = newVersionForm[key]
+          }
+        }
+      }
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "semi_finished_goods",
+        recordId: semiFinishedGoodId,
+        section: activeSection,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (semiFinishedGoodId && masterUpdatePayload) {
+          const updated = await semiFinishedGoodApi.getById(String(semiFinishedGoodId))
+          if (updated?.success && updated.data && onSemiFinishedGoodUpdated) {
+            onSemiFinishedGoodUpdated(updated.data)
+          }
+        }
+        if (!semiFinishedGoodId && onSemiFinishedGoodUpdated) {
+          onSemiFinishedGoodUpdated(computeMergedDraftMasterData("semi_finished_goods", semiFinishedGoodForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
-        const payload: Record<string, any> = {}
-        for (const key of sectionKeys) {
-          // weight_difference is server-computed (converted_kg - packing_weight_per_main_unit)
-          // and never accepted directly from a client write - skip it in the payload.
-          if (key === "weight_difference") continue
-          if (REFERENCE_KEYS.has(key)) {
-            payload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
-          } else if (key === "batch_tracking_enabled") {
-            payload[key] = !!newVersionForm[key]
-          } else {
-            payload[key] = newVersionForm[key]
-          }
-        }
-        await semiFinishedGoodApi.update(semiFinishedGoodId, payload)
-
-        const updated = await semiFinishedGoodApi.getById(String(semiFinishedGoodId))
-        if (updated?.success && updated.data && onSemiFinishedGoodUpdated) {
-          onSemiFinishedGoodUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-semi-finished-goods"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["semi-finished-good-history-modal", semiFinishedGoodId] })
-      await queryClient.invalidateQueries({ queryKey: ["semi-finished-good-sectional-history"] })
-      await refetch()
+      if (semiFinishedGoodId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "semi_finished_goods", semiFinishedGoodId, [
+        ["master-semi-finished-goods"],
+        ["semi-finished-good-history-modal", semiFinishedGoodId],
+        ["semi-finished-good-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "semi_finished_goods", semiFinishedGoodId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -401,7 +478,13 @@ export function SemiFinishedGoodEffectiveDatesModalView({
       const loggedValue = snap[label]
       if (loggedValue === undefined || loggedValue === "—") return
 
-      if (key === "batch_tracking_enabled") {
+      if (key === "opening_stocks") {
+        overrides[key] = parseOpeningStocksFromLabel(loggedValue)
+      } else if (key === "opening_stock_wef_date") {
+        overrides[key] = loggedValue
+      } else if (key === "additional_uoms") {
+        overrides[key] = parseAdditionalUomsFromLabel(loggedValue)
+      } else if (key === "batch_tracking_enabled") {
         overrides[key] = loggedValue === "Yes"
       } else if (REFERENCE_KEYS.has(key)) {
         const id = parseIdFromLabel(loggedValue)
@@ -421,7 +504,7 @@ export function SemiFinishedGoodEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -429,14 +512,44 @@ export function SemiFinishedGoodEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["semi-finished-good-history-modal", semiFinishedGoodId] })
-      await queryClient.invalidateQueries({ queryKey: ["semi-finished-good-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "semi_finished_goods",
+        recordId: semiFinishedGoodId,
+        section: activeSection,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!semiFinishedGoodId && onSemiFinishedGoodUpdated) {
+          onSemiFinishedGoodUpdated(computeMergedDraftMasterData("semi_finished_goods", semiFinishedGoodForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (semiFinishedGoodId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "semi_finished_goods", semiFinishedGoodId, [
+        ["master-semi-finished-goods"],
+        ["semi-finished-good-history-modal", semiFinishedGoodId],
+        ["semi-finished-good-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "semi_finished_goods", semiFinishedGoodId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
+  }
+
+  const removeUomRow = (idx: number) => {
+    setNewVersionForm((prev: any) => ({ ...prev, additional_uoms: (prev.additional_uoms || []).filter((_: any, i: number) => i !== idx) }))
+  }
+
+  const addUomRow = () => {
+    if (!uomDraft.uom_id || !uomDraft.conversion_ratio) {
+      toast({ title: "Error", description: "Select a UOM and enter the conversion ratio", variant: "destructive" })
+      return
+    }
+    setNewVersionForm((prev: any) => ({ ...prev, additional_uoms: [...(prev.additional_uoms || []), { uom_id: uomDraft.uom_id, conversion_ratio: uomDraft.conversion_ratio }] }))
+    setUomDraft({ uom_id: "", conversion_ratio: "" })
   }
 
   const renderField = (label: string) => {
@@ -488,9 +601,79 @@ export function SemiFinishedGoodEffectiveDatesModalView({
             <SelectValue placeholder="Select unit" />
           </SelectTrigger>
           <SelectContent>
-            {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{u.unit_name}</SelectItem>)}
+            {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>)}
           </SelectContent>
         </Select>
+      )
+    }
+    if (key === "opening_stock_wef_date") {
+      return (
+        <Input
+          type="date"
+          className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+          value={newVersionForm.opening_stock_wef_date || ""}
+          onChange={(e) => setNewVersionForm(prev => ({ ...prev, opening_stock_wef_date: e.target.value }))}
+        />
+      )
+    }
+    if (key === "opening_stocks") {
+      return (
+        <OpeningStockQtyGrid
+          rows={newVersionForm.opening_stocks || []}
+          setRows={(next) => setNewVersionForm(prev => ({ ...prev, opening_stocks: next }))}
+          activeDepots={activeDepots}
+          inputClassName="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+        />
+      )
+    }
+    if (key === "additional_uoms") {
+      const items: any[] = newVersionForm.additional_uoms || []
+      const baseUom = unitOptions.find((u: any) => String(u.id) === String(newVersionForm.main_uom_id))
+      const baseUomName = baseUom?.unit_name || "base UOM"
+      return (
+        <div className="space-y-2">
+          {items.length > 0 && (
+            <div className="space-y-1.5">
+              {items.map((row: any, idx: number) => {
+                const unit = unitOptions.find((u: any) => String(u.id) === String(row.uom_id))
+                return (
+                  <div key={idx} className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs">
+                    <span className="text-slate-700 font-medium">1 {baseUomName} = {row.conversion_ratio} {unit?.unit_name || `UOM #${row.uom_id}`}</span>
+                    <Button type="button" variant="ghost" size="icon" className="h-6 w-6 text-slate-500 hover:text-rose-600 hover:bg-rose-50" onClick={() => removeUomRow(idx)}>
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          <p className="text-[11px] text-slate-500">
+            Pick an Additional UOM and enter how much of it equals 1 <span className="font-semibold text-slate-700">{baseUomName}</span> (the Primary UOM). Example: 1 {baseUomName} = 1000 Kilograms.
+          </p>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-slate-700 shrink-0 whitespace-nowrap">1 {baseUomName}</span>
+            <span className="text-xs font-semibold text-slate-400 shrink-0">=</span>
+            <Input
+              type="number"
+              min={0}
+              className="h-9 w-24 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors shrink-0"
+              value={uomDraft.conversion_ratio}
+              onChange={(e) => setUomDraft(prev => ({ ...prev, conversion_ratio: e.target.value }))}
+              placeholder="1000"
+            />
+            <Select value={uomDraft.uom_id} onValueChange={(val) => setUomDraft(prev => ({ ...prev, uom_id: val }))}>
+              <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors w-44 shrink-0">
+                <SelectValue placeholder="Additional UOM" />
+              </SelectTrigger>
+              <SelectContent>
+                {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Button type="button" size="icon" className="h-8 w-8 shrink-0 bg-emerald-600 hover:bg-emerald-700" onClick={addUomRow}>
+              <Plus className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
       )
     }
     if (key === "stock_group_id") {
@@ -500,7 +683,7 @@ export function SemiFinishedGoodEffectiveDatesModalView({
             <SelectValue placeholder="Select stock group" />
           </SelectTrigger>
           <SelectContent>
-            {stockGroupOptions.map((g: any) => <SelectItem key={g.id} value={String(g.id)}>{g.group_name}</SelectItem>)}
+            {stockGroupOptions.map((g: any) => <SelectItem key={g.id} value={String(g.id)}><GroupNameLabel name={g.group_name} /></SelectItem>)}
           </SelectContent>
         </Select>
       )
@@ -568,7 +751,7 @@ export function SemiFinishedGoodEffectiveDatesModalView({
     }
     if (key === "status") {
       return (
-        <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+        <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
           <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
             <SelectValue placeholder="Select Status" />
           </SelectTrigger>
@@ -603,11 +786,21 @@ export function SemiFinishedGoodEffectiveDatesModalView({
     )
   }
 
+  // Goods use HSN only, Services use SAC only - show just the one that applies in the entry form.
+  const visibleColumnsForSection = (section: SemiFinishedGoodSectionType) => {
+    return DEDICATED_COLUMNS[section].filter((label) => {
+      if (label === "HSN Code") return newVersionForm.type_of_supply !== "Services"
+      if (label === "SAC Code") return newVersionForm.type_of_supply === "Services"
+      return true
+    })
+  }
+
   const SECTION_TABS: { key: SemiFinishedGoodSectionType; label: string; icon: any; activeClass: string }[] = [
     { key: "basic", label: "Basic Details History", icon: Boxes, activeClass: "bg-slate-900" },
     { key: "weight_conversion", label: "Weight Conversion History", icon: Scale, activeClass: "bg-purple-600" },
     { key: "tax_compliance", label: "Tax & Compliance History", icon: Receipt, activeClass: "bg-blue-600" },
     { key: "accounting", label: "Accounting & Settings History", icon: Landmark, activeClass: "bg-emerald-600" },
+    { key: "depots", label: "Opening Stock by Depot History", icon: Warehouse, activeClass: "bg-amber-600" },
   ]
 
   return (
@@ -666,6 +859,7 @@ export function SemiFinishedGoodEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
+            disabled={Boolean(semiFinishedGoodId) && isLocked && !isAdding}
             className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
               isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
             }`}
@@ -683,6 +877,13 @@ export function SemiFinishedGoodEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="semi_finished_goods"
+        recordId={semiFinishedGoodId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-semi-finished-goods"], ["semi-finished-good-history-modal", semiFinishedGoodId], ["semi-finished-good-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -708,10 +909,10 @@ export function SemiFinishedGoodEffectiveDatesModalView({
               />
             </div>
 
-            {DEDICATED_COLUMNS[activeSection].map((label) => (
-              <div key={label} className="space-y-1.5">
+            {visibleColumnsForSection(activeSection).map((label) => (
+              <div key={label} className={`space-y-1.5 ${(label === "Additional UOMs" || label === "Opening Stock by Depot") ? "sm:col-span-2 lg:col-span-3" : ""}`}>
                 <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">
-                  {label}
+                  {displayLabel(label)}
                   {label === "Weight Difference" && (
                     <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-slate-400 bg-slate-100 px-1 py-0.5 rounded border border-slate-200 normal-case tracking-normal">
                       <Lock className="h-2.5 w-2.5" /> Auto
@@ -736,7 +937,7 @@ export function SemiFinishedGoodEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -768,7 +969,7 @@ export function SemiFinishedGoodEffectiveDatesModalView({
                   Applicable From (W.E.F)
                 </th>
                 {DEDICATED_COLUMNS[activeSection].map((label) => (
-                  <th key={label} className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">{label}</th>
+                  <th key={label} className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">{displayLabel(label)}</th>
                 ))}
                 <th className="py-2.5 px-3 text-left whitespace-nowrap border-r border-slate-300 w-36">Updated By</th>
                 <th className="py-2.5 px-3 text-left whitespace-nowrap border-r border-slate-300 w-36">Approved By</th>
@@ -839,6 +1040,7 @@ export function SemiFinishedGoodEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -849,8 +1051,9 @@ export function SemiFinishedGoodEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

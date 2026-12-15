@@ -19,6 +19,7 @@ import { depotApi, returnApi } from "@/lib/api-service"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, FileText, Loader2, Printer, Truck } from "lucide-react"
 import { formatAddressForPrint } from "@/lib/address"
+import { ViewOnlyNotice } from "@/components/view-only-notice"
 
 const COMPANY = "Shree Shyam Oil Extractions"
 const TYPES = ["Customer Return", "Depot Return"]
@@ -210,6 +211,7 @@ export default function ReturnGatePassPage() {
           <Truck className="h-4 w-4 text-blue-600" />
           Issue Gate Pass
         </h3>
+        {isReadOnly && <ViewOnlyNotice />}
         <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-3">
           <div className="space-y-2">
             <Label>Return Type <span className="text-red-500">*</span></Label>

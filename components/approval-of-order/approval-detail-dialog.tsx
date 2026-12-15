@@ -18,6 +18,8 @@ import { useAuth } from "@/hooks/use-auth"
 import { fmtNum, fmtAmount } from "@/lib/table-format"
 import { fmtWeight } from "@/lib/weight-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
+import { ViewOnlyNotice } from "@/components/view-only-notice"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 type ApprovalAction = "approve" | "reject" | "modify"
 
@@ -224,6 +226,11 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
             </div>
           )}
         </DialogHeader>
+        {isReadOnly && (
+          <div className="border-b bg-white px-4 py-2 sm:px-6">
+            <ViewOnlyNotice />
+          </div>
+        )}
 
         {isLoading || !detail ? (
           <div className="flex flex-1 items-center justify-center py-20">
@@ -231,6 +238,7 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
           </div>
         ) : (
           <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+            <StageTimestampBar label="Order Approval" open={open && !isLoading && Boolean(detail)} />
             {/* Order details - collapsible */}
             <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
               <button
@@ -327,7 +335,7 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
                     {items.map((it: any, idx: number) => {
                       const line = tax?.itemLines?.[idx]
                       return (
-                        <tr key={it.orderItem.id} className={`h-11 border-b border-slate-100 even:bg-slate-50/60 hover:bg-primary/5 ${isSelected(idx) ? "" : "opacity-45"}`}>
+                        <tr key={`${it.orderApprovalId ?? "item"}-${it.orderItem.id}-${idx}`} className={`h-11 border-b border-slate-100 even:bg-slate-50/60 hover:bg-primary/5 ${isSelected(idx) ? "" : "opacity-45"}`}>
                           <td className="w-10 pl-4 pr-0">
                             <Checkbox
                               checked={isSelected(idx)}

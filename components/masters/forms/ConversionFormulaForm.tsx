@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Combobox } from "@/components/ui/combobox"
 import { Sigma, Plus, X } from "lucide-react"
 import { useToast } from "@/components/ui/use-toast"
 import { STATUS_OPTIONS } from "../types"
@@ -36,6 +37,25 @@ export function ConversionFormulaForm({
 
   const { toast } = useToast()
 
+  const activeSkuOptions = React.useMemo(
+    () =>
+      (skuOptions || []).filter(
+        (s: any) =>
+          String(s?.status || "").trim().toLowerCase() === "active" &&
+          String(s?.approval_status || "approved").trim().toLowerCase() !== "rejected"
+      ),
+    [skuOptions]
+  )
+  const skuComboOptions = React.useMemo(
+    () =>
+      activeSkuOptions.map((s: any) => ({
+        value: String(s.id),
+        label: s.sku_name,
+        keywords: s.sku_code || "",
+      })),
+    [activeSkuOptions]
+  )
+
   const attemptChange = (fieldName: string, applyChange: () => void) => {
     if (handleConversionFormulaFieldChangeAttempt) {
       handleConversionFormulaFieldChangeAttempt(fieldName, applyChange)
@@ -51,12 +71,10 @@ export function ConversionFormulaForm({
           <Sigma className="h-4.5 w-4.5 text-blue-600" />
           <span>Conversion Formula Details</span>
         </Label>
-        {editingItem?.id && (
-          <ConversionFormulaSectionalHistoryTable
-            conversionFormulaId={editingItem.id}
+        <ConversionFormulaSectionalHistoryTable
+            conversionFormulaId={editingItem?.id}
             onOpenView={handleOpenEffectiveDatesView(() => setConversionFormulaEffectiveDatesOpen?.(true))}
           />
-        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -81,27 +99,56 @@ export function ConversionFormulaForm({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div className="space-y-1.5 min-w-0">
           <Label htmlFor="base_item_id" className="text-xs font-semibold text-slate-800">Base / Parent Item</Label>
-          <Select
-            value={conversionFormulaForm.base_item_id ? String(conversionFormulaForm.base_item_id) : ''}
-            onValueChange={val => attemptChange("Base/Parent Item", () => setConversionFormulaForm((prev: any) => ({...prev, base_item_id: val})))}
-          >
-            <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select base item" /></SelectTrigger>
-            <SelectContent>
-              {skuOptions.map((s: any) => <SelectItem key={s.id} value={String(s.id)}>{s.sku_name}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <Combobox
+            options={skuComboOptions}
+            value={conversionFormulaForm.base_item_id ? String(conversionFormulaForm.base_item_id) : ""}
+            onValueChange={val => {
+              const current = conversionFormulaForm.base_item_id ? String(conversionFormulaForm.base_item_id) : ""
+              if (val === current) return
+              attemptChange("Base/Parent Item", () => setConversionFormulaForm((prev: any) => ({...prev, base_item_id: val})))
+            }}
+            placeholder="Select base item"
+            searchPlaceholder="Search active finished good..."
+            emptyText="No active finished good found."
+          />
         </div>
         <div className="space-y-1.5 min-w-0">
           <Label htmlFor="child_item_id" className="text-xs font-semibold text-slate-800">Child Item</Label>
-          <Select
-            value={conversionFormulaForm.child_item_id ? String(conversionFormulaForm.child_item_id) : ''}
-            onValueChange={val => attemptChange("Child Item", () => setConversionFormulaForm((prev: any) => ({...prev, child_item_id: val})))}
-          >
-            <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select child item" /></SelectTrigger>
-            <SelectContent>
-              {skuOptions.map((s: any) => <SelectItem key={s.id} value={String(s.id)}>{s.sku_name}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <Combobox
+            options={skuComboOptions}
+            value={conversionFormulaForm.child_item_id ? String(conversionFormulaForm.child_item_id) : ""}
+            onValueChange={val => {
+              const current = conversionFormulaForm.child_item_id ? String(conversionFormulaForm.child_item_id) : ""
+              if (val === current) return
+              attemptChange("Child Item", () => setConversionFormulaForm((prev: any) => ({...prev, child_item_id: val})))
+            }}
+            placeholder="Select child item"
+            searchPlaceholder="Search active finished good..."
+            emptyText="No active finished good found."
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="space-y-1.5 min-w-0">
+          <Label htmlFor="tolerance_rate_pre_approval" className="text-xs font-semibold text-slate-800">Tolerance Rate for Pre Approval (%)</Label>
+          <div className="relative">
+            <Input
+              id="tolerance_rate_pre_approval"
+              type="number"
+              min={0}
+              max={100}
+              step="any"
+              className="pr-8 text-xs"
+              placeholder="e.g. 2.5"
+              value={conversionFormulaForm.tolerance_rate_pre_approval ?? ""}
+              onChange={e => {
+                const val = e.target.value
+                attemptChange("Tolerance Rate for Pre Approval", () => setConversionFormulaForm((prev: any) => ({...prev, tolerance_rate_pre_approval: val})))
+              }}
+            />
+            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">%</span>
+          </div>
         </div>
       </div>
 

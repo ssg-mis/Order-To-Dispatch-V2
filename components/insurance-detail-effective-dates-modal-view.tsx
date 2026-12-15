@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import {useState, useMemo, useEffect, useRef} from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -23,6 +24,9 @@ import { Label } from "@/components/ui/label"
 import { MultiCombobox } from "@/components/ui/multi-combobox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { masterHistoryApi, insuranceDetailApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { useToast } from "@/hooks/use-toast"
 
 import { fmtDate, fmtDateTime, fmtHistoryAmount } from "@/lib/table-format"
@@ -180,7 +184,8 @@ export function InsuranceDetailEffectiveDatesModalView({
     return raw
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("insurance_details", "default")
+  const rawItems = (insuranceDetailId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -209,7 +214,7 @@ export function InsuranceDetailEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
@@ -237,7 +242,7 @@ export function InsuranceDetailEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
   // "Linked Customers" only exists on the main form when Owner of Policy is
@@ -246,8 +251,9 @@ export function InsuranceDetailEffectiveDatesModalView({
   // on the record, so it's hidden unless the policy is currently Customer-owned.
   const visibleColumns = DEDICATED_COLUMNS.filter((label) => label !== "Linked Customers" || insuranceDetailForm.owner_type === "Customer")
 
+  const { lockState, isLocked } = useHistoryLockStatus("insurance_details", insuranceDetailId)
+
   const handleSaveNewVersion = async () => {
-    if (!insuranceDetailId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -263,66 +269,71 @@ export function InsuranceDetailEffectiveDatesModalView({
       const logEntries = DEDICATED_COLUMNS.map((label) => {
         const key = FIELD_LABEL_TO_KEY[label]
         if (key === "customer_ids") {
-          return { fieldName: label, oldValue: getLinkedCustomersLabel(insuranceDetailForm[key] || []), newValue: getLinkedCustomersLabel(newVersionForm[key] || []) }
+          return { fieldName: label, oldValue: String(getLinkedCustomersLabel(insuranceDetailForm[key] || [])), newValue: String(getLinkedCustomersLabel(newVersionForm[key] || [])) }
         }
-        return { fieldName: label, oldValue: insuranceDetailForm[key] ?? "—", newValue: newVersionForm[key] || "—" }
+        return { fieldName: label, oldValue: String(insuranceDetailForm[key] ?? "—"), newValue: String(newVersionForm[key] || "—") }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "insurance_details",
-          recordId: insuranceDetailId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      const masterUpdatePayload: Record<string, any> | undefined =
+        Boolean(newVersionForm.wefDate)
+          ? {
+              insurance_company_name: newVersionForm.insurance_company_name,
+              short_name: newVersionForm.short_name,
+              policy_number: newVersionForm.policy_number,
+              valid_from: newVersionForm.valid_from,
+              valid_upto: newVersionForm.valid_upto,
+              type_of_policy: newVersionForm.type_of_policy,
+              sum_insured: newVersionForm.sum_insured,
+              owner_type: newVersionForm.owner_type,
+              status: newVersionForm.status,
+              customer_ids: newVersionForm.owner_type === "Customer" ? newVersionForm.customer_ids : [],
+            }
+          : undefined
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "insurance_details",
+        recordId: insuranceDetailId,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (insuranceDetailId && masterUpdatePayload) {
+          const updated = await insuranceDetailApi.getById(String(insuranceDetailId))
+          if (updated?.success && updated.data && onInsuranceDetailUpdated) {
+            onInsuranceDetailUpdated(updated.data)
+          }
+        }
+        if (!insuranceDetailId && onInsuranceDetailUpdated) {
+          onInsuranceDetailUpdated(computeMergedDraftMasterData("insurance_details", insuranceDetailForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New Insurance Policy version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const payload: Record<string, any> = {
-          insurance_company_name: newVersionForm.insurance_company_name,
-          short_name: newVersionForm.short_name,
-          policy_number: newVersionForm.policy_number,
-          valid_from: newVersionForm.valid_from,
-          valid_upto: newVersionForm.valid_upto,
-          type_of_policy: newVersionForm.type_of_policy,
-          sum_insured: newVersionForm.sum_insured,
-          owner_type: newVersionForm.owner_type,
-          status: newVersionForm.status,
-          customer_ids: newVersionForm.owner_type === "Customer" ? newVersionForm.customer_ids : [],
-        }
-        await insuranceDetailApi.update(insuranceDetailId, payload)
-
-        const updated = await insuranceDetailApi.getById(String(insuranceDetailId))
-        if (updated?.success && updated.data && onInsuranceDetailUpdated) {
-          onInsuranceDetailUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-insurance-details"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New Insurance Policy version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["insurance-detail-history-modal", insuranceDetailId] })
-      await queryClient.invalidateQueries({ queryKey: ["insurance-detail-sectional-history"] })
-      await refetch()
+      if (insuranceDetailId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "insurance_details", insuranceDetailId, [
+        ["master-insurance-details"],
+        ["insurance-detail-history-modal", insuranceDetailId],
+        ["insurance-detail-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "insurance_details", insuranceDetailId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -352,7 +363,7 @@ export function InsuranceDetailEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -360,12 +371,28 @@ export function InsuranceDetailEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["insurance-detail-history-modal", insuranceDetailId] })
-      await queryClient.invalidateQueries({ queryKey: ["insurance-detail-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "insurance_details",
+        recordId: insuranceDetailId,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!insuranceDetailId && onInsuranceDetailUpdated) {
+          onInsuranceDetailUpdated(computeMergedDraftMasterData("insurance_details", insuranceDetailForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (insuranceDetailId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "insurance_details", insuranceDetailId, [
+        ["master-insurance-details"],
+        ["insurance-detail-history-modal", insuranceDetailId],
+        ["insurance-detail-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "insurance_details", insuranceDetailId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
@@ -378,7 +405,7 @@ export function InsuranceDetailEffectiveDatesModalView({
     })
   }
 
-  const filteredCustomers = customerOptions.filter((c: any) => c.customer_name?.toLowerCase().includes(customerSearch.toLowerCase()))
+  const filteredCustomers = customerOptions.filter((c: any) => matchesSearch(c.customer_name, customerSearch.toLowerCase()))
 
   return (
     <div className="w-full min-w-0 max-w-full pb-8 space-y-4 text-slate-800 w-full min-w-0 max-w-full">
@@ -418,6 +445,7 @@ export function InsuranceDetailEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
+            disabled={Boolean(insuranceDetailId) && isLocked && !isAdding}
             className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
               isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
             }`}
@@ -435,6 +463,13 @@ export function InsuranceDetailEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="insurance_details"
+        recordId={insuranceDetailId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-insurance-details"], ["insurance-detail-history-modal", insuranceDetailId], ["insurance-detail-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -549,7 +584,7 @@ export function InsuranceDetailEffectiveDatesModalView({
 
             <div className="space-y-1.5">
               <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Status</Label>
-              <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+              <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
                 <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
                   <SelectValue placeholder="Select Status" />
                 </SelectTrigger>
@@ -591,7 +626,7 @@ export function InsuranceDetailEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -692,6 +727,7 @@ export function InsuranceDetailEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -702,8 +738,9 @@ export function InsuranceDetailEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

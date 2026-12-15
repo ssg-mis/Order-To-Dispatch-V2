@@ -27,6 +27,7 @@ import { WORKFLOW_STAGE_COLUMNS as ALL_COLUMNS } from "@/lib/workflow-columns"
 import { ColumnToggleContent } from "@/components/ui/column-toggle-content"
 import { gateOutApi, orderApi, skuApi } from "@/lib/api-service"
 import { isStaleWriteError } from "@/lib/stale-write"
+import { extractErrorMessage, formatBatchFailureMessage } from "@/lib/error-message"
 import { cn } from "@/lib/utils"
 import { OrderChargesPanel } from "@/components/order-punch/order-charges-panel"
 import { useAuth } from "@/hooks/use-auth"
@@ -47,6 +48,7 @@ import { StageTableHeaderRows, bodyCellClass } from "@/components/stage-table-he
 import { fmtNum, fmtDate, fmtAmount, isAmountCol } from "@/lib/table-format"
 import { fmtWeight } from "@/lib/weight-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 const MAX_COMPRESSED_IMAGE_BYTES = 850 * 1024
 const MAX_COMPRESSED_IMAGE_DIMENSION = 1600
@@ -861,11 +863,11 @@ export default function GateOutPage() {
           if (response.success) {
             successfulSubmissions.push(product);
           } else {
-            failedSubmissions.push({ product, error: response.message });
+            failedSubmissions.push({ product, error: extractErrorMessage(response, "Gate Out failed") });
           }
         } catch (err: any) {
           console.error(`[GATE-OUT] Failed for ID ${product.id}`, err);
-          failedSubmissions.push({ product, error: err.message, code: err?.code });
+          failedSubmissions.push({ product, error: extractErrorMessage(err, "Gate Out failed"), code: err?.code });
         }
       }
 
@@ -898,8 +900,8 @@ export default function GateOutPage() {
 
       if (otherFailures.length > 0) {
         toast({
-          title: "Partial Failure",
-          description: `Failed to process ${otherFailures.length} items.`,
+          title: successfulSubmissions.length > 0 ? "Partial Failure" : "Gate Out Failed",
+          description: formatBatchFailureMessage(otherFailures.length, "item(s)", otherFailures.map((f: any) => f.error)),
           variant: "destructive"
         })
       }
@@ -908,7 +910,7 @@ export default function GateOutPage() {
       console.error("Batch submit error:", error);
       toast({
         title: "Error",
-        description: error.message || "An unexpected error occurred",
+        description: extractErrorMessage(error, "An unexpected error occurred"),
         variant: "destructive",
       })
     } finally {
@@ -1249,6 +1251,7 @@ export default function GateOutPage() {
                 })()}
               </DialogTitle>
             </DialogHeader>
+            <StageTimestampBar label="Gate-Out" />
 
             {selectedGroups.length > 0 && (
               <div className="space-y-4 mt-6 min-w-0">

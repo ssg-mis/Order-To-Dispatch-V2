@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { Card, CardContent } from "@/components/ui/card"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -32,7 +33,8 @@ import { Badge } from "@/components/ui/badge"
 import { Settings2, Loader2, ChevronDown, ChevronUp, Plus, Check, Search, Package, Calculator, Save, Calendar, ChevronLeft, ChevronRight, FileText, ExternalLink, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react"
 import { useState, useEffect, useMemo, useCallback } from "react"
 import { saveWorkflowHistory } from "@/lib/storage-utils"
-import { skuApi, preApprovalApi, skuSellingPriceApi, varCalcApi, orderApi, customerApi, depotApi, conversionFormulaApi } from "@/lib/api-service"
+import { skuApi, preApprovalApi, skuSellingPriceApi, varCalcApi, orderApi, customerApi, depotApi, conversionFormulaApi, preApprovalSettingsApi } from "@/lib/api-service"
+import { extractErrorMessage } from "@/lib/error-message"
 import { isStaleWriteError } from "@/lib/stale-write"
 import { useAuth } from "@/hooks/use-auth"
 import { cn } from "@/lib/utils"
@@ -66,6 +68,7 @@ import {
 import { fmtNum, fmtAmount, isAmountCol } from "@/lib/table-format"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 
 
@@ -89,6 +92,44 @@ function BillingAddressField({ depoName }: { depoName: string }) {
       <p className="text-sm font-bold text-slate-900 leading-tight break-words">{billingAddress || "—"}</p>
     </div>
   )
+}
+
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+
+// Converted Rate +/- the formula's "Tolerance Rate for Pre Approval" (%), both ends rounded to 2 decimals.
+const computeRange = (converted: number, tolerancePct: number | null) => {
+  if (!isFinite(converted) || converted <= 0 || tolerancePct === null || !isFinite(tolerancePct)) return null
+  return {
+    min: round2(converted * (1 - tolerancePct / 100)),
+    max: round2(converted * (1 + tolerancePct / 100)),
+  }
+}
+
+// True when a Final Rate is entered and falls outside the Converted Rate +/- tolerance range.
+const rateOutsideRange = (r?: { rate?: string; rangeMin?: string; rangeMax?: string }) => {
+  if (!r || !r.rangeMin || !r.rangeMax || r.rate === undefined || r.rate === "") return false
+  const rate = parseFloat(r.rate)
+  if (!isFinite(rate)) return false
+  return rate < parseFloat(r.rangeMin) || rate > parseFloat(r.rangeMax)
+}
+
+// The rate a user may actually enter = tolerance range (Converted Rate +/- %) intersected with the
+// landing-cost range (landing cost .. landing cost + margin %). Either may be absent. `conflict` means both
+// exist but do not overlap, so no rate can satisfy both.
+const allowedRateRange = (
+  r?: { rangeMin?: string; rangeMax?: string },
+  dc?: { landingCost: number; margin?: number; noVarCalc?: boolean } | null
+): { min: number; max: number; conflict: boolean } | null => {
+  let min = -Infinity, max = Infinity, any = false
+  if (r?.rangeMin && r?.rangeMax) {
+    min = Math.max(min, parseFloat(r.rangeMin)); max = Math.min(max, parseFloat(r.rangeMax)); any = true
+  }
+  if (dc && !dc.noVarCalc && dc.landingCost > 0) {
+    min = Math.max(min, dc.landingCost); max = Math.min(max, dc.landingCost * (1 + (dc.margin || 0) / 100)); any = true
+  }
+  if (!any) return null
+  min = round2(min); max = round2(max)
+  return { min, max, conflict: min > max + 0.005 }
 }
 
 const forwardEvaluateSteps = (baseRate: number, steps: any[]): number => {
@@ -167,7 +208,7 @@ export default function PreApprovalPage() {
   const [preApprovalData, setPreApprovalData] = useState<any>(null)
   const [latestVarCalc, setLatestVarCalc] = useState<any>(null)
   const [varCalcHistory, setVarCalcHistory] = useState<any[]>([])
-  const [productRates, setProductRates] = useState<{ [key: string]: { skuName: string; approvalQty: string; rate: string; remark: string; productName: string; rateOfMaterial: string; orderQty?: string; ratePerLtr?: string; ratePer15Kg?: string } }>({})
+  const [productRates, setProductRates] = useState<{ [key: string]: { skuName: string; approvalQty: string; rate: string; remark: string; productName: string; rateOfMaterial: string; orderQty?: string; ratePerLtr?: string; ratePer15Kg?: string; convertedRate?: string; convSource?: string; rUsed?: string; tolerancePct?: string; rangeMin?: string; rangeMax?: string } }>({})
   const [selectedRows, setSelectedRows] = useState<string[]>([])
   const [isBulkDialogOpen, setIsBulkDialogOpen] = useState(false)
   const [selectedProductRows, setSelectedProductRows] = useState<string[]>([])
@@ -221,11 +262,11 @@ export default function PreApprovalPage() {
         const skuData = response.data.skuDetails || (Array.isArray(response.data) ? response.data : [])
         setSkuMaster(skuData.map((sku: any) => sku.sku_name))
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to fetch SKUs:", error)
       toast({
         title: "Warning",
-        description: "Failed to load SKU list. Please try refeshing.",
+        description: `Failed to load SKU list: ${extractErrorMessage(error, "Please try refreshing.")}`,
         variant: "destructive",
       })
     }
@@ -258,14 +299,99 @@ export default function PreApprovalPage() {
       .sort((a, b) => normalize(b.packing_material).length - normalize(a.packing_material).length)[0] || null;
   };
 
-  // Normalize oil type string to canonical form ("Palm Oil", "Soya Oil", "Rice Oil")
+  // Normalize oil type string to canonical form ("Palm Oil", "Soya Oil", "Rice Oil", "General")
   const normalizeOilType = (oilType: string): string => {
-    const s = (oilType || "").toLowerCase();
+    const s = (oilType || "").toLowerCase().trim();
     if (s.includes("palm") || s.includes("p.o")) return "Palm Oil";
     if (s.includes("soya") || s.includes("sbo") || s.includes("s.o")) return "Soya Oil";
     if (s.includes("rice") || s.includes("rbo") || s.includes("r.o")) return "Rice Oil";
     if (s.includes("sunflower")) return "Sunflower Oil";
-    return oilType.trim(); // Return as-is but trimmed
+    if (s === "general") return "General";
+    return oilType.trim();
+  };
+
+  // Detect a specific oil type purely from SKU name keywords (returns null for General/Lite SKUs).
+  const detectOilFromText = (text: string): string | null => {
+    const s = (text || "").toLowerCase();
+    if (s.includes("palm") || s.includes("p.o.")) return "Palm Oil";
+    if (s.includes("soya") || s.includes("sbo") || s.includes("s.o.")) return "Soya Oil";
+    if (s.includes("rice") || s.includes("rbo") || s.includes("r.o.")) return "Rice Oil";
+    if (s.includes("sunflower") || s.includes("sun")) return "Sunflower Oil";
+    return null;
+  };
+
+  const getItemAvailableQty = (p: any): number => {
+    const rem = parseFloat(p?.remaining_dispatch_qty || p?.remainingDispatchQty || "0") || 0;
+    const oq = parseFloat(p?.order_quantity || p?.orderQty || "0") || 0;
+    return rem > 0 ? Math.min(rem, oq) : oq;
+  };
+
+  // Budget group belongs to the order line's oilType (e.g. "General", "Rice Oil"),
+  // never the replacement SKU name chosen in Select SKU.
+  const getBudgetOilLabel = (p: any): string =>
+    normalizeOilType(p?.oilType || p?.productName || "");
+
+  const getOrderQtyForOilType = (products: any[], oilType: string): number => {
+    const target = normalizeOilType(oilType);
+    if (!target) return 0;
+    return (products || [])
+      .filter((p: any) => !p._isNew && normalizeOilType(p.oilType || p.productName || "") === target)
+      .reduce((sum: number, p: any) => sum + getItemAvailableQty(p), 0);
+  };
+
+  // Select SKU lists the CHILD items configured in Conversion Formula Master for the row's parent (Product Info).
+  // Falls back to the oil-type list only when that parent has no formula.
+  const activeFormulaList = (): any[] => (Array.isArray(skuRates) ? skuRates : ((skuRates as any)?.conversion_formulas || []))
+    .filter((f: any) => (f.status ?? "Active") === "Active" && (f.approval_status ?? "approved") === "approved")
+  const isParentOf = (f: any, product: any) =>
+    String(f.base_sku_name || "").trim().toLowerCase() === String(product?.productName || "").trim().toLowerCase()
+  // Select SKU lists the parent's Conversion Formula children first, followed by the other SKUs of the oil type.
+  // A child WITHOUT a formula is allowed - its Converted Rate then comes from SKU Pricing.
+  const fetchSkuOptionsForProduct = async (product: any, search: string) => {
+    const base = await fetchSkuOptionsForOil(product?.oilType || product?.productName || "", search);
+    if (product?._isNew || !String(product?.productName || "").trim()) return base;
+    let formulas: any[] = activeFormulaList();
+    if (formulas.length === 0) {
+      const fr: any = await conversionFormulaApi.getAll({ all: "true" });
+      const all: any[] = Array.isArray(fr?.data) ? fr.data : (fr?.data?.conversion_formulas || []);
+      formulas = all.filter((f: any) => (f.status ?? "Active") === "Active" && (f.approval_status ?? "approved") === "approved");
+    }
+    const q = (search || "").trim().toLowerCase();
+    const childNames = Array.from(new Set(
+      formulas.filter((f: any) => isParentOf(f, product) && f.child_sku_name).map((f: any) => String(f.child_sku_name))
+    )).filter((n) => !q || n.toLowerCase().includes(q));
+    const seen = new Set(childNames);
+    return {
+      options: [
+        ...childNames.map((n) => ({ value: n, label: n })),
+        ...base.options.filter((o: any) => !seen.has(o.value)),
+      ],
+      hasMore: base.hasMore,
+    };
+  };
+
+  const fetchSkuOptionsForOil = async (oilType: string, search: string) => {
+    const res = await skuApi.getAll({ search, all: "true" });
+    const rawList: any[] = res?.data?.skuDetails || (Array.isArray(res?.data) ? res.data : []);
+    const activeList = rawList.filter(
+      (sku: any) => (sku.status ?? "Active") === "Active" && sku.approval_status !== "rejected"
+    );
+    const productOilType = (oilType || "").toLowerCase().trim();
+    const isGeneralOrUnfiltered = !productOilType || productOilType === "general" || productOilType === "unknown";
+    const filtered = isGeneralOrUnfiltered
+      ? activeList
+      : activeList.filter((sku: any) => {
+          const skuLower = (sku.sku_name || "").toLowerCase();
+          if (productOilType.includes("palm")) return skuLower.includes("palm") || skuLower.includes("p.o.");
+          if (productOilType.includes("rice") || productOilType.includes("rbo")) return skuLower.includes("rbo") || skuLower.includes("rice") || skuLower.includes("r.o.");
+          if (productOilType.includes("soya") || productOilType.includes("sbo")) return skuLower.includes("sbo") || skuLower.includes("soya") || skuLower.includes("s.o.");
+          if (productOilType.includes("sunflower")) return skuLower.includes("sun");
+          return true;
+        });
+    return {
+      options: filtered.map((sku: any) => ({ value: sku.sku_name, label: sku.sku_name })),
+      hasMore: false,
+    };
   };
 
   /**
@@ -353,7 +479,15 @@ export default function PreApprovalPage() {
     const pricing = findPricingForSku(skuName);
     if (!pricing) return null;
 
-    const varCalcMatch = findVarCalcForOilAndDate(oilType, doDate);
+    // For General lines, infer oil type from the selected SKU if it specifies one;
+    // General/Lite SKUs have no var_calc row so skip landing cost clamping cleanly.
+    const normOil = normalizeOilType(oilType);
+    const effectiveOil = normOil && normOil.toLowerCase() !== "general"
+      ? normOil
+      : (detectOilFromText(skuName) || "");
+    if (!effectiveOil) return null;
+
+    const varCalcMatch = findVarCalcForOilAndDate(effectiveOil, doDate);
     if (!varCalcMatch) {
       return {
         landingCost: 0,
@@ -422,7 +556,8 @@ export default function PreApprovalPage() {
       return {
         sku: item.child_sku_name || item.child_item_id, // Fallback to ID if name is missing
         formula: "Computed via Steps",
-        calculatedRate: calculatedRate.toString()
+        calculatedRate: round2(calculatedRate).toString(),
+        tolerancePct: item.tolerance_rate_pre_approval != null && item.tolerance_rate_pre_approval !== "" ? String(Number(item.tolerance_rate_pre_approval)) : null,
       }
     })
   }
@@ -485,11 +620,11 @@ export default function PreApprovalPage() {
           setActiveOilTab(oilTypes[0])
         }
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to fetch SKU rates:", error)
       toast({
         title: "Error",
-        description: "Failed to load SKU rates",
+        description: `Failed to load SKU rates: ${extractErrorMessage(error)}`,
         variant: "destructive"
       })
     } finally {
@@ -768,10 +903,36 @@ export default function PreApprovalPage() {
         const enteredRate = parseFloat(rateData?.rate) || 0;
         const isStockTransfer = (product?.order_category || product?._orderData?.orderCategory || "").toUpperCase() === "STOCK TRANSFER";
 
-        if (!rateData?.rate && !isStockTransfer) {
+        if ((!rateData?.rate || parseFloat(rateData.rate) <= 0) && !isStockTransfer) {
           toast({
             title: "Rate Required",
             description: `Please enter a Final Rate for all selected products.`,
+            variant: "destructive"
+          });
+          setIsApproving(false);
+          return;
+        }
+
+        // Tolerance range and landing-cost range must overlap, otherwise no rate can satisfy both.
+        {
+          const dcForConflict = computeDynamicLandingCost(rateData?.skuName, product.oilType || product.productName || "", item._product?._orderData?.soDate || item._product?.soDate || "");
+          const allowed = allowedRateRange(rateData, dcForConflict);
+          if (allowed?.conflict) {
+            toast({
+              title: "Rate Ranges Do Not Overlap",
+              description: `For ${rateData?.skuName || "the selected product"}, the tolerance range (₹${rateData?.rangeMin} – ₹${rateData?.rangeMax}) and the landing cost range do not overlap. Check the Conversion Formula tolerance or the Variable Parameters.`,
+              variant: "destructive"
+            });
+            setIsApproving(false);
+            return;
+          }
+        }
+
+        // Final Rate must stay within the Converted Rate +/- tolerance range.
+        if (rateOutsideRange(rateData)) {
+          toast({
+            title: "Final Rate Out of Range",
+            description: `Final rate for ${rateData?.skuName || "the selected product"} must be between ₹${rateData?.rangeMin} and ₹${rateData?.rangeMax}.`,
             variant: "destructive"
           });
           setIsApproving(false);
@@ -839,7 +1000,7 @@ export default function PreApprovalPage() {
       const newSkuBudgetMap: Record<string, number> = {};
       itemsToApprove.forEach(item => {
         const p = item._product;
-        const cat = normalizeType(p.oilType || productRates[item._rowKey]?.productName || "");
+        const cat = normalizeType(getBudgetOilLabel(p));
         const key = `${p._baseDo}_${cat}`;
         if (p._isNew) {
           // New SKU: entire qty comes from existing orders' budget
@@ -847,7 +1008,7 @@ export default function PreApprovalPage() {
         } else {
           // Existing order: only the excess beyond its own qty needs cascading
           const approvalQty = parseFloat(productRates[item._rowKey]?.approvalQty || "0") || 0;
-          const _ownR = parseFloat(p.remaining_dispatch_qty || p.remainingDispatchQty || "0") || 0; const _ownQ = parseFloat(p.order_quantity || p.orderQty || "0") || 0; const ownQty = _ownR > 0 ? Math.min(_ownR, _ownQ) : _ownQ;
+          const ownQty = getItemAvailableQty(p);
           const excess = Math.max(0, approvalQty - ownQty);
           if (excess > 0) {
             newSkuBudgetMap[key] = (newSkuBudgetMap[key] || 0) + excess;
@@ -864,15 +1025,15 @@ export default function PreApprovalPage() {
       // Count budget from every existing order in scope (selected or not)
       allProductsFromSelectedOrders.forEach((p: any) => {
         if (p._isNew) return;
-        const cat = normalizeType(p.oilType || p.productName || "");
+        const cat = normalizeType(getBudgetOilLabel(p));
         const key = `${p._baseDo}_${cat}`;
         if (!submissionBudgetCheck[key]) submissionBudgetCheck[key] = { budget: 0, approved: 0 };
-        { const _br = parseFloat(p.remaining_dispatch_qty || p.remainingDispatchQty || "0") || 0; const _bq = parseFloat(p.order_quantity || p.orderQty || "0") || 0; submissionBudgetCheck[key].budget += _br > 0 ? Math.min(_br, _bq) : _bq; }
+        submissionBudgetCheck[key].budget += getItemAvailableQty(p);
       });
       // Count total approval being requested now
       for (const item of itemsToApprove) {
         const p = item._product;
-        const cat = normalizeType(p.oilType || productRates[item._rowKey]?.productName || "");
+        const cat = normalizeType(getBudgetOilLabel(p));
         const key = `${p._baseDo}_${cat}`;
         if (!submissionBudgetCheck[key]) submissionBudgetCheck[key] = { budget: 0, approved: 0 };
         submissionBudgetCheck[key].approved += parseFloat(productRates[item._rowKey]?.approvalQty || "0") || 0;
@@ -896,12 +1057,14 @@ export default function PreApprovalPage() {
       // skus table) - NOT skuDetailsApi (/api/v1/sku-details), which still reads
       // production RDS and returns ids that don't exist in the local v2 mirror,
       // so using it here would violate order_items' FK to skus.
-      const resolveSkuId = async (skuName?: string): Promise<number | undefined> => {
+      const resolveSku = async (skuName?: string): Promise<any | undefined> => {
         if (!skuName) return undefined;
-        const res = await skuApi.getAll({ search: skuName, limit: 5 });
+        const res = await skuApi.getAll({ search: skuName, all: "true" });
         const list = res?.data?.skuDetails || [];
-        const match = list.find((s: any) => (s.sku_name || '').toLowerCase() === skuName.toLowerCase());
-        return match?.id;
+        return (
+          list.find((s: any) => (s.sku_name || '').toLowerCase() === skuName.toLowerCase() && (s.status ?? "Active") === "Active") ||
+          list.find((s: any) => (s.sku_name || '').toLowerCase() === skuName.toLowerCase())
+        );
       };
 
       // New SKU lines: inserted onto the EXISTING order (v2 supports multiple line
@@ -913,9 +1076,15 @@ export default function PreApprovalPage() {
       for (const item of itemsToApprove.filter((i: any) => i._product._isNew)) {
         const product = item._product
         const rateData: any = productRates[item._rowKey]
-        const skuName = rateData?.skuName || rateData?.productName;
+        const skuName = rateData?.skuName;
+        if (!skuName) {
+          toast({ title: "SKU Required", description: `Please select a SKU for every checked row.`, variant: "destructive" });
+          setIsApproving(false);
+          return;
+        }
         const orderId = product._orderData?._products?.[0]?.order_id;
-        const skuId = await resolveSkuId(skuName);
+        const resolvedSku = await resolveSku(skuName);
+        const skuId = resolvedSku?.id;
 
         if (!orderId) {
           toast({ title: "Missing Order", description: `Could not determine which order to add "${skuName}" to.`, variant: "destructive" });
@@ -931,7 +1100,7 @@ export default function PreApprovalPage() {
         newItemPayloads.push({
           orderId,
           skuId,
-          uom: product.uom,
+          uom: resolvedSku?.main_uom || product.uom,
           oilType: product.oilType || "",
           orderQuantity: parseFloat(rateData?.approvalQty || "0"),
           rateOfMaterial: rateData?.rate ? parseFloat(rateData.rate) : parseFloat(rateData?.rateOfMaterial || "0"),
@@ -951,7 +1120,8 @@ export default function PreApprovalPage() {
         // actually differs from what's already on this line.
         const currentSkuName = product.sku_name || product.productName;
         const newSkuName = rateData?.skuName;
-        const skuId = (newSkuName && newSkuName !== currentSkuName) ? await resolveSkuId(newSkuName) : undefined;
+        const resolvedSku = (newSkuName && newSkuName !== currentSkuName) ? await resolveSku(newSkuName) : undefined;
+        const skuId = resolvedSku?.id;
 
         approvalPayloads.push({
           id: product.id,
@@ -968,9 +1138,9 @@ export default function PreApprovalPage() {
       const cascadeBudgetByKey: Record<string, { base_do: string; oil_type: string; qty: number }> = {};
       for (const item of itemsToApprove) {
         const p = item._product;
-        const cat = normalizeType(p.oilType || productRates[item._rowKey]?.productName || "");
+        const cat = normalizeType(getBudgetOilLabel(p));
         const key = `${p._baseDo}_${cat}`;
-        const rawOilType = p.oilType || productRates[item._rowKey]?.productName || "";
+        const rawOilType = p.oilType || p.productName || "";
         let budgetQty = 0;
         if (p._isNew) {
           budgetQty = parseFloat(productRates[item._rowKey]?.approvalQty || "0") || 0;
@@ -1039,6 +1209,25 @@ export default function PreApprovalPage() {
   }
 
   const handleSkuSelection = async (sku: string, rowKey: string, product: any, orderContext: any) => {
+    if (!sku) {
+      setProductRates(prev => ({
+        ...prev,
+        [rowKey]: {
+          ...prev[rowKey],
+          skuName: "",
+          productName: product.oilType || product.productName || "",
+          rateOfMaterial: "0",
+          rate: "",
+        }
+      }));
+      setRateValidationErrors(prev => {
+        const next = { ...prev };
+        delete next[rowKey];
+        return next;
+      });
+      return;
+    }
+
     // Normalize SKU for better matching
     const normalizeSku = (skuName: string) => {
       let n = (skuName || "").toUpperCase();
@@ -1214,15 +1403,74 @@ export default function PreApprovalPage() {
       rateValue = calculatedRateResult.calculatedRate;
     } else {
       console.log("✗ No calculated rate found, fetching from database...");
-      // Fallback: fetch stored rate from database using central api-service
-      try {
-        const response = await skuApi.getRateByName(skuForRate);
-        rateValue = response.success && (response.rate !== undefined ? response.rate : response.data?.rate)
-          ? (response.rate !== undefined ? response.rate : response.data?.rate).toString()
-          : "";
-      } catch (error) {
-        console.error("Failed to fetch rate for SKU:", error);
+      // Fallback: fetch stored rate from database using central api-service.
+      // 404 simply means this SKU has no preset rate in sku_rate; user can enter Final Rate manually.
+      const candidates = skuForRate && skuForRate !== sku ? [skuForRate, sku] : [sku];
+      for (const candidate of candidates) {
+        try {
+          const response = await skuApi.getRateByName(candidate);
+          const foundRate = response.success
+            ? (response.rate !== undefined ? response.rate : response.data?.rate)
+            : undefined;
+          if (foundRate !== undefined && foundRate !== null && foundRate !== "") {
+            rateValue = foundRate.toString();
+            break;
+          }
+        } catch (err: any) {
+          console.warn(`No preset DB rate found for SKU "${candidate}":`, err?.message || err);
+        }
       }
+    }
+
+    // Parent (Product Info) rate -> child (Select SKU) via the Conversion Formula Master entry for that pair.
+    // Converted Rate = formula(parent rate); Range = Converted Rate +/- that formula's tolerance %.
+    let directInfo: { converted: number; tolerance: number | null; source: "formula" | "sku_pricing"; R?: number } | null = null;
+    try {
+      const parentName = String(product?.productName || "").trim().toLowerCase();
+      const parentRate = parseFloat(String(product?.rateOfMaterial ?? "").replace(/[₹,]/g, ""));
+      if (parentName && isFinite(parentRate) && parentRate > 0) {
+        let formulas: any[] = Array.isArray(skuRates) ? skuRates : ((skuRates as any)?.conversion_formulas || []);
+        if (formulas.length === 0) {
+          const fr: any = await conversionFormulaApi.getAll({ all: "true" });
+          formulas = Array.isArray(fr?.data) ? fr.data : (fr?.data?.conversion_formulas || []);
+        }
+        const childName = String(sku || "").trim().toLowerCase();
+        const f = formulas.find((x: any) =>
+          String(x.base_sku_name || "").trim().toLowerCase() === parentName &&
+          String(x.child_sku_name || "").trim().toLowerCase() === childName
+        );
+        if (f) {
+          directInfo = {
+            converted: round2(forwardEvaluateSteps(parentRate, f.steps || [])),
+            tolerance: f.tolerance_rate_pre_approval != null && f.tolerance_rate_pre_approval !== "" ? Number(f.tolerance_rate_pre_approval) : null,
+            source: "formula",
+          };
+          rateValue = directInfo.converted.toFixed(2);
+        } else {
+          // No Conversion Formula for this parent -> child pair: use SKU Pricing's VAR formula
+          //   landing = (R / 1000) * net_oil_in_gm + packing_cost
+          // 1) solve R from the parent's order rate, 2) evaluate the child's landing cost with that R.
+          const parentPricing = findPricingForSku(String(product?.productName || ""));
+          const childPricing = findPricingForSku(sku);
+          const netP = parseFloat(parentPricing?.net_oil_in_gm), packP = parseFloat(parentPricing?.packing_cost) || 0;
+          const netC = parseFloat(childPricing?.net_oil_in_gm), packC = parseFloat(childPricing?.packing_cost) || 0;
+          if (parentPricing && childPricing && netP > 0 && netC > 0) {
+            const R = ((parentRate - packP) * 1000) / netP;
+            if (R > 0) {
+              let defaultTol: number | null = null;
+              try {
+                const sres: any = await preApprovalSettingsApi.get();
+                const dv = sres?.data?.default_tolerance_rate;
+                defaultTol = dv !== null && dv !== undefined && dv !== "" ? Number(dv) : null;
+              } catch { /* no default tolerance -> no Range */ }
+              directInfo = { converted: round2((R / 1000) * netC + packC), tolerance: defaultTol, source: "sku_pricing", R };
+              rateValue = directInfo.converted.toFixed(2);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("Direct parent->child conversion failed:", err);
     }
 
     const finalRatePerLtr = extractedRatePerLtr || parseFloat(product.rate_per_ltr || product.ratePerLtr || "0");
@@ -1232,15 +1480,37 @@ export default function PreApprovalPage() {
       [rowKey]: {
         ...prev[rowKey],
         skuName: sku,
-        productName: sku,
-        rateOfMaterial: rateValue,
+        productName: product.oilType || sku,
+        // Rate (Mat.) stays the parent's own rate; only the Final Rate is pre-filled with the converted value.
+        rateOfMaterial: (!product._isNew && product.rateOfMaterial != null && product.rateOfMaterial !== "") ? String(product.rateOfMaterial) : rateValue,
         rate: rateValue,
-        ratePerLtr: finalRatePerLtr.toString()
+        ratePerLtr: finalRatePerLtr.toString(),
+        ...(() => {
+          // Converted Rate / Range only exist when the rate came from a conversion formula.
+          const conv = directInfo ? directInfo.converted : (calculatedRateResult ? parseFloat(calculatedRateResult.calculatedRate) : NaN)
+          const tol = directInfo ? directInfo.tolerance : (calculatedRateResult?.tolerancePct != null ? parseFloat(calculatedRateResult.tolerancePct) : null)
+          const range = computeRange(conv, tol)
+          return {
+            convertedRate: isFinite(conv) ? conv.toFixed(2) : "",
+            convSource: directInfo ? directInfo.source : "",
+            rUsed: directInfo?.R !== undefined ? directInfo.R.toFixed(2) : "",
+            tolerancePct: tol !== null ? String(tol) : "",
+            rangeMin: range ? range.min.toFixed(2) : "",
+            rangeMax: range ? range.max.toFixed(2) : "",
+          }
+        })()
       }
     }));
 
-    // Update the product object's oilType in state if detected
-    if (detectedOilType && product._isNew) {
+    setRateValidationErrors(prev => {
+      const next = { ...prev };
+      delete next[rowKey];
+      return next;
+    });
+
+    // Only infer oilType for a newly added row if none is chosen yet;
+    // never overwrite an existing Product Info selection (such as "General").
+    if (detectedOilType && product._isNew && !product.oilType) {
       const baseDo = product._baseDo;
       setDialogNewProducts(prev => ({
         ...prev,
@@ -1527,7 +1797,7 @@ export default function PreApprovalPage() {
       if (orderTypeSel !== "ALL" && b.orderType !== orderTypeSel) return false
       if (quickSearch.trim()) {
         const q = quickSearch.toLowerCase().trim()
-        const hit = [b.orderNo, b.customerName, b.oilType, b.brokerName].some((v) => v && String(v).toLowerCase().includes(q))
+        const hit = [b.orderNo, b.customerName, b.oilType, b.brokerName].some((v) => v && matchesSearch(String(v), q))
         if (!hit) return false
       }
       return true
@@ -1570,8 +1840,11 @@ export default function PreApprovalPage() {
     setSelectedProductRows(prev => {
       const isCurrentlySelected = prev.includes(key)
 
-      // If selecting a product and it's not already in productRates, initialize it
-      if (!isCurrentlySelected && product && !productRates[key]) {
+      if (isCurrentlySelected) {
+        setQtyValidationErrors(errs => { const n = { ...errs }; delete n[key]; return n })
+        setRateValidationErrors(errs => { const n = { ...errs }; delete n[key]; return n })
+        setQtyInfoNotices(info => { const n = { ...info }; delete n[key]; return n })
+      } else if (product && !productRates[key]) {
         setProductRates(prevRates => ({
           ...prevRates,
           [key]: {
@@ -1588,6 +1861,34 @@ export default function PreApprovalPage() {
 
       return isCurrentlySelected ? prev.filter(k => k !== key) : [...prev, key]
     })
+  }
+
+  const handleNewProductOilChange = (baseDo: string, product: any, value: string, orderDetails: any) => {
+    const rowKey = product._rowKey
+    setDialogNewProducts(prev => ({
+      ...prev,
+      [baseDo]: (prev[baseDo] || []).map(p =>
+        p._pid === product._pid ? { ...p, oilType: value } : p
+      )
+    }))
+    setProductRates(prev => ({
+      ...prev,
+      [rowKey]: {
+        ...prev[rowKey],
+        productName: value,
+        skuName: "",
+        rateOfMaterial: "0",
+        rate: "",
+      }
+    }))
+    setRateValidationErrors(prev => { const n = { ...prev }; delete n[rowKey]; return n })
+    const existingAppr = productRates[rowKey]?.approvalQty || ""
+    if (existingAppr) {
+      handleApprovalQtyChange(existingAppr, rowKey, { ...product, oilType: value }, orderDetails, baseDo)
+    } else {
+      setQtyValidationErrors(prev => { const n = { ...prev }; delete n[rowKey]; return n })
+      setQtyInfoNotices(prev => { const n = { ...prev }; delete n[rowKey]; return n })
+    }
   }
 
   const selectedItems = displayRows.filter(r => selectedRows.includes(r._rowKey))
@@ -1661,8 +1962,7 @@ export default function PreApprovalPage() {
   const handleApprovalQtyChange = (value: string, rowKey: string, product: any, orderDetails: any, baseDo: string) => {
     const allProducts = [...orderDetails._products, ...(dialogNewProducts[baseDo] || [])]
 
-    const oilOf = (p: any) =>
-      normalizeOilType(p?.oilType || p?.productName || productRates[p?._rowKey]?.productName || "")
+    const oilOf = (p: any) => getBudgetOilLabel(p)
     const currentOil = oilOf(product)
     const oilLabel = currentOil || "order"
 
@@ -1769,6 +2069,30 @@ export default function PreApprovalPage() {
   // Back-compat alias (mobile card layout calls this name).
   const handleMobileApprovalQtyChange = handleApprovalQtyChange
 
+  // On leaving the Final Rate field: snap an out-of-range value to the nearest allowed end, or flag a
+  // tolerance / landing-cost range conflict (and leave the value alone).
+  const handleFinalRateBlur = (value: string, rowKey: string, product: any, orderDetails: any) => {
+    if (value === "" || !isFinite(parseFloat(value))) return
+    const dc = computeDynamicLandingCost(productRates[rowKey]?.skuName, product.oilType || product.productName || "", orderDetails.soDate || "")
+    const allowed = allowedRateRange(productRates[rowKey], dc)
+    if (!allowed) return
+    if (allowed.conflict) {
+      setRateValidationErrors({
+        ...rateValidationErrors,
+        [rowKey]: `Tolerance range (₹${productRates[rowKey]?.rangeMin}–₹${productRates[rowKey]?.rangeMax}) and landing cost range do not overlap. Check the Conversion Formula tolerance or Variable Parameters.`,
+      })
+      return
+    }
+    const entered = parseFloat(value)
+    if (entered < allowed.min || entered > allowed.max) {
+      const snapped = Math.max(allowed.min, Math.min(entered, allowed.max))
+      setProductRates({ ...productRates, [rowKey]: { ...productRates[rowKey], rate: snapped.toFixed(2) } })
+    }
+    const next = { ...rateValidationErrors }
+    delete next[rowKey]
+    setRateValidationErrors(next)
+  }
+
   const handleMobileFinalRateChange = (newValue: string, rowKey: string, product: any, orderDetails: any) => {
     const enteredRate = parseFloat(newValue) || 0
     const productOilType = product.oilType || product.productName || ""
@@ -1847,14 +2171,16 @@ export default function PreApprovalPage() {
                 Process Selected ({selectedRows.length})
               </Button>
             </DialogTrigger>
-              <DialogContent className="w-[calc(100vw-0.75rem)] max-w-[calc(100vw-0.75rem)] sm:max-w-4xl lg:max-w-6xl xl:max-w-7xl max-h-[95vh] overflow-x-hidden overflow-y-auto p-2 sm:p-6 [overflow-wrap:anywhere]">
-                <DialogHeader className="min-w-0 border-b pb-4 px-1 sm:px-0">
+              <DialogContent className="flex flex-col w-[calc(100vw-1rem)] sm:w-[95vw] sm:!max-w-[95vw] max-w-[calc(100vw-1rem)] max-h-[95vh] overflow-hidden p-0 gap-0 [overflow-wrap:anywhere]">
+                <DialogHeader className="min-w-0 border-b px-4 sm:px-6 py-4 pr-12 shrink-0 bg-white">
                   <DialogTitle className="text-lg sm:text-xl font-bold text-slate-900 leading-tight break-words">Complete Pre-Approval ({allProductsFromSelectedOrders.length} Products)</DialogTitle>
-                  <DialogDescription className="text-slate-500 mt-1.5">Select and edit products to approve. Only checked products will be processed.</DialogDescription>
+                  <DialogDescription className="text-slate-500 mt-1">Select and edit products to approve. Only checked products will be processed.</DialogDescription>
                 </DialogHeader>
+                <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 space-y-6">
+                <StageTimestampBar label="Pre-Approval" />
 
                 {/* Interleaved Order Details and Product Tables Section */}
-                <div className="space-y-6 sm:space-y-12 mb-6 sm:mb-8 min-w-0">
+                <div className="space-y-6 sm:space-y-10 min-w-0">
                   {selectedItems.map((customerGrp) => (
                     <div key={customerGrp._rowKey} className="space-y-4 sm:space-y-6 min-w-0">
                       <h2 className="text-base sm:text-xl font-black text-blue-900 border-b-4 border-blue-100 pb-2 mt-4 uppercase tracking-tight flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -2005,7 +2331,7 @@ export default function PreApprovalPage() {
                             {orderDetails.oilWiseRates && Object.keys(orderDetails.oilWiseRates).length > 0 && (
                               <div className="px-3 sm:px-5 mb-2 min-w-0">
                                 <div className="border border-blue-100 rounded-2xl overflow-hidden shadow-sm bg-blue-50/30">
-                                  <div className="hidden sm:block">
+                                  <div className="hidden sm:block overflow-x-auto">
                                     <Table>
                                       <TableHeader className="bg-slate-50 border-b">
                                         <TableRow>
@@ -2101,14 +2427,14 @@ export default function PreApprovalPage() {
                                             <TableCell colSpan={2} className="px-4 py-2"></TableCell>
                                           </TableRow>
                                           <TableRow>
-                                            <TableHead className="w-12 px-4">Select</TableHead>
-                                            <TableHead className="px-4">Product Info</TableHead>
-                                            <TableHead className="px-4 text-right">Order Qty</TableHead>
-                                            <TableHead className="px-4">Select SKU</TableHead>
-                                            <TableHead className="px-4 text-right">Rate (Mat.) (₹)</TableHead>
-                                            <TableHead className="px-4 text-right">Appr. Qty</TableHead>
-                                            <TableHead className="min-w-[140px] px-4 text-right">Final Rate (₹)</TableHead>
-                                            <TableHead className="px-4">Remarks</TableHead>
+                                            <TableHead className="w-12 px-3 text-center">Select</TableHead>
+                                            <TableHead className="min-w-[165px] px-3">Product Info</TableHead>
+                                            <TableHead className="w-[105px] px-3 text-right">Order Qty</TableHead>
+                                            <TableHead className="min-w-[230px] px-3">Select SKU</TableHead>
+                                            <TableHead className="min-w-[125px] px-3 text-right">Rate (Mat.) (₹)</TableHead>
+                                            <TableHead className="min-w-[125px] px-3 text-right">Appr. Qty</TableHead>
+                                            <TableHead className="min-w-[145px] px-3 text-right">Final Rate (₹)</TableHead>
+                                            <TableHead className="min-w-[210px] px-3">Remarks</TableHead>
                                           </TableRow>
                                         </TableHeader>
                                         <TableBody>
@@ -2122,7 +2448,8 @@ export default function PreApprovalPage() {
 
                                             // Use remaining_dispatch_qty capped at order_quantity to guard against stale remaining > order_qty
                                             const calculatedOrderQty = remainingDispatchQty > 0 ? Math.min(remainingDispatchQty, orderQty) : orderQty;
-                                            const maxQty = isNew ? (parseFloat(productRates[rowKey]?.orderQty || "0") || 0) : calculatedOrderQty;
+                                            const autoOilOrderQty = isNew ? getOrderQtyForOilType(orderDetails._products, product.oilType || "") : 0;
+                                            const maxQty = isNew ? autoOilOrderQty : calculatedOrderQty;
 
                                             return (
                                               <TableRow
@@ -2133,42 +2460,28 @@ export default function PreApprovalPage() {
                                                   hasError ? "bg-red-50" : ""
                                                 )}
                                               >
-                                                <TableCell className="px-4 py-3">
-                                                  <Checkbox
-                                                    checked={isSelected}
-                                                    onCheckedChange={() => toggleSelectProductRow(rowKey, product)}
-                                                  />
+                                                <TableCell className="px-3 py-3 text-center align-top">
+                                                  <div className="h-9 flex items-center justify-center">
+                                                    <Checkbox
+                                                      checked={isSelected}
+                                                      onCheckedChange={() => toggleSelectProductRow(rowKey, product)}
+                                                    />
+                                                  </div>
                                                 </TableCell>
-                                                <TableCell className="px-4 py-3">
+                                                <TableCell className="px-3 py-3 align-top">
                                                   <div className="flex flex-col">
                                                     {!isNew ? (
-                                                      <>
-                                                        <span className="text-xs font-black text-slate-900 leading-none mb-1">{product.productName || product.oilType || "—"}</span>
+                                                      <div className="min-h-9 flex flex-col justify-center">
+                                                        <span className="text-xs font-black text-slate-900 leading-tight mb-0.5">{product.productName || product.oilType || "—"}</span>
                                                         <span className="text-[10px] text-slate-400 font-bold uppercase tracking-tight">{product._originalOrderId}</span>
-                                                      </>
+                                                      </div>
                                                     ) : (
                                                       <div className="flex flex-col gap-1">
                                                         <Select
                                                           value={product.oilType || ""}
-                                                          onValueChange={(value) => {
-                                                            setDialogNewProducts(prev => ({
-                                                              ...prev,
-                                                              [baseDo]: prev[baseDo].map(p =>
-                                                                p._pid === product._pid ? { ...p, oilType: value } : p
-                                                              )
-                                                            }));
-
-                                                            // Clear SKU and update product rates if oil type changes
-                                                            const updatedRate = {
-                                                              ...productRates[rowKey],
-                                                              skuName: "",
-                                                              rateOfMaterial: "0",
-                                                              rate: "0"
-                                                            };
-                                                            setProductRates(prev => ({ ...prev, [rowKey]: updatedRate }));
-                                                          }}
+                                                          onValueChange={(value) => handleNewProductOilChange(baseDo, product, value, orderDetails)}
                                                         >
-                                                          <SelectTrigger className="h-8 w-full bg-blue-50 border-blue-100 text-[10px] font-black uppercase tracking-tight">
+                                                          <SelectTrigger className="h-9 w-full bg-blue-50 border-blue-100 text-[10px] font-black uppercase tracking-tight">
                                                             <SelectValue placeholder="Select Oil..." />
                                                           </SelectTrigger>
                                                           <SelectContent>
@@ -2184,11 +2497,13 @@ export default function PreApprovalPage() {
                                                     )}
                                                   </div>
                                                 </TableCell>
-                                                <TableCell className="px-4 py-3 text-right">
+                                                <TableCell className="px-3 py-3 text-right align-top">
                                                   <div className="flex flex-col items-end gap-1">
                                                     {!isNew ? (
                                                       <>
-                                                        <Badge variant="outline" className="border-blue-200 text-blue-700 font-black px-2 font-mono tabular-nums">{fmtNum(calculatedOrderQty, 3)}</Badge>
+                                                        <div className="h-9 flex items-center justify-end">
+                                                          <Badge variant="outline" className="border-blue-200 text-blue-700 font-black px-2 font-mono tabular-nums">{fmtNum(calculatedOrderQty, 3)}</Badge>
+                                                        </div>
                                                         {/* Show remaining qty only for non-Stock Transfer */}
                                                         {(product?.order_category || "").toUpperCase() !== "STOCK TRANSFER" && product.approvalQty && parseFloat(product.approvalQty) > 0 && parseFloat(product.approvalQty) < maxQty && (
                                                           <span className="text-[9px] text-amber-600 font-bold">
@@ -2197,58 +2512,30 @@ export default function PreApprovalPage() {
                                                         )}
                                                       </>
                                                     ) : (
-                                                      <>
-                                                        <Input
-                                                          type="number"
-                                                          className="h-9 w-20 text-xs font-black bg-gray-100 border-gray-200"
-                                                          value={(() => {
-                                                            // Auto-fill from parent product's order qty
-                                                            const currentOilType = (productRates[rowKey]?.productName || "").toLowerCase();
-                                                            const sameOilTypeProducts = orderDetails._products.filter((p: any) => {
-                                                              const pOilType = (p.oilType || p.productName || "").toLowerCase();
-                                                              return pOilType.includes("palm") && currentOilType.includes("palm") ||
-                                                                (pOilType.includes("rice") || pOilType.includes("rbo")) && (currentOilType.includes("rice") || currentOilType.includes("rbo")) ||
-                                                                (pOilType.includes("soya") || pOilType.includes("sbo")) && (currentOilType.includes("soya") || currentOilType.includes("sbo")) ||
-                                                                pOilType.includes("sunflower") && currentOilType.includes("sunflower");
-                                                            });
-                                                            return sameOilTypeProducts.reduce((sum: number, p: any) => sum + (parseFloat(p.order_quantity || p.orderQty) || 0), 0) || "";
-                                                          })()}
-                                                          placeholder="Auto"
-                                                          disabled={true}
-                                                          readOnly={true}
-                                                        />
-                                                      </>
+                                                      <Input
+                                                        type="number"
+                                                        className="h-9 w-24 text-xs text-right font-mono tabular-nums font-black bg-gray-100 border-gray-200"
+                                                        value={autoOilOrderQty || ""}
+                                                        placeholder="Auto"
+                                                        disabled={true}
+                                                        readOnly={true}
+                                                      />
                                                     )}
                                                   </div>
                                                 </TableCell>
-                                                <TableCell className="px-4 py-2 min-w-45">
+                                                <TableCell className="px-3 py-3 min-w-[230px] align-top">
                                                   <AsyncCombobox
                                                     value={productRates[rowKey]?.skuName || ""}
                                                     onValueChange={(value: string) => handleSkuSelection(value, rowKey, product, orderDetails)}
                                                     disabled={!isSelected}
                                                     placeholder="Select SKU..."
                                                     searchPlaceholder="Search products..."
-                                                    fetchOptions={async (search: string, page: number) => {
-                                                      const res = await skuApi.getAll({ search, page, limit: 20 });
-                                                      let list = res.data.skuDetails || [];
-                                                      const productOilType = (product.oilType || product.productName || "").toLowerCase();
-                                                      list = list.filter((sku: any) => {
-                                                        const skuLower = sku.sku_name.toLowerCase();
-                                                        if (productOilType.includes("palm")) return skuLower.includes("palm") || skuLower.includes("p.o.");
-                                                        if (productOilType.includes("rice") || productOilType.includes("rbo")) return skuLower.includes("rbo") || skuLower.includes("rice") || skuLower.includes("r.o.");
-                                                        if (productOilType.includes("soya") || productOilType.includes("sbo")) return skuLower.includes("sbo") || skuLower.includes("soya") || skuLower.includes("s.o.");
-                                                        if (productOilType.includes("sunflower")) return skuLower.includes("sun");
-                                                        return true;
-                                                      });
-                                                      return {
-                                                        options: list.map((sku: any) => ({ value: sku.sku_name, label: sku.sku_name })),
-                                                        hasMore: (list.length + (page - 1) * 20) < (res.data.pagination?.total || 0)
-                                                      };
-                                                    }}
+                                                    reloadToken={`${product.oilType || ""}|${product.productName || ""}` as any}
+                                                    fetchOptions={(search: string) => fetchSkuOptionsForProduct(product, search)}
                                                     className="h-9 w-full bg-white text-xs font-bold"
                                                   />
                                                 </TableCell>
-                                                <TableCell className="px-4 py-2">
+                                                <TableCell className="px-3 py-3 align-top">
                                                   <div className="relative">
                                                     <span className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] font-black">₹</span>
                                                     <Input
@@ -2270,7 +2557,7 @@ export default function PreApprovalPage() {
                                                     />
                                                   </div>
                                                 </TableCell>
-                                                <TableCell className="px-4 py-2 align-top">
+                                                <TableCell className="px-3 py-3 align-top max-w-[175px]">
                                                   <Input
                                                     type="number"
                                                     placeholder="Qty"
@@ -2282,21 +2569,21 @@ export default function PreApprovalPage() {
                                                     onChange={(e) => handleApprovalQtyChange(e.target.value, rowKey, product, orderDetails, baseDo)}
                                                     disabled={!isSelected}
                                                   />
-                                                  {hasError && <p className="text-[9px] text-red-600 font-black mt-1 uppercase tracking-tighter text-center leading-tight">{hasError}</p>}
+                                                  {hasError && <p className="text-[9px] text-red-600 font-black mt-1 uppercase tracking-tighter text-center leading-tight whitespace-normal break-words">{hasError}</p>}
                                                   {!hasError && qtyInfoNotices[rowKey] && (
-                                                    <p className="text-[9px] text-blue-600 font-bold mt-1 tracking-tight text-center leading-tight">
+                                                    <p className="text-[9px] text-blue-600 font-bold mt-1 tracking-tight text-center leading-tight whitespace-normal break-words">
                                                       ℹ️ {qtyInfoNotices[rowKey]}
                                                     </p>
                                                   )}
                                                 </TableCell>
-                                                <TableCell className="px-4 py-2 min-w-[140px] align-top">
+                                                <TableCell className="px-3 py-3 min-w-[145px] align-top">
                                                   <div className="relative">
                                                     <span className="absolute left-2 top-1/2 -translate-y-1/2 text-blue-400 text-xs font-black">₹</span>
                                                     <Input
                                                       type="number"
                                                       className={cn(
                                                         "h-9 text-[10px] bg-white border-slate-200 font-medium pl-6 text-right font-mono tabular-nums",
-                                                        rateValidationErrors[rowKey] ? "border-red-400 focus-visible:ring-red-400" : ""
+                                                        (rateValidationErrors[rowKey] || (isSelected && rateOutsideRange(productRates[rowKey]))) ? "border-red-400 focus-visible:ring-red-400" : ""
                                                       )}
                                                       value={productRates[rowKey]?.rate || ""}
                                                       onChange={(e) => {
@@ -2341,33 +2628,7 @@ export default function PreApprovalPage() {
                                                           }
                                                         });
                                                       }}
-                                                      onBlur={(e) => {
-                                                        // Automatically clamp bounds on unfocus using dynamic landing cost
-                                                        const productOilType = product.oilType || product.productName || "";
-                                                        const doDate = orderDetails.soDate || "";
-                                                        const dynamicCost = computeDynamicLandingCost(productRates[rowKey]?.skuName, productOilType, doDate);
-                                                        
-                                                        if (dynamicCost && !dynamicCost.noVarCalc && dynamicCost.landingCost > 0 && e.target.value !== "") {
-                                                          const enteredRate = parseFloat(e.target.value) || 0;
-                                                          const minAllowed = dynamicCost.landingCost;
-                                                          const marginPercent = dynamicCost.margin;
-                                                          const maxAllowed = minAllowed * (1 + marginPercent / 100);
-
-                                                          if (enteredRate < minAllowed || enteredRate > maxAllowed) {
-                                                            const clampedValue = Math.max(minAllowed, Math.min(enteredRate, maxAllowed));
-                                                            setProductRates({
-                                                              ...productRates,
-                                                              [rowKey]: {
-                                                                ...productRates[rowKey],
-                                                                rate: clampedValue.toString()
-                                                              }
-                                                            });
-                                                            const newErrors = { ...rateValidationErrors };
-                                                            delete newErrors[rowKey];
-                                                            setRateValidationErrors(newErrors);
-                                                          }
-                                                        }
-                                                      }}
+                                                      onBlur={(e) => handleFinalRateBlur(e.target.value, rowKey, product, orderDetails)}
                                                       disabled={!isSelected}
                                                       placeholder="0.00"
                                                       min={(() => {
@@ -2385,6 +2646,42 @@ export default function PreApprovalPage() {
                                                       {rateValidationErrors[rowKey]}
                                                     </p>
                                                   )}
+                                                  {(() => {
+                                                    const r = productRates[rowKey]
+                                                    if (r?.skuName && !r.convertedRate && !product._isNew) {
+                                                      return (
+                                                        <p className="mt-1.5 text-[10px] font-semibold text-slate-400 text-right leading-tight whitespace-normal">
+                                                          Converted Rate unavailable (no Conversion Formula or SKU Pricing for this pair)
+                                                        </p>
+                                                      )
+                                                    }
+                                                    if (!r?.skuName || !r.convertedRate) return null
+                                                    const hasRange = !!(r.rangeMin && r.rangeMax)
+                                                    const outside = isSelected && rateOutsideRange(r)
+                                                    return (
+                                                      <div className="mt-1.5 space-y-0.5 text-right">
+                                                        <p className="text-[10px] font-semibold text-slate-600">
+                                                          Converted Rate: <span className="font-mono font-bold text-slate-800">₹{fmtAmount(parseFloat(r.convertedRate), 2)}</span>
+                                                          {r.convSource === "sku_pricing" && <span className="block text-[9px] font-bold text-slate-400">via SKU Pricing (R ₹{fmtAmount(parseFloat(r.rUsed || "0"), 2)})</span>}
+                                                        </p>
+                                                        <p
+                                                          className="text-[10px] font-semibold text-slate-600"
+                                                          title={hasRange ? undefined : (r.convSource === "sku_pricing" ? "No default tolerance set - add it in Variable Parameters" : "No tolerance set - add 'Tolerance Rate for Pre Approval' in Conversion Formula Master")}
+                                                        >
+                                                          Range: {hasRange ? (
+                                                            <span className="font-mono font-bold text-slate-800">₹{fmtAmount(parseFloat(r.rangeMin as string), 2)} – ₹{fmtAmount(parseFloat(r.rangeMax as string), 2)} <span className="text-[9px] text-slate-400">(±{r.tolerancePct}%)</span></span>
+                                                          ) : (
+                                                            <span className="text-slate-400">— <span className="text-[9px]">no tolerance set</span></span>
+                                                          )}
+                                                        </p>
+                                                        {outside && (
+                                                          <p className="text-[9px] text-red-600 font-black tracking-tight leading-tight whitespace-normal">
+                                                            Final Rate must be within ₹{fmtAmount(parseFloat(r.rangeMin as string), 2)} – ₹{fmtAmount(parseFloat(r.rangeMax as string), 2)}
+                                                          </p>
+                                                        )}
+                                                      </div>
+                                                    )
+                                                  })()}
                                                   {(() => {
                                                     const productOilType = product.oilType || product.productName || "";
                                                     const doDate = orderDetails.soDate || "";
@@ -2416,16 +2713,16 @@ export default function PreApprovalPage() {
                                                     return (
                                                       <>
                                                         <p className="text-[8px] text-slate-400 mt-1 text-center font-bold">
-                                                          Range: {fmtAmount(dynamicCost.landingCost, 2)} - {fmtAmount(maxRate, 2)}
+                                                          Landing cost range: {fmtAmount(dynamicCost.landingCost, 2)} - {fmtAmount(maxRate, 2)}
                                                         </p>
                                                         {warningElement}
                                                       </>
                                                     );
                                                   })()}
                                                 </TableCell>
-                                                <TableCell className="p-2">
+                                                <TableCell className="px-3 py-3 min-w-[205px] align-top">
                                                   <Input
-                                                    className="h-9 text-[10px] bg-white border-slate-200 italic font-medium"
+                                                    className="h-9 w-full min-w-[185px] text-xs bg-white border-slate-200 italic font-medium"
                                                     value={productRates[rowKey]?.remark || ""}
                                                     onChange={(e) => setProductRates({
                                                       ...productRates,
@@ -2453,7 +2750,8 @@ export default function PreApprovalPage() {
                                         const _rem2 = parseFloat(product.remaining_dispatch_qty || product.remainingDispatchQty || "0") || 0
                                         const _oq2 = parseFloat(product.order_quantity || product.orderQty || "0") || 0
                                         const calculatedOrderQty = _rem2 > 0 ? Math.min(_rem2, _oq2) : _oq2
-                                        const maxQty = isNew ? (parseFloat(productRates[rowKey]?.orderQty || "0") || 0) : calculatedOrderQty
+                                        const mobileAutoOrderQty = isNew ? getOrderQtyForOilType(orderDetails._products, product.oilType || "") : 0
+                                        const maxQty = isNew ? mobileAutoOrderQty : calculatedOrderQty
                                         const dynamicCost = computeDynamicLandingCost(productRates[rowKey]?.skuName, product.oilType || product.productName || "", orderDetails.soDate || "")
                                         const maxRate = dynamicCost && !dynamicCost.noVarCalc && dynamicCost.landingCost > 0
                                           ? dynamicCost.landingCost * (1 + (dynamicCost.margin || 0) / 100)
@@ -2480,23 +2778,7 @@ export default function PreApprovalPage() {
                                                   <div className="mt-1 space-y-1">
                                                     <Select
                                                       value={product.oilType || ""}
-                                                      onValueChange={(value) => {
-                                                        setDialogNewProducts(prev => ({
-                                                          ...prev,
-                                                          [baseDo]: prev[baseDo].map(p =>
-                                                            p._pid === product._pid ? { ...p, oilType: value } : p
-                                                          )
-                                                        }))
-                                                        setProductRates(prev => ({
-                                                          ...prev,
-                                                          [rowKey]: {
-                                                            ...prev[rowKey],
-                                                            skuName: "",
-                                                            rateOfMaterial: "0",
-                                                            rate: "0"
-                                                          }
-                                                        }))
-                                                      }}
+                                                      onValueChange={(value) => handleNewProductOilChange(baseDo, product, value, orderDetails)}
                                                     >
                                                       <SelectTrigger className="h-9 bg-blue-50 border-blue-100 text-xs font-black uppercase">
                                                         <SelectValue placeholder="Select Oil..." />
@@ -2532,18 +2814,8 @@ export default function PreApprovalPage() {
                                                 ) : (
                                                   <Input
                                                     type="number"
-                                                    className="mt-1 h-9 w-full text-xs font-black bg-gray-100 border-gray-200"
-                                                    value={(() => {
-                                                      const currentOilType = (productRates[rowKey]?.productName || "").toLowerCase()
-                                                      const sameOilTypeProducts = orderDetails._products.filter((p: any) => {
-                                                        const pOilType = (p.oilType || p.productName || "").toLowerCase()
-                                                        return pOilType.includes("palm") && currentOilType.includes("palm") ||
-                                                          (pOilType.includes("rice") || pOilType.includes("rbo")) && (currentOilType.includes("rice") || currentOilType.includes("rbo")) ||
-                                                          (pOilType.includes("soya") || pOilType.includes("sbo")) && (currentOilType.includes("soya") || currentOilType.includes("sbo")) ||
-                                                          pOilType.includes("sunflower") && currentOilType.includes("sunflower")
-                                                      })
-                                                      return sameOilTypeProducts.reduce((sum: number, p: any) => sum + (parseFloat(p.order_quantity || p.orderQty) || 0), 0) || ""
-                                                    })()}
+                                                    className="mt-1 h-9 w-full text-xs text-right font-mono tabular-nums font-black bg-gray-100 border-gray-200"
+                                                    value={mobileAutoOrderQty || ""}
                                                     placeholder="Auto"
                                                     disabled
                                                     readOnly
@@ -2576,23 +2848,8 @@ export default function PreApprovalPage() {
                                                 disabled={!isSelected}
                                                 placeholder="Select SKU..."
                                                 searchPlaceholder="Search products..."
-                                                fetchOptions={async (search: string, page: number) => {
-                                                  const res = await skuApi.getAll({ search, page, limit: 20 })
-                                                  let list = res.data.skuDetails || []
-                                                  const productOilType = (product.oilType || product.productName || "").toLowerCase()
-                                                  list = list.filter((sku: any) => {
-                                                    const skuLower = sku.sku_name.toLowerCase()
-                                                    if (productOilType.includes("palm")) return skuLower.includes("palm") || skuLower.includes("p.o.")
-                                                    if (productOilType.includes("rice") || productOilType.includes("rbo")) return skuLower.includes("rbo") || skuLower.includes("rice") || skuLower.includes("r.o.")
-                                                    if (productOilType.includes("soya") || productOilType.includes("sbo")) return skuLower.includes("sbo") || skuLower.includes("soya") || skuLower.includes("s.o.")
-                                                    if (productOilType.includes("sunflower")) return skuLower.includes("sun")
-                                                    return true
-                                                  })
-                                                  return {
-                                                    options: list.map((sku: any) => ({ value: sku.sku_name, label: sku.sku_name })),
-                                                    hasMore: (list.length + (page - 1) * 20) < (res.data.pagination?.total || 0)
-                                                  }
-                                                }}
+                                                reloadToken={`${product.oilType || ""}|${product.productName || ""}` as any}
+                                                fetchOptions={(search: string) => fetchSkuOptionsForProduct(product, search)}
                                                 className="h-9 w-full min-w-0 bg-white text-xs font-bold"
                                               />
                                             </div>
@@ -2622,10 +2879,11 @@ export default function PreApprovalPage() {
                                                     type="number"
                                                     className={cn(
                                                       "h-9 text-xs bg-white pl-5 border-slate-200 font-medium",
-                                                      rateValidationErrors[rowKey] ? "border-red-400 focus-visible:ring-red-400" : ""
+                                                      (rateValidationErrors[rowKey] || (isSelected && rateOutsideRange(productRates[rowKey]))) ? "border-red-400 focus-visible:ring-red-400" : ""
                                                     )}
                                                     value={productRates[rowKey]?.rate || ""}
                                                     onChange={(e) => handleMobileFinalRateChange(e.target.value, rowKey, product, orderDetails)}
+                                                    onBlur={(e) => handleFinalRateBlur(e.target.value, rowKey, product, orderDetails)}
                                                     disabled={!isSelected}
                                                     placeholder="0.00"
                                                     min={dynamicCost && !dynamicCost.noVarCalc && dynamicCost.landingCost > 0 ? dynamicCost.landingCost : undefined}
@@ -2635,8 +2893,37 @@ export default function PreApprovalPage() {
                                                 {rateValidationErrors[rowKey] && (
                                                   <p className="text-[9px] text-red-600 font-black uppercase tracking-tighter">{rateValidationErrors[rowKey]}</p>
                                                 )}
+                                                {(() => {
+                                                  const r = productRates[rowKey]
+                                                  if (r?.skuName && !r.convertedRate && !product._isNew) {
+                                                    return <p className="text-[10px] font-semibold text-slate-400 leading-tight">Converted Rate unavailable (no Conversion Formula or SKU Pricing for this pair)</p>
+                                                  }
+                                                  if (!r?.skuName || !r.convertedRate) return null
+                                                  const hasRange = !!(r.rangeMin && r.rangeMax)
+                                                  const outside = isSelected && rateOutsideRange(r)
+                                                  return (
+                                                    <div className="space-y-0.5">
+                                                      <p className="text-[10px] font-semibold text-slate-600">
+                                                        Converted Rate: <span className="font-mono font-bold text-slate-800">₹{fmtAmount(parseFloat(r.convertedRate), 2)}</span>
+                                                        {r.convSource === "sku_pricing" && <span className="block text-[9px] font-bold text-slate-400">via SKU Pricing (R ₹{fmtAmount(parseFloat(r.rUsed || "0"), 2)})</span>}
+                                                      </p>
+                                                      <p className="text-[10px] font-semibold text-slate-600">
+                                                        Range: {hasRange ? (
+                                                          <span className="font-mono font-bold text-slate-800">₹{fmtAmount(parseFloat(r.rangeMin as string), 2)} – ₹{fmtAmount(parseFloat(r.rangeMax as string), 2)} <span className="text-[9px] text-slate-400">(±{r.tolerancePct}%)</span></span>
+                                                        ) : (
+                                                          <span className="text-slate-400">— <span className="text-[9px]">no tolerance set</span></span>
+                                                        )}
+                                                      </p>
+                                                      {outside && (
+                                                        <p className="text-[9px] text-red-600 font-black leading-tight">
+                                                          Final Rate must be within ₹{fmtAmount(parseFloat(r.rangeMin as string), 2)} – ₹{fmtAmount(parseFloat(r.rangeMax as string), 2)}
+                                                        </p>
+                                                      )}
+                                                    </div>
+                                                  )
+                                                })()}
                                                 {dynamicCost && !dynamicCost.noVarCalc && maxRate && (
-                                                  <p className="text-[9px] text-slate-400 font-bold break-words">Range: {fmtAmount(dynamicCost.landingCost, 2)} - {fmtAmount(maxRate, 2)}</p>
+                                                  <p className="text-[9px] text-slate-400 font-bold break-words">Landing cost range: {fmtAmount(dynamicCost.landingCost, 2)} - {fmtAmount(maxRate, 2)}</p>
                                                 )}
                                                 {dynamicCost?.noVarCalc && (
                                                   <p className="rounded-sm border border-red-200 bg-red-50 p-1 text-[10px] font-bold text-red-700">
@@ -2676,11 +2963,9 @@ export default function PreApprovalPage() {
                     </div>
                   ))}
                 </div>
+                </div>
 
-
-
-
-                <DialogFooter className="mt-4 w-full border-t bg-slate-50/50 p-4 sm:flex-col sm:justify-start">
+                <DialogFooter className="mt-0 w-full border-t bg-slate-50/80 px-4 sm:px-6 py-3 shrink-0 sm:flex-col sm:justify-start">
                   <StageActionFooter
                     onCancel={() => {
                       setIsBulkDialogOpen(false)

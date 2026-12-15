@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
 import { StageHistoryTab } from "@/components/workflow/stage-history-tab"
@@ -36,6 +37,7 @@ import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
 import { StageListHeader, StageToolbar, StageFilterSelect, StageDivider, StageColumnsMenu, StageActiveChips, StageActionBar, StagePagination, StageActionFooter } from "@/components/stage-list"
 import { stageColumnChips } from "@/components/stage-list-extras"
 import { StageTableHeaderRows } from "@/components/stage-table-header-rows"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 // One list row per INVOICE: every product line / order of the same invoice reaches together.
 const RV_COLUMNS: StageColDef<any>[] = [
@@ -452,7 +454,7 @@ export default function ReachVehiclePage() {
     (r: any) => {
       if (customerFilter !== "ALL" && !r.customerNames.includes(customerFilter)) return false
       const q = quickSearch.trim().toLowerCase()
-      if (q && !RV_COLUMNS.some((c) => String(c.accessor?.(r) ?? "").toLowerCase().includes(q))) return false
+      if (q && !RV_COLUMNS.some((c) => matchesSearch(String(c.accessor?.(r) ?? ""), q))) return false
       return true
     },
     [customerFilter, quickSearch]
@@ -686,6 +688,7 @@ export default function ReachVehiclePage() {
                 </span>
               </DialogTitle>
             </DialogHeader>
+            <StageTimestampBar label="Reach Vehicle" />
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1 bg-slate-100 rounded-lg mb-6">
               <Button

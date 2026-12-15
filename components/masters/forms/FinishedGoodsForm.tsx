@@ -1,12 +1,18 @@
 "use client"
+import { resolveUnit } from "@/lib/unit-pick"
+import { sortDepotsBanariFirst } from "@/lib/depot-order"
+import { withComputedSkuWeights, withSemiFinishedGood } from "@/lib/sku-weights"
 import { useScrollRestoration } from "@/hooks/use-scroll-restoration";
+import { formatUnitOption } from "@/lib/unit-label"
 
 import React from "react"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
-import { Warehouse, Package, Scale, Receipt, Info } from "lucide-react"
+import { Warehouse, Package, Scale, Receipt, Info, Landmark, Plus } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { SkuSectionalHistoryTable } from "@/components/sku-sectional-history-table"
 import { SkuDetail, STATUS_OPTIONS } from "@/components/masters/types"
 
@@ -16,12 +22,12 @@ export interface FinishedGoodsFormProps {
   setSkuDetailsForm: React.Dispatch<React.SetStateAction<Partial<SkuDetail>>>
   handleSkuFieldChangeAttempt: (
     fieldName: string,
-    section: 'basic' | 'uom' | 'weights' | 'tax' | 'depots',
+    section: 'basic' | 'uom' | 'weights' | 'tax' | 'accounting' | 'depots',
     applyChange: () => void
   ) => void
-  setSkuHistorySection: (section: 'basic' | 'uom' | 'weights' | 'tax' | 'depots') => void
+  setSkuHistorySection: (section: 'basic' | 'uom' | 'weights' | 'tax' | 'accounting' | 'depots') => void
   setSkuHistoryModalOpen: (open: boolean) => void
-  setSkuEffectiveDatesSection?: (section: 'basic' | 'uom' | 'weights' | 'tax' | 'depots' | null) => void
+  setSkuEffectiveDatesSection?: (section: 'basic' | 'uom' | 'weights' | 'tax' | 'accounting' | 'depots' | null) => void
   unitOptions: any[]
   semiFinishedGoodOptions: any[]
   oilTagsList: any[]
@@ -30,9 +36,19 @@ export interface FinishedGoodsFormProps {
   activeSacCodes: any[]
   activeHsnCodes: any[]
   activeUqcCodes: any[]
+  ledgerOptions?: any[]
+  openQuickAdd?: (type: 'unit' | 'hsn_code' | 'sac_code' | 'ledger', callback: (id: number) => void) => void
   activeDepots: any[]
   openingStockByDepot: Record<string, string>
   setOpeningStockByDepot: React.Dispatch<React.SetStateAction<Record<string, string>>>
+}
+
+function AutoBadge() {
+  return (
+    <span className="inline-flex items-center text-[10px] font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+      Auto-calculated
+    </span>
+  )
 }
 
 export function FinishedGoodsForm({
@@ -51,13 +67,20 @@ export function FinishedGoodsForm({
   activeSacCodes = [],
   activeHsnCodes = [],
   activeUqcCodes = [],
+  ledgerOptions = [],
+  openQuickAdd,
   activeDepots = [],
   openingStockByDepot = {},
   setOpeningStockByDepot,
 }: FinishedGoodsFormProps) {
   const handleOpenEffectiveDatesView = useScrollRestoration();
+  const primaryUnit = resolveUnit(unitOptions, skuDetailsForm.main_uom_id, skuDetailsForm.main_uom)
+  const additionalUnit = resolveUnit(unitOptions, skuDetailsForm.alternate_uom_id, skuDetailsForm.alternate_uom)
+  // The Semi-Finished Good link only applies when one Primary UOM holds more than one piece.
+  const showSfgLink = Number(skuDetailsForm.nos_per_main_uom) > 1
+  const sfgLinked = showSfgLink && !!skuDetailsForm.semi_finished_good_id
 
-  const openHistoryView = (section: 'basic' | 'uom' | 'weights' | 'tax' | 'depots') => {
+  const openHistoryView = (section: 'basic' | 'uom' | 'weights' | 'tax' | 'accounting' | 'depots') => {
     if (setSkuEffectiveDatesSection) {
       setSkuEffectiveDatesSection(section)
     }
@@ -79,15 +102,13 @@ export function FinishedGoodsForm({
             <Package className="h-4.5 w-4.5 text-blue-600" />
             <span>Finished Goods Basic Details</span>
           </Label>
-          {editingItem?.id && (
-            <SkuSectionalHistoryTable
+          <SkuSectionalHistoryTable
               section="basic"
-              skuId={editingItem.id}
+              skuId={editingItem?.id}
               skuName={skuDetailsForm.sku_name}
               title="Basic Details History"
               onOpenView={handleOpenEffectiveDatesView(openHistoryView)}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
@@ -123,32 +144,8 @@ export function FinishedGoodsForm({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
-            <Label htmlFor="status" className="text-xs font-semibold text-slate-800">
-              Status
-            </Label>
-            <Select
-              value={skuDetailsForm.status || 'Active'}
-              onValueChange={(val) =>
-                handleSkuFieldChangeAttempt("Status", "basic", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, status: val }))
-                )
-              }
-            >
-              <SelectTrigger className="w-full text-xs">
-                <SelectValue placeholder="Select status" />
-              </SelectTrigger>
-              <SelectContent>
-                {STATUS_OPTIONS.map((opt) => (
-                  <SelectItem key={opt} value={opt}>
-                    {opt}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
             <Label htmlFor="tag_name" className="text-xs font-semibold text-slate-800">
-              Tag for Reliance
+              Tag for Commitment
             </Label>
             <Select
               value={skuDetailsForm.tag_name || ''}
@@ -177,139 +174,111 @@ export function FinishedGoodsForm({
             <Scale className="h-4.5 w-4.5 text-blue-600" />
             <span>UOM & Units</span>
           </Label>
-          {editingItem?.id && (
-            <SkuSectionalHistoryTable
+          <SkuSectionalHistoryTable
               section="uom"
-              skuId={editingItem.id}
+              skuId={editingItem?.id}
               skuName={skuDetailsForm.sku_name}
               title="UOM & Units History"
               onOpenView={handleOpenEffectiveDatesView(openHistoryView)}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 min-w-0">
             <Label htmlFor="main_uom" className="text-xs font-semibold text-slate-800">
-              Main UOM
+              Primary UOM
             </Label>
-            <Input
-              id="main_uom"
-              className="text-xs font-medium"
-              value={skuDetailsForm.main_uom || ''}
-              onChange={(e) =>
-                handleSkuFieldChangeAttempt("Main UOM", "uom", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, main_uom: e.target.value }))
-                )
+            <Select
+              value={primaryUnit ? String(primaryUnit.id) : ''}
+              onValueChange={(val) =>
+                handleSkuFieldChangeAttempt("Main UOM", "uom", () => {
+                  const u = unitOptions.find((x: any) => String(x.id) === val)
+                  setSkuDetailsForm((prev) => ({ ...prev, main_uom_id: val, main_uom: u?.unit_name || '' }))
+                })
               }
-              placeholder="e.g. Box"
-            />
+            >
+              <SelectTrigger id="main_uom" className="w-full text-xs">
+                <SelectValue placeholder="Select Primary UOM" />
+              </SelectTrigger>
+              <SelectContent>
+                {unitOptions.map((u: any) => (
+                  <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 min-w-0">
             <Label htmlFor="alternate_uom" className="text-xs font-semibold text-slate-800">
-              Alternate UOM
-            </Label>
-            <Input
-              id="alternate_uom"
-              className="text-xs font-medium"
-              value={skuDetailsForm.alternate_uom || ''}
-              onChange={(e) =>
-                handleSkuFieldChangeAttempt("Alternate UOM", "uom", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, alternate_uom: e.target.value }))
-                )
-              }
-              placeholder="e.g. Pcs"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="space-y-1.5 min-w-0">
-            <Label htmlFor="main_uom_id" className="text-xs font-semibold text-slate-800">
-              Main UOM (Reference Data)
+              Additional UOM
             </Label>
             <Select
-              value={skuDetailsForm.main_uom_id ? String(skuDetailsForm.main_uom_id) : ''}
+              value={additionalUnit ? String(additionalUnit.id) : ''}
               onValueChange={(val) =>
-                handleSkuFieldChangeAttempt("Main UOM Reference", "uom", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, main_uom_id: val }))
-                )
+                handleSkuFieldChangeAttempt("Alternate UOM", "uom", () => {
+                  const u = unitOptions.find((x: any) => String(x.id) === val)
+                  setSkuDetailsForm((prev) => ({ ...prev, alternate_uom_id: val, alternate_uom: u?.unit_name || '' }))
+                })
               }
             >
-              <SelectTrigger className="w-full text-xs">
-                <SelectValue placeholder="Select unit (optional)" />
+              <SelectTrigger id="alternate_uom" className="w-full text-xs">
+                <SelectValue placeholder="Select Additional UOM" />
               </SelectTrigger>
               <SelectContent>
                 {unitOptions.map((u: any) => (
-                  <SelectItem key={u.id} value={String(u.id)}>
-                    {u.short_name || u.unit_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5 min-w-0">
-            <Label htmlFor="alternate_uom_id" className="text-xs font-semibold text-slate-800">
-              Alternate UOM (Reference Data)
-            </Label>
-            <Select
-              value={skuDetailsForm.alternate_uom_id ? String(skuDetailsForm.alternate_uom_id) : ''}
-              onValueChange={(val) =>
-                handleSkuFieldChangeAttempt("Alternate UOM Reference", "uom", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, alternate_uom_id: val }))
-                )
-              }
-            >
-              <SelectTrigger className="w-full text-xs">
-                <SelectValue placeholder="Select unit (optional)" />
-              </SelectTrigger>
-              <SelectContent>
-                {unitOptions.map((u: any) => (
-                  <SelectItem key={u.id} value={String(u.id)}>
-                    {u.short_name || u.unit_name}
-                  </SelectItem>
+                  <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
         </div>
-        <p className="text-[11px] text-slate-500 flex items-center gap-1 -mt-1">
-          <Info className="h-3 w-3 text-slate-400 shrink-0" />
-          <span>The Reference Data pickers above are additive - free-text Main/Alternate UOM fields remain fully active.</span>
-        </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
           <div className="space-y-1.5">
             <Label htmlFor="nos_per_main_uom" className="text-xs font-semibold text-slate-800">
-              Nos per Main UOM
+              No.s per Primary UOM
             </Label>
             <Input
               id="nos_per_main_uom"
               type="number"
               className="text-xs font-medium"
               value={skuDetailsForm.nos_per_main_uom || ''}
-              onChange={(e) =>
+              onChange={(e) => {
+                const val = e.target.value
                 handleSkuFieldChangeAttempt("Nos per Main UOM", "uom", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, nos_per_main_uom: e.target.value }))
+                  setSkuDetailsForm((prev) => {
+                    const next: any = { ...prev, nos_per_main_uom: val }
+                    if (!(Number(val) > 1)) next.semi_finished_good_id = null
+                    return withComputedSkuWeights(next)
+                  })
                 )
-              }
+              }}
               placeholder="0"
             />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 min-w-0">
             <Label htmlFor="units" className="text-xs font-semibold text-slate-800">
               Units
             </Label>
-            <Input
-              id="units"
-              className="text-xs font-medium"
+            <Select
               value={skuDetailsForm.units || ''}
-              onChange={(e) =>
+              onValueChange={(val) =>
                 handleSkuFieldChangeAttempt("Units", "uom", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, units: e.target.value }))
+                  setSkuDetailsForm((prev) => ({ ...prev, units: val }))
                 )
               }
-              placeholder="e.g. Kg"
-            />
+            >
+              <SelectTrigger id="units" className="w-full text-xs">
+                <SelectValue placeholder="Select Units" />
+              </SelectTrigger>
+              <SelectContent>
+                {/* An older free-text value that is not in the Units Master stays selectable so it is not lost. */}
+                {skuDetailsForm.units && !unitOptions.some((u: any) => u.unit_name === skuDetailsForm.units) && (
+                  <SelectItem value={skuDetailsForm.units}>{skuDetailsForm.units}</SelectItem>
+                )}
+                {unitOptions.map((u: any) => (
+                  <SelectItem key={u.id} value={u.unit_name}>{formatUnitOption(u)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </div>
       </div>
@@ -321,37 +290,40 @@ export function FinishedGoodsForm({
             <Scale className="h-4.5 w-4.5 text-blue-600" />
             <span>Manufacturing & Weights</span>
           </Label>
-          {editingItem?.id && (
-            <SkuSectionalHistoryTable
+          <SkuSectionalHistoryTable
               section="weights"
-              skuId={editingItem.id}
+              skuId={editingItem?.id}
               skuName={skuDetailsForm.sku_name}
               title="Weights & Filling History"
               onOpenView={handleOpenEffectiveDatesView(openHistoryView)}
             />
-          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="space-y-1.5 min-w-0">
-            <Label htmlFor="semi_finished_good_id" className="text-xs font-semibold text-slate-800">
-              Semi-Finished Good (link)
-            </Label>
-            <Combobox
-              options={semiFinishedGoodOptions.map((s: any) => ({ value: String(s.id), label: s.name }))}
-              value={skuDetailsForm.semi_finished_good_id ? String(skuDetailsForm.semi_finished_good_id) : ""}
-              onValueChange={(val) =>
-                handleSkuFieldChangeAttempt("Semi-Finished Good", "weights", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, semi_finished_good_id: val ? parseInt(val, 10) : null }))
-                )
-              }
-              placeholder="Select Semi-Finished Good (optional)"
-              searchPlaceholder="Search Semi-Finished Goods..."
-            />
-            <p className="text-[11px] text-slate-500 mt-1">
-              When linked (nos per main UOM &gt; 1), weight fields auto-fill from this SFG on save.
-            </p>
-          </div>
+          {showSfgLink && (
+            <div className="space-y-1.5 min-w-0">
+              <Label htmlFor="semi_finished_good_id" className="text-xs font-semibold text-slate-800">
+                Semi-Finished Good (link)
+              </Label>
+              <Combobox
+                options={semiFinishedGoodOptions.map((s: any) => ({ value: String(s.id), label: s.name }))}
+                value={skuDetailsForm.semi_finished_good_id ? String(skuDetailsForm.semi_finished_good_id) : ""}
+                onValueChange={(val) =>
+                  handleSkuFieldChangeAttempt("Semi-Finished Good", "weights", () => {
+                    const sfg = semiFinishedGoodOptions.find((s: any) => String(s.id) === String(val))
+                    setSkuDetailsForm((prev) =>
+                      sfg ? withSemiFinishedGood(prev, sfg, unitOptions) : { ...prev, semi_finished_good_id: null }
+                    )
+                  })
+                }
+                placeholder="Select Semi-Finished Good (optional)"
+                searchPlaceholder="Search Semi-Finished Goods..."
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                When linked, Oil Filling, Filling Units, Converted Kg and Packing Weight per Primary UOM come from the Semi-Finished Good master. To change them, edit the Semi-Finished Good and select it again here.
+              </p>
+            </div>
+          )}
           <div className="space-y-1.5 min-w-0">
             <Label htmlFor="oil_tag_id" className="text-xs font-semibold text-slate-800">
               Oil Tag
@@ -369,7 +341,7 @@ export function FinishedGoodsForm({
               </SelectTrigger>
               <SelectContent>
                 {oilTagsList
-                  .filter((t: any) => t.status === "Active")
+                  .filter((t: any) => !t.status || t.status === "Active")
                   .map((r: any) => (
                     <SelectItem key={r.id} value={String(r.id)}>
                       {r.name}
@@ -382,148 +354,140 @@ export function FinishedGoodsForm({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
-            <Label htmlFor="oil_filling_per_unit" className="text-xs font-semibold text-slate-800">
+            <Label htmlFor="oil_filling_per_unit" className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
               Oil Filling per Unit
             </Label>
             <Input
               id="oil_filling_per_unit"
               type="number"
               value={skuDetailsForm.oil_filling_per_unit || ''}
-              onChange={(e) =>
+              onChange={(e) => {
+                const val = e.target.value
                 handleSkuFieldChangeAttempt("Oil Filling per Unit", "weights", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, oil_filling_per_unit: e.target.value }))
+                  setSkuDetailsForm((prev) => withComputedSkuWeights({ ...prev, oil_filling_per_unit: val }))
                 )
-              }
+              }}
               placeholder="0.00"
-              readOnly={!!skuDetailsForm.semi_finished_good_id}
-              className={`text-xs font-medium ${
-                skuDetailsForm.semi_finished_good_id ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""
-              }`}
+              readOnly={sfgLinked}
+              className={`text-xs font-medium ${sfgLinked ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
             />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 min-w-0">
             <Label htmlFor="filling_units" className="text-xs font-semibold text-slate-800">
               Filling Units
             </Label>
-            <Input
-              id="filling_units"
+            <Select
               value={skuDetailsForm.filling_units || ''}
-              onChange={(e) =>
+              disabled={sfgLinked}
+              onValueChange={(val) =>
                 handleSkuFieldChangeAttempt("Filling Units", "weights", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, filling_units: e.target.value }))
+                  setSkuDetailsForm((prev) => ({ ...prev, filling_units: val }))
                 )
               }
-              placeholder="e.g. Ltr"
-              readOnly={!!skuDetailsForm.semi_finished_good_id}
-              className={`text-xs font-medium ${
-                skuDetailsForm.semi_finished_good_id ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""
-              }`}
-            />
+            >
+              <SelectTrigger id="filling_units" className={`w-full text-xs ${sfgLinked ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}>
+                <SelectValue placeholder="Select filling unit" />
+              </SelectTrigger>
+              <SelectContent>
+                {skuDetailsForm.filling_units && !unitOptions.some((u: any) => u.unit_name === skuDetailsForm.filling_units) && (
+                  <SelectItem value={skuDetailsForm.filling_units}>{skuDetailsForm.filling_units}</SelectItem>
+                )}
+                {unitOptions.map((u: any) => (
+                  <SelectItem key={u.id} value={u.unit_name}>{formatUnitOption(u)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
-            <Label htmlFor="converted_kg" className="text-xs font-semibold text-slate-800">
+            <Label htmlFor="converted_kg" className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
               Converted Kg
             </Label>
             <Input
               id="converted_kg"
               type="number"
               value={skuDetailsForm.converted_kg || ''}
-              onChange={(e) =>
+              onChange={(e) => {
+                const val = e.target.value
                 handleSkuFieldChangeAttempt("Converted Kg", "weights", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, converted_kg: e.target.value }))
+                  setSkuDetailsForm((prev) => withComputedSkuWeights({ ...prev, converted_kg: val }))
                 )
-              }
+              }}
               placeholder="0.00"
-              readOnly={!!skuDetailsForm.semi_finished_good_id}
-              className={`text-xs font-medium ${
-                skuDetailsForm.semi_finished_good_id ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""
-              }`}
+              readOnly={sfgLinked}
+              className={`text-xs font-medium ${sfgLinked ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="packing_weight_per_main_unit" className="text-xs font-semibold text-slate-800">
-              Packing Weight/Main Unit
+            <Label htmlFor="packing_weight_per_main_unit" className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+              Packing Weight per Primary UOM
             </Label>
             <Input
               id="packing_weight_per_main_unit"
               type="number"
               value={skuDetailsForm.packing_weight_per_main_unit || ''}
-              onChange={(e) =>
+              onChange={(e) => {
+                const val = e.target.value
                 handleSkuFieldChangeAttempt("Packing Weight per Main Unit", "weights", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, packing_weight_per_main_unit: e.target.value }))
+                  setSkuDetailsForm((prev) => withComputedSkuWeights({ ...prev, packing_weight_per_main_unit: val }))
                 )
-              }
+              }}
               placeholder="0.00"
-              readOnly={!!skuDetailsForm.semi_finished_good_id}
-              className={`text-xs font-medium ${
-                skuDetailsForm.semi_finished_good_id ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""
-              }`}
+              readOnly={sfgLinked}
+              className={`text-xs font-medium ${sfgLinked ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
             />
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
-            <Label htmlFor="weight_difference" className="text-xs font-semibold text-slate-800">
+            <Label htmlFor="weight_difference" className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
               Weight Difference
+              <AutoBadge />
             </Label>
             <Input
               id="weight_difference"
               type="number"
               value={skuDetailsForm.weight_difference || ''}
-              onChange={(e) =>
-                handleSkuFieldChangeAttempt("Weight Difference", "weights", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, weight_difference: e.target.value }))
-                )
-              }
+              onChange={() => {}}
               placeholder="0.00"
-              readOnly={!!skuDetailsForm.semi_finished_good_id}
-              className={`text-xs font-medium ${
-                skuDetailsForm.semi_finished_good_id ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""
-              }`}
+              readOnly={true}
+              className={`text-xs font-medium ${true ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="sku_weight" className="text-xs font-semibold text-slate-800">
+            <Label htmlFor="sku_weight" className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
               SKU Weight
+              <AutoBadge />
             </Label>
             <Input
               id="sku_weight"
               type="number"
               value={skuDetailsForm.sku_weight || ''}
-              onChange={(e) =>
-                handleSkuFieldChangeAttempt("SKU Weight", "weights", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, sku_weight: e.target.value }))
-                )
-              }
+              onChange={() => {}}
               placeholder="0.00"
-              readOnly={!!skuDetailsForm.semi_finished_good_id}
-              className={`text-xs font-medium ${
-                skuDetailsForm.semi_finished_good_id ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""
-              }`}
+              readOnly={true}
+              className={`text-xs font-medium ${true ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
             />
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
-            <Label htmlFor="packing_weight" className="text-xs font-semibold text-slate-800">
-              Packing Weight
+            <Label htmlFor="packing_weight" className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+              Total Packing Weight
+              <AutoBadge />
             </Label>
             <Input
               id="packing_weight"
               type="number"
-              className="text-xs font-medium"
               value={skuDetailsForm.packing_weight || ''}
-              onChange={(e) =>
-                handleSkuFieldChangeAttempt("Packing Weight", "weights", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, packing_weight: e.target.value }))
-                )
-              }
+              onChange={() => {}}
               placeholder="0.00"
+              readOnly={true}
+              className={`text-xs font-medium ${true ? "bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
             />
           </div>
           <div className="space-y-1.5">
@@ -546,7 +510,7 @@ export function FinishedGoodsForm({
         </div>
         <p className="text-[11px] text-slate-500 flex items-center gap-1 -mt-1">
           <Info className="h-3 w-3 text-slate-400 shrink-0" />
-          <span>Packing Weight and Gross Weight are always manually entered (not derived from linked SFG).</span>
+          <span>Weight Difference = Converted Kg - Packing Weight per Primary UOM. SKU Weight = Converted Kg x No.s per Primary UOM. Total Packing Weight = Packing Weight per Primary UOM x No.s per Primary UOM. Gross Weight is entered manually.</span>
         </p>
       </div>
 
@@ -557,15 +521,13 @@ export function FinishedGoodsForm({
             <Receipt className="h-4.5 w-4.5 text-blue-600" />
             <span>Tax & Classification</span>
           </Label>
-          {editingItem?.id && (
-            <SkuSectionalHistoryTable
+          <SkuSectionalHistoryTable
               section="tax"
-              skuId={editingItem.id}
+              skuId={editingItem?.id}
               skuName={skuDetailsForm.sku_name}
               title="Tax Details History"
               onOpenView={handleOpenEffectiveDatesView(openHistoryView)}
             />
-          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -694,33 +656,6 @@ export function FinishedGoodsForm({
             </div>
           )}
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="space-y-1.5 min-w-0">
-            <Label htmlFor="uqc_id" className="text-xs font-semibold text-slate-800">
-              UQC – Unit Quantity Code
-            </Label>
-            <Select
-              value={skuDetailsForm.uqc_id ? String(skuDetailsForm.uqc_id) : ''}
-              onValueChange={(val) =>
-                handleSkuFieldChangeAttempt("UQC", "tax", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, uqc_id: val }))
-                )
-              }
-            >
-              <SelectTrigger className="w-full text-xs">
-                <SelectValue placeholder="Select UQC" />
-              </SelectTrigger>
-              <SelectContent>
-                {activeUqcCodes.map((r: any) => (
-                  <SelectItem key={r.id} value={String(r.id)}>
-                    {r.code} – {r.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
       </div>
 
       {/* 5. Opening Stock by Depot */}
@@ -734,20 +669,15 @@ export function FinishedGoodsForm({
                   <Warehouse className="h-4.5 w-4.5 text-blue-600 shrink-0" />
                   <span>Opening Stock by Depot</span>
                 </Label>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                  W.E.F: 01/04/2026
-                </span>
               </div>
 
-              {editingItem?.id && (
-                <SkuSectionalHistoryTable
+              <SkuSectionalHistoryTable
                   section="depots"
-                  skuId={editingItem.id}
+                  skuId={editingItem?.id}
                   skuName={skuDetailsForm.sku_name}
                   title="Depot History"
                   onOpenView={handleOpenEffectiveDatesView(openHistoryView)}
                 />
-              )}
             </div>
 
             {/* Sub-row: Total Opening Qty positioned neatly underneath */}
@@ -759,8 +689,19 @@ export function FinishedGoodsForm({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
-            {activeDepots.map((depot: any) => {
+          <div className="space-y-1.5">
+            <Label htmlFor="opening_stock_wef_date" className="text-xs font-semibold text-slate-800">W.E.F. Date</Label>
+            <Input
+              id="opening_stock_wef_date"
+              type="date"
+              className="text-xs font-medium"
+              value={(skuDetailsForm as any).opening_stock_wef_date ? String((skuDetailsForm as any).opening_stock_wef_date).slice(0, 10) : ""}
+              onChange={(e) => setSkuDetailsForm((prev: any) => ({ ...prev, opening_stock_wef_date: e.target.value }))}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3.5 pt-1">
+            {sortDepotsBanariFirst(activeDepots).map((depot: any) => {
               const qtyVal = openingStockByDepot[depot.depot_name] ?? ''
 
               return (
@@ -790,6 +731,105 @@ export function FinishedGoodsForm({
           </div>
         </div>
       )}
+
+      {/* 6. Accounting & Settings */}
+      <div className="border-t border-slate-200 pt-4 space-y-3">
+        <div className="flex items-center justify-between pb-1.5 border-b border-slate-200">
+          <Label className="text-slate-900 font-bold text-base flex items-center gap-2">
+            <Landmark className="h-4.5 w-4.5 text-blue-600" />
+            <span>Accounting & Settings</span>
+          </Label>
+          <SkuSectionalHistoryTable
+              section="accounting"
+              skuId={editingItem?.id}
+              skuName={skuDetailsForm.sku_name}
+              title="Accounting & Settings History"
+              onOpenView={handleOpenEffectiveDatesView(openHistoryView)}
+            />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="space-y-1.5 min-w-0">
+          <Label htmlFor="sku_default_accounting_ledger_id" className="text-xs font-semibold text-slate-800">
+            Default Accounting Ledger
+          </Label>
+          <div className="flex items-center gap-2">
+            <Select
+              value={skuDetailsForm.default_accounting_ledger_id ? String(skuDetailsForm.default_accounting_ledger_id) : ''}
+              onValueChange={(val) =>
+                handleSkuFieldChangeAttempt("Default Accounting Ledger", "accounting", () =>
+                  setSkuDetailsForm((prev) => ({ ...prev, default_accounting_ledger_id: val }))
+                )
+              }
+            >
+              <SelectTrigger id="sku_default_accounting_ledger_id" className="w-full text-xs">
+                <SelectValue placeholder="Select ledger" />
+              </SelectTrigger>
+              <SelectContent>
+                {ledgerOptions.map((l: any) => (
+                  <SelectItem key={l.id} value={String(l.id)}>{l.ledger_name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {openQuickAdd && (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="shrink-0 h-9 w-9"
+                onClick={() =>
+                  openQuickAdd('ledger', (id) =>
+                    setSkuDetailsForm((prev) => ({ ...prev, default_accounting_ledger_id: String(id) }))
+                  )
+                }
+              >
+                <Plus className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
+        </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="sku_status" className="text-xs font-semibold text-slate-800">
+              Status
+            </Label>
+            <Select
+              value={skuDetailsForm.status || 'Active'}
+              onValueChange={(val) =>
+                handleSkuFieldChangeAttempt("Status", "accounting", () =>
+                  setSkuDetailsForm((prev) => ({ ...prev, status: val }))
+                )
+              }
+            >
+              <SelectTrigger className="w-full text-xs">
+                <SelectValue placeholder="Select status" />
+              </SelectTrigger>
+              <SelectContent>
+                {STATUS_OPTIONS.map((opt) => (
+                  <SelectItem key={opt} value={opt}>
+                    {opt}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="sku_batch_tracking_enabled"
+            checked={!!skuDetailsForm.batch_tracking_enabled}
+            onCheckedChange={(checked) =>
+              handleSkuFieldChangeAttempt("Batch Tracking Enabled", "accounting", () =>
+                setSkuDetailsForm((prev) => ({ ...prev, batch_tracking_enabled: checked === true }))
+              )
+            }
+          />
+          <Label htmlFor="sku_batch_tracking_enabled" className="cursor-pointer text-xs font-semibold text-slate-800">
+            Enable batch tracking for this item
+          </Label>
+        </div>
+      </div>
     </div>
   )
 }

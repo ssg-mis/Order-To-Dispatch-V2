@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import { useRouter } from "next/navigation"
 import { Card, CardContent } from "@/components/ui/card"
@@ -32,6 +33,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { WORKFLOW_STAGE_COLUMNS as ALL_COLUMNS } from "@/lib/workflow-columns"
 import { ColumnToggleContent } from "@/components/ui/column-toggle-content"
 import { damageAdjustmentApi, orderApi } from "@/lib/api-service"
+import { extractErrorMessage, formatBatchFailureMessage } from "@/lib/error-message"
 import { useAuth } from "@/hooks/use-auth"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { StageHistoryTab } from "@/components/workflow/stage-history-tab"
@@ -43,6 +45,7 @@ import { useWeightDecimals } from "@/hooks/use-weight-decimals"
 import { usePersistedColumns } from "@/hooks/use-persisted-columns"
 import { useColumnOrder } from "@/hooks/use-column-order"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 const MAX_COMPRESSED_IMAGE_BYTES = 850 * 1024
 const MAX_COMPRESSED_IMAGE_DIMENSION = 1600
@@ -407,7 +410,7 @@ export default function DamageAdjustmentPage() {
     if (damageFilter === "DAMAGED" && !(r._damagedCount > 0)) return false
     if (damageFilter === "NONE" && r._damagedCount > 0) return false
     const q = quickSearch.trim().toLowerCase()
-    if (q && !stageColumns.some((c) => String(c.accessor?.(r) ?? "").toLowerCase().includes(q))) return false
+    if (q && !stageColumns.some((c) => matchesSearch(String(c.accessor?.(r) ?? ""), q))) return false
     return true
   }, [customerFilter, damageFilter, quickSearch, stageColumns])
   const table = useStageTable({ rows: displayRows, columns: stageColumns, baseFilter, persistKey: "damage-adjustment" })
@@ -514,11 +517,11 @@ export default function DamageAdjustmentPage() {
           if (response.success) {
             successfulSubmissions.push(product);
           } else {
-            failedSubmissions.push({ product, error: response.message });
+            failedSubmissions.push({ product, error: extractErrorMessage(response, "Adjustment failed") });
           }
         } catch (err: any) {
           console.error(`[Damage-Adjustment] Failed for ID ${product.id}`, err);
-          failedSubmissions.push({ product, error: err.message });
+          failedSubmissions.push({ product, error: extractErrorMessage(err, "Adjustment failed") });
         }
       }
 
@@ -537,8 +540,8 @@ export default function DamageAdjustmentPage() {
 
       if (failedSubmissions.length > 0) {
         toast({
-          title: "Partial Failure",
-          description: `Failed to process ${failedSubmissions.length} items.`,
+          title: successfulSubmissions.length > 0 ? "Partial Failure" : "Adjustment Failed",
+          description: formatBatchFailureMessage(failedSubmissions.length, "item(s)", failedSubmissions.map((f: any) => f.error)),
           variant: "destructive"
         })
       }
@@ -547,7 +550,7 @@ export default function DamageAdjustmentPage() {
       console.error("Batch submit error:", error);
       toast({
         title: "Error",
-        description: error.message || "An unexpected error occurred",
+        description: extractErrorMessage(error, "An unexpected error occurred"),
         variant: "destructive",
       })
     } finally {
@@ -880,6 +883,7 @@ export default function DamageAdjustmentPage() {
               </DialogTitle>
               <DialogDescription className="hidden" />
             </DialogHeader>
+            <StageTimestampBar label="Damage Adjustment" />
 
             {selectedGroup && (
               <div className="space-y-6">

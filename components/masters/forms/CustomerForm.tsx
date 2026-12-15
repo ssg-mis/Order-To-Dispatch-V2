@@ -1,4 +1,5 @@
 "use client"
+import { LedgerGroupSelect } from "@/components/ledger-group-select"
 import { useScrollRestoration } from "@/hooks/use-scroll-restoration";
 
 import { Input } from "@/components/ui/input"
@@ -9,9 +10,9 @@ import { Combobox } from "@/components/ui/combobox"
 import { MultiCombobox } from "@/components/ui/multi-combobox"
 import { sortDepotsBanariFirst } from "@/lib/depot-sort"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Plus, Users, MapPin, Receipt, Building2, ShieldCheck, FileText, Warehouse, Landmark, BookOpen } from "lucide-react"
-import { FileUploadField } from "@/components/file-upload-field"
-import { formatBankLabel, bankSearchKeywords } from "@/lib/dropdown-masters"
+import { Plus, Users, MapPin, Receipt, Building2, ShieldCheck, FileText, Warehouse, BookOpen } from "lucide-react"
+import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-field"
+import { BankDetailsSection } from "@/components/masters/forms/BankDetailsSection"
 import { CustomerSectionalHistoryTable } from "@/components/customer-sectional-history-table"
 import { AddressLocationFields } from "@/components/masters/forms/AddressLocationFields"
 import { Customer, CustomerAddress, STATUS_OPTIONS, formatDocDate } from "@/components/masters/types"
@@ -35,6 +36,7 @@ export interface CustomerFormProps {
   activeGstRegStatuses?: any[]
   activeGstRegTypes?: any[]
   activeMsmeRegTypes?: any[]
+  activeMsmeActivityTypes?: any[]
   activeFssaiLicenceTypes?: any[]
   activeBankNames?: any[]
   godownDepots?: any[]
@@ -77,6 +79,7 @@ export function CustomerForm({
   activeGstRegStatuses = [],
   activeGstRegTypes = [],
   activeMsmeRegTypes = [],
+  activeMsmeActivityTypes = [],
   activeFssaiLicenceTypes = [],
   activeBankNames = [],
   godownDepots = [],
@@ -106,15 +109,13 @@ export function CustomerForm({
             <Users className="h-4.5 w-4.5 text-blue-600" />
             <span>Customer Basic Details</span>
           </Label>
-          {editingItem?.id && (
-            <CustomerSectionalHistoryTable
+          <CustomerSectionalHistoryTable
               section="basic"
-              customerId={editingItem.id}
+              customerId={editingItem?.id}
               customerName={customerForm.customer_name}
               title="Customer History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setCustomerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
@@ -209,15 +210,13 @@ export function CustomerForm({
             <MapPin className="h-4.5 w-4.5 text-blue-600" />
             <span>Primary Address</span>
           </Label>
-          {editingItem?.id && (
-            <CustomerSectionalHistoryTable
+          <CustomerSectionalHistoryTable
               section="mailing"
-              customerId={editingItem.id}
+              customerId={editingItem?.id}
               customerName={customerForm.customer_name}
               title="Primary Address History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setCustomerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         {/* Primary Address (stored on the customer record itself: address line, city, post, thana, state, district, sub-district, pincode) */}
         {(() => {
@@ -339,15 +338,13 @@ export function CustomerForm({
             <Receipt className="h-4.5 w-4.5 text-blue-600" />
             <span>GST Registration Details</span>
           </Label>
-          {editingItem?.id && (
-            <CustomerSectionalHistoryTable
+          <CustomerSectionalHistoryTable
               section="gst"
-              customerId={editingItem.id}
+              customerId={editingItem?.id}
               customerName={customerForm.customer_name}
               title="GST Registration History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setCustomerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
@@ -426,7 +423,12 @@ export function CustomerForm({
                 type="date"
                 className={`font-medium ${!customerForm.gst_registration_wef ? 'text-slate-500' : ''}`}
                 value={customerForm.gst_registration_wef?.split('T')[0] || ''}
-                onChange={e => setCustomerForm({...customerForm, gst_registration_wef: e.target.value})}
+                onChange={e => {
+                  const val = e.target.value
+                  handleCustomerFieldChangeAttempt("GST W.E.F. Date", "gst", () => {
+                    setCustomerForm(prev => ({ ...prev, gst_registration_wef: val }))
+                  })
+                }}
               />
               {customerForm.gst_registration_wef && (
                 <p className="text-xs text-slate-500">{formatDocDate(customerForm.gst_registration_wef)}</p>
@@ -478,13 +480,8 @@ export function CustomerForm({
             value={customerForm.aadhaar_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => {
-              if (files[0]) {
-                handleCustomerFieldChangeAttempt("Aadhaar Card Upload", "documents", () => {
-                  handleFileUpload(files[0], "aadhaar_upload")
-                })
-              }
-            }}
+            onBeforeOpen={() => confirmBeforePicker(handleCustomerFieldChangeAttempt, "Aadhaar Card Upload", "documents")}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "aadhaar_upload")}
             onRemove={() => {
               handleCustomerFieldChangeAttempt("Aadhaar Card Removal", "documents", () => {
                 handleFileRemove("aadhaar_upload")
@@ -499,13 +496,8 @@ export function CustomerForm({
             value={customerForm.pan_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => {
-              if (files[0]) {
-                handleCustomerFieldChangeAttempt("PAN Card Upload", "documents", () => {
-                  handleFileUpload(files[0], "pan_upload")
-                })
-              }
-            }}
+            onBeforeOpen={() => confirmBeforePicker(handleCustomerFieldChangeAttempt, "PAN Card Upload", "documents")}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "pan_upload")}
             onRemove={() => {
               handleCustomerFieldChangeAttempt("PAN Card Removal", "documents", () => {
                 handleFileRemove("pan_upload")
@@ -520,13 +512,8 @@ export function CustomerForm({
             value={customerForm.gst_certificate_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => {
-              if (files[0]) {
-                handleCustomerFieldChangeAttempt("GST Certificate Upload", "documents", () => {
-                  handleFileUpload(files[0], "gst_certificate_upload")
-                })
-              }
-            }}
+            onBeforeOpen={() => confirmBeforePicker(handleCustomerFieldChangeAttempt, "GST Certificate Upload", "documents")}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "gst_certificate_upload")}
             onRemove={() => {
               handleCustomerFieldChangeAttempt("GST Certificate Removal", "documents", () => {
                 handleFileRemove("gst_certificate_upload")
@@ -544,15 +531,13 @@ export function CustomerForm({
             <Building2 className="h-4.5 w-4.5 text-blue-600" />
             <span>MSME Details</span>
           </Label>
-          {editingItem?.id && (
-            <CustomerSectionalHistoryTable
+          <CustomerSectionalHistoryTable
               section="msme"
-              customerId={editingItem.id}
+              customerId={editingItem?.id}
               customerName={customerForm.customer_name}
               title="MSME Details History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setCustomerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
@@ -571,12 +556,12 @@ export function CustomerForm({
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="msme_registration_type" className="text-xs font-semibold text-slate-800">MSME Registration Type</Label>
+            <Label htmlFor="msme_registration_type" className="text-xs font-semibold text-slate-800">MSME Enterprise Type</Label>
             <Combobox
               options={activeMsmeRegTypes.map((r: any) => ({ value: r.name, label: r.name }))}
               value={customerForm.msme_registration_type || ""}
               onValueChange={val => {
-                handleCustomerFieldChangeAttempt("MSME Registration Type", "msme", () => {
+                handleCustomerFieldChangeAttempt("MSME Enterprise Type", "msme", () => {
                   setCustomerForm(prev => ({ ...prev, msme_registration_type: val }))
                 })
               }}
@@ -585,25 +570,18 @@ export function CustomerForm({
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="msme_activity_type" className="text-xs font-semibold text-slate-800">Activity Type</Label>
-            <Select
+            <Label htmlFor="msme_activity_type" className="text-xs font-semibold text-slate-800">MSME Activity Type</Label>
+            <Combobox
+              options={(activeMsmeActivityTypes || []).map((r: any) => ({ value: r.name, label: r.name }))}
               value={customerForm.msme_activity_type || ""}
               onValueChange={val => {
-                handleCustomerFieldChangeAttempt("Activity Type", "msme", () => {
+                handleCustomerFieldChangeAttempt("MSME Activity Type", "msme", () => {
                   setCustomerForm(prev => ({ ...prev, msme_activity_type: val }))
                 })
               }}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Select activity type" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="Unknown">Unknown</SelectItem>
-                <SelectItem value="Manufacturing">Manufacturing</SelectItem>
-                <SelectItem value="Services">Services</SelectItem>
-                <SelectItem value="Trades">Trades</SelectItem>
-              </SelectContent>
-            </Select>
+              placeholder="Select activity type"
+              searchPlaceholder="Search..."
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="msme_registration_wef" className="text-xs font-semibold text-slate-800">MSME W.E.F. Date (Applicable From)</Label>
@@ -646,13 +624,8 @@ export function CustomerForm({
             value={customerForm.msme_certificate_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => {
-              if (files[0]) {
-                handleCustomerFieldChangeAttempt("MSME Certificate Upload", "documents", () => {
-                  handleFileUpload(files[0], "msme_certificate_upload")
-                })
-              }
-            }}
+            onBeforeOpen={() => confirmBeforePicker(handleCustomerFieldChangeAttempt, "MSME Certificate Upload", "documents")}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "msme_certificate_upload")}
             onRemove={() => {
               handleCustomerFieldChangeAttempt("MSME Certificate Removal", "documents", () => {
                 handleFileRemove("msme_certificate_upload")
@@ -670,15 +643,13 @@ export function CustomerForm({
             <ShieldCheck className="h-4.5 w-4.5 text-blue-600" />
             <span>FSSAI Details</span>
           </Label>
-          {editingItem?.id && (
-            <CustomerSectionalHistoryTable
+          <CustomerSectionalHistoryTable
               section="fssai"
-              customerId={editingItem.id}
+              customerId={editingItem?.id}
               customerName={customerForm.customer_name}
               title="FSSAI Details History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setCustomerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
@@ -758,13 +729,8 @@ export function CustomerForm({
             value={customerForm.fssai_certificate_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => {
-              if (files[0]) {
-                handleCustomerFieldChangeAttempt("FSSAI Certificate Upload", "documents", () => {
-                  handleFileUpload(files[0], "fssai_certificate_upload")
-                })
-              }
-            }}
+            onBeforeOpen={() => confirmBeforePicker(handleCustomerFieldChangeAttempt, "FSSAI Certificate Upload", "documents")}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "fssai_certificate_upload")}
             onRemove={() => {
               handleCustomerFieldChangeAttempt("FSSAI Certificate Removal", "documents", () => {
                 handleFileRemove("fssai_certificate_upload")
@@ -781,15 +747,13 @@ export function CustomerForm({
             <Warehouse className="h-4.5 w-4.5 text-blue-600" />
             <span>Belongs to Which Godown</span>
           </Label>
-          {editingItem?.id && (
-            <CustomerSectionalHistoryTable
+          <CustomerSectionalHistoryTable
               section="godown"
-              customerId={editingItem.id}
+              customerId={editingItem?.id}
               customerName={customerForm.customer_name}
               title="Godown History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setCustomerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
@@ -814,132 +778,29 @@ export function CustomerForm({
       </div>
 
       {/* Bank Details */}
-      <div className="border-t border-slate-200 pt-4 space-y-3">
-        <div className="flex items-center justify-between pb-1.5 border-b border-slate-200">
-          <Label className="text-slate-900 font-bold text-base flex items-center gap-2">
-            <Landmark className="h-4.5 w-4.5 text-blue-600" />
-            <span>Bank Details</span>
-          </Label>
-          {editingItem?.id && (
+      <BankDetailsSection
+        bankAccounts={customerForm.bank_accounts || []}
+        activeBankNames={activeBankNames}
+        bankAccountErrors={bankAccountErrors}
+        onFieldChangeAttempt={(fieldName, applyChange) =>
+          handleCustomerFieldChangeAttempt(fieldName, "bank", applyChange)
+        }
+        onUpdateRow={updateBankAccountRow}
+        onAddRow={addBankAccountRow}
+        onRemoveRow={removeBankAccountRow}
+        onIfscBlur={handleBankAccountIfscBlur}
+        historySlot={
+          (
             <CustomerSectionalHistoryTable
               section="bank"
-              customerId={editingItem.id}
+              customerId={editingItem?.id}
               customerName={customerForm.customer_name}
               title="Bank Details History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setCustomerEffectiveDatesSection(sec))}
             />
-          )}
-        </div>
-        {(!customerForm.bank_accounts || customerForm.bank_accounts.length === 0) && (
-          <div className="flex flex-col items-end space-y-2">
-            <p className="text-xs text-slate-400 w-full">No bank details added.</p>
-            <Button type="button" variant="outline" size="sm" className="h-8 px-3 text-xs font-semibold border-slate-300 hover:bg-slate-100 text-slate-800 shadow-2xs" onClick={() => {
-              addBankAccountRow()
-            }}>+ Add Bank Account</Button>
-          </div>
-        )}
-        {(customerForm.bank_accounts || []).map((bank, index) => (
-          <div key={index} className="space-y-3 pt-1">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-              <span className="text-xs font-bold text-slate-900">
-                {index === 0 ? "Primary Bank Account" : `Additional Bank Account ${index}`}
-              </span>
-              {index > 0 && (
-                <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs text-red-600 hover:text-red-700 hover:bg-red-50 font-semibold" onClick={() => {
-                  removeBankAccountRow(index)
-                }}>
-                  Remove Account
-                </Button>
-              )}
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-slate-800">Bank Name</Label>
-                <Combobox
-                  options={activeBankNames.map((b: any) => ({ value: String(b.id), label: formatBankLabel(b), keywords: bankSearchKeywords(b) }))}
-                  value={bank.bank_name_id ? String(bank.bank_name_id) : ""}
-                  onValueChange={val => {
-                    handleCustomerFieldChangeAttempt(`Bank Name (Account ${index + 1})`, "bank", () => {
-                      updateBankAccountRow(index, { bank_name_id: val ? parseInt(val, 10) : null })
-                    })
-                  }}
-                  placeholder="Select bank"
-                  searchPlaceholder="Search bank..."
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-slate-800">Account Holder Name</Label>
-                <Input
-                  value={bank.account_holder_name || ''}
-                  onChange={e => {
-                    const val = e.target.value
-                    handleCustomerFieldChangeAttempt(`Account Holder Name (Account ${index + 1})`, "bank", () => {
-                      updateBankAccountRow(index, { account_holder_name: val })
-                    })
-                  }}
-                  placeholder="Enter account holder name"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-slate-800">Account Number</Label>
-                <Input
-                  className="font-mono"
-                  value={bank.account_number || ''}
-                  onChange={e => {
-                    const val = e.target.value
-                    handleCustomerFieldChangeAttempt(`Account Number (Account ${index + 1})`, "bank", () => {
-                      updateBankAccountRow(index, { account_number: val })
-                    })
-                  }}
-                  placeholder="Enter account number"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-slate-800">IFSC Code</Label>
-                <Input
-                  value={bank.ifsc_code || ''}
-                  onChange={e => {
-                    const val = e.target.value.toUpperCase()
-                    handleCustomerFieldChangeAttempt(`IFSC Code (Account ${index + 1})`, "bank", () => {
-                      updateBankAccountRow(index, { ifsc_code: val })
-                    })
-                  }}
-                  onBlur={e => handleBankAccountIfscBlur(index, e.target.value)}
-                  placeholder="Enter IFSC code"
-                  className={`uppercase font-mono ${bankAccountErrors[index] ? 'border-red-500 focus-visible:ring-red-400' : ''}`}
-                />
-                {bankAccountErrors[index] && <p className="text-xs text-red-500 mt-1">{bankAccountErrors[index]}</p>}
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-slate-800">Status</Label>
-                <Select
-                  value={bank.status || "Active"}
-                  onValueChange={(val: "Active" | "Inactive") => {
-                    handleCustomerFieldChangeAttempt("Status", "bank", () => {
-                      updateBankAccountRow(index, { status: val })
-                    })
-                  }}
-                >
-                  <SelectTrigger className="w-full h-9 border-slate-200">
-                    <SelectValue placeholder="Select status" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Active">Active</SelectItem>
-                    <SelectItem value="Inactive">Inactive</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            {index === (customerForm.bank_accounts || []).length - 1 && (
-              <div className="flex justify-end pt-1">
-                <Button type="button" variant="outline" size="sm" className="h-8 px-3 text-xs font-semibold border-slate-300 hover:bg-slate-100 text-slate-800 shadow-2xs" onClick={() => {
-                  addBankAccountRow()
-                }}>+ Add Bank Account</Button>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
+          )
+        }
+      />
 
       {/* Ledger Group Details */}
       <div className="border-t border-slate-200 pt-4 space-y-3">
@@ -948,31 +809,26 @@ export function CustomerForm({
             <BookOpen className="h-4.5 w-4.5 text-blue-600" />
             <span>Ledger Group</span>
           </Label>
-          {editingItem?.id && (
-            <CustomerSectionalHistoryTable
+          <CustomerSectionalHistoryTable
               section="ledger"
-              customerId={editingItem.id}
+              customerId={editingItem?.id}
               customerName={customerForm.customer_name}
               title="Ledger Group History"
               onOpenView={handleOpenEffectiveDatesView((sec: any) => setCustomerEffectiveDatesSection(sec))}
             />
-          )}
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs font-semibold text-slate-800">Select Ledger Group</Label>
-          <Select
-            value={customerForm.ledger_group_id ? String(customerForm.ledger_group_id) : ''}
-            onValueChange={val => {
+          <LedgerGroupSelect
+            options={ledgerGroupOptions || []}
+            value={customerForm.ledger_group_id}
+            onChange={val => {
               handleCustomerFieldChangeAttempt("Ledger Group", "ledger", () => {
                 setCustomerForm(prev => ({ ...prev, ledger_group_id: val }))
               })
             }}
-          >
-            <SelectTrigger className="w-full"><SelectValue placeholder="Select ledger group" /></SelectTrigger>
-            <SelectContent>
-              {(ledgerGroupOptions || []).map((g: any) => <SelectItem key={g.id} value={String(g.id)}>{g.group_name}</SelectItem>)}
-            </SelectContent>
-          </Select>
+            className="w-full"
+          />
         </div>
       </div>
     </div>

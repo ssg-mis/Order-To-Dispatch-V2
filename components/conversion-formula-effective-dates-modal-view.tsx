@@ -20,7 +20,11 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Combobox } from "@/components/ui/combobox"
 import { masterHistoryApi, conversionFormulaApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { fmtDate, fmtDateTime } from "@/lib/table-format"
 import { useToast } from "@/hooks/use-toast"
 
@@ -28,14 +32,18 @@ import { useToast } from "@/hooks/use-toast"
 // Formula Steps list all describe the one formula), so it's treated as one
 // flat section - same pattern used for Ledger Group, Stock Group, Units, and
 // Insurance Details Master.
-const DEDICATED_COLUMNS = ["Status", "Base/Parent Item", "Child Item", "Formula Steps"]
+const DEDICATED_COLUMNS = ["Status", "Base/Parent Item", "Child Item", "Tolerance Rate for Pre Approval", "Formula Steps"]
 
 const FIELD_LABEL_TO_KEY: Record<string, string> = {
   "Status": "status",
   "Base/Parent Item": "base_item_id",
   "Child Item": "child_item_id",
+  "Tolerance Rate for Pre Approval": "tolerance_rate_pre_approval",
   "Formula Steps": "steps",
 }
+
+// Tolerance is a plain percentage number in history ("2.5"), "" / "—" when unset.
+const toleranceText = (v: any) => (v === null || v === undefined || v === "" || v === "—" || isNaN(Number(v)) ? "" : String(Number(v)))
 
 const OPERATION_LABELS: Record<string, string> = {
   add: "Add",
@@ -102,6 +110,7 @@ export function ConversionFormulaEffectiveDatesModalView({
     status: conversionFormulaForm.status || "Active",
     base_item_id: conversionFormulaForm.base_item_id ? String(conversionFormulaForm.base_item_id) : "",
     child_item_id: conversionFormulaForm.child_item_id ? String(conversionFormulaForm.child_item_id) : "",
+    tolerance_rate_pre_approval: toleranceText(conversionFormulaForm.tolerance_rate_pre_approval),
     steps: Array.isArray(conversionFormulaForm.steps) ? conversionFormulaForm.steps.map((s: any) => ({ ...s })) : [],
   })
 
@@ -145,6 +154,22 @@ export function ConversionFormulaEffectiveDatesModalView({
     return found ? `${found.sku_name} (#${found.id})` : id
   }
 
+  const activeSkuComboOptions = useMemo(
+    () =>
+      (skuOptions || [])
+        .filter(
+          (s: any) =>
+            String(s?.status || "").trim().toLowerCase() === "active" &&
+            String(s?.approval_status || "approved").trim().toLowerCase() !== "rejected"
+        )
+        .map((s: any) => ({
+          value: String(s.id),
+          label: s.sku_name,
+          keywords: s.sku_code || "",
+        })),
+    [skuOptions]
+  )
+
   const parseIdFromLabel = (label: string): string | null => {
     if (!label) return null
     const match = label.match(/\(#(\d+)\)/)
@@ -177,10 +202,12 @@ export function ConversionFormulaEffectiveDatesModalView({
     const raw = version.snapshot?.[fieldName] ?? "—"
     if (typeof raw !== "string") return raw
     if (fieldName === "Formula Steps") return raw.replace(/\s*\(#[a-z_]+\|[a-z_]+\|[^)]*\)/g, "")
+    if (fieldName === "Tolerance Rate for Pre Approval") return raw === "—" || raw === "" ? "—" : `${raw}%`
     return raw.replace(/\s*\(#\d+\)/g, "")
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("conversion_formulas", "default")
+  const rawItems = (conversionFormulaId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -209,7 +236,7 @@ export function ConversionFormulaEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
@@ -237,11 +264,12 @@ export function ConversionFormulaEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("conversion_formulas", conversionFormulaId)
+
   const handleSaveNewVersion = async () => {
-    if (!conversionFormulaId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -253,63 +281,72 @@ export function ConversionFormulaEffectiveDatesModalView({
       const logEntries = DEDICATED_COLUMNS.map((label) => {
         const key = FIELD_LABEL_TO_KEY[label]
         if (key === "steps") {
-          return { fieldName: label, oldValue: getStepsLabel(conversionFormulaForm[key] || []), newValue: getStepsLabel(newVersionForm[key] || []) }
+          return { fieldName: label, oldValue: String(getStepsLabel(conversionFormulaForm[key] || [])), newValue: String(getStepsLabel(newVersionForm[key] || [])) }
         }
         if (key === "base_item_id" || key === "child_item_id") {
-          return { fieldName: label, oldValue: getSkuLabel(conversionFormulaForm[key]), newValue: getSkuLabel(newVersionForm[key]) }
+          return { fieldName: label, oldValue: String(getSkuLabel(conversionFormulaForm[key])), newValue: String(getSkuLabel(newVersionForm[key])) }
         }
-        return { fieldName: label, oldValue: conversionFormulaForm[key] ?? "—", newValue: newVersionForm[key] || "—" }
+        if (key === "tolerance_rate_pre_approval") {
+          return { fieldName: label, oldValue: toleranceText(conversionFormulaForm[key]) || "—", newValue: toleranceText(newVersionForm[key]) || "—" }
+        }
+        return { fieldName: label, oldValue: String(conversionFormulaForm[key] ?? "—"), newValue: String(newVersionForm[key] || "—") }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "conversion_formulas",
-          recordId: conversionFormulaId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      const masterUpdatePayload: Record<string, any> | undefined =
+        Boolean(newVersionForm.wefDate)
+          ? {
+              status: newVersionForm.status,
+              base_item_id: newVersionForm.base_item_id ? parseInt(newVersionForm.base_item_id, 10) : null,
+              child_item_id: newVersionForm.child_item_id ? parseInt(newVersionForm.child_item_id, 10) : null,
+              tolerance_rate_pre_approval: toleranceText(newVersionForm.tolerance_rate_pre_approval) === "" ? null : Number(newVersionForm.tolerance_rate_pre_approval),
+              steps: newVersionForm.steps,
+            }
+          : undefined
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "conversion_formulas",
+        recordId: conversionFormulaId,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (conversionFormulaId && masterUpdatePayload) {
+          const updated = await conversionFormulaApi.getById(String(conversionFormulaId))
+          if (updated?.success && updated.data && onConversionFormulaUpdated) {
+            onConversionFormulaUpdated(updated.data)
+          }
+        }
+        if (!conversionFormulaId && onConversionFormulaUpdated) {
+          onConversionFormulaUpdated(computeMergedDraftMasterData("conversion_formulas", conversionFormulaForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New Conversion Formula version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const payload: Record<string, any> = {
-          status: newVersionForm.status,
-          base_item_id: newVersionForm.base_item_id ? parseInt(newVersionForm.base_item_id, 10) : null,
-          child_item_id: newVersionForm.child_item_id ? parseInt(newVersionForm.child_item_id, 10) : null,
-          steps: newVersionForm.steps,
-        }
-        await conversionFormulaApi.update(conversionFormulaId, payload)
-
-        const updated = await conversionFormulaApi.getById(String(conversionFormulaId))
-        if (updated?.success && updated.data && onConversionFormulaUpdated) {
-          onConversionFormulaUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-conversion-formulas"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New Conversion Formula version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["conversion-formula-history-modal", conversionFormulaId] })
-      await queryClient.invalidateQueries({ queryKey: ["conversion-formula-sectional-history"] })
-      await refetch()
+      if (conversionFormulaId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "conversion_formulas", conversionFormulaId, [
+        ["master-conversion-formulas"],
+        ["conversion-formula-history-modal", conversionFormulaId],
+        ["conversion-formula-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "conversion_formulas", conversionFormulaId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -342,7 +379,7 @@ export function ConversionFormulaEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -350,12 +387,28 @@ export function ConversionFormulaEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["conversion-formula-history-modal", conversionFormulaId] })
-      await queryClient.invalidateQueries({ queryKey: ["conversion-formula-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "conversion_formulas",
+        recordId: conversionFormulaId,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!conversionFormulaId && onConversionFormulaUpdated) {
+          onConversionFormulaUpdated(computeMergedDraftMasterData("conversion_formulas", conversionFormulaForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (conversionFormulaId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "conversion_formulas", conversionFormulaId, [
+        ["master-conversion-formulas"],
+        ["conversion-formula-history-modal", conversionFormulaId],
+        ["conversion-formula-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "conversion_formulas", conversionFormulaId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
@@ -425,6 +478,7 @@ export function ConversionFormulaEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
+            disabled={Boolean(conversionFormulaId) && isLocked && !isAdding}
             className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
               isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
             }`}
@@ -442,6 +496,13 @@ export function ConversionFormulaEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="conversion_formulas"
+        recordId={conversionFormulaId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-conversion-formulas"], ["conversion-formula-history-modal", conversionFormulaId], ["conversion-formula-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -469,7 +530,7 @@ export function ConversionFormulaEffectiveDatesModalView({
 
             <div className="space-y-1.5">
               <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Status</Label>
-              <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+              <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
                 <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
                   <SelectValue placeholder="Select Status" />
                 </SelectTrigger>
@@ -482,26 +543,45 @@ export function ConversionFormulaEffectiveDatesModalView({
 
             <div className="space-y-1.5 min-w-0">
               <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Base/Parent Item</Label>
-              <Select value={newVersionForm.base_item_id} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, base_item_id: val }))}>
-                <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-                  <SelectValue placeholder="Select base item" />
-                </SelectTrigger>
-                <SelectContent>
-                  {skuOptions.map((s: any) => <SelectItem key={s.id} value={String(s.id)}>{s.sku_name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <Combobox
+                options={activeSkuComboOptions}
+                value={newVersionForm.base_item_id || ""}
+                onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, base_item_id: val }))}
+                placeholder="Select base item"
+                searchPlaceholder="Search active finished good..."
+                emptyText="No active finished good found."
+                className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+              />
             </div>
 
             <div className="space-y-1.5 min-w-0">
               <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Child Item</Label>
-              <Select value={newVersionForm.child_item_id} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, child_item_id: val }))}>
-                <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-                  <SelectValue placeholder="Select child item" />
-                </SelectTrigger>
-                <SelectContent>
-                  {skuOptions.map((s: any) => <SelectItem key={s.id} value={String(s.id)}>{s.sku_name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <Combobox
+                options={activeSkuComboOptions}
+                value={newVersionForm.child_item_id || ""}
+                onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, child_item_id: val }))}
+                placeholder="Select child item"
+                searchPlaceholder="Search active finished good..."
+                emptyText="No active finished good found."
+                className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Tolerance Rate for Pre Approval (%)</Label>
+              <div className="relative">
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="any"
+                  placeholder="e.g. 2.5"
+                  className="h-9 pr-8 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+                  value={newVersionForm.tolerance_rate_pre_approval ?? ""}
+                  onChange={(e) => setNewVersionForm(prev => ({ ...prev, tolerance_rate_pre_approval: e.target.value }))}
+                />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">%</span>
+              </div>
             </div>
 
             <div className="sm:col-span-2 lg:col-span-3 space-y-1.5">
@@ -589,7 +669,7 @@ export function ConversionFormulaEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -690,6 +770,7 @@ export function ConversionFormulaEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -700,8 +781,9 @@ export function ConversionFormulaEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

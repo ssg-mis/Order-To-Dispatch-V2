@@ -16,6 +16,7 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-sans", weight: ["400
 
 import { QueryProvider } from "@/components/query-provider"
 import { AuthProvider, useAuthContext } from "@/contexts/auth-context"
+import { ViewOnlyApiGuard } from "@/components/view-only-api-guard"
 
 export default function RootLayout({
   children,
@@ -31,6 +32,7 @@ export default function RootLayout({
       <body className={`${inter.variable} ${geistSans.variable} ${geistMono.variable} font-sans antialiased`}>
         <QueryProvider>
           <AuthProvider>
+            <ViewOnlyApiGuard />
             <LayoutShell>{children}</LayoutShell>
           </AuthProvider>
         </QueryProvider>
@@ -101,6 +103,7 @@ function LayoutShell({ children }: { children: React.ReactNode }) {
         "/variable-parameters": "Variable Parameters",
         "/settings": "Settings",
         "/set-turn-around-time": "Set Turn Around Time",
+        "/price-level": "Price Level",
         "/master": "Master",
         "/reports": "Reports",
       }
@@ -116,7 +119,10 @@ function LayoutShell({ children }: { children: React.ReactNode }) {
       // literal entry (the app's first dynamic detail route).
       const requiredPermission = urlToPermission[pathname]
         ?? (pathname.startsWith("/order-punch/") && pathname !== "/order-punch/create" ? "Order Punch" : undefined)
-      if (requiredPermission && !hasAccess(requiredPermission)) {
+      const allowed = requiredPermission === "Price Level"
+        ? hasAccess("Price Level") || hasAccess("Master")
+        : requiredPermission ? hasAccess(requiredPermission) : true
+      if (requiredPermission && !allowed) {
         console.warn(`Unauthorized access attempt to ${pathname}`)
         const firstAvailable = Object.entries(urlToPermission).find(([, perm]) => hasAccess(perm))
         if (firstAvailable) {

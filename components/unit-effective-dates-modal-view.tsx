@@ -1,6 +1,6 @@
 "use client"
 
-import {useState, useMemo, useEffect, useRef} from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -21,6 +21,9 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { masterHistoryApi, unitApi, lookupApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { useToast } from "@/hooks/use-toast"
 import { fmtDate, fmtDateTime } from "@/lib/table-format"
 
@@ -32,6 +35,15 @@ const displayVal = (v: any): any =>
 // fields), so it's treated as one flat section - same pattern used for
 // SKU Selling Price/Pricing and Ledger/Stock Group Master.
 const DEDICATED_COLUMNS = ["UOM", "Short Name", "Decimal Places", "UQC", "Status"]
+// Display names shown in the history UI; they mirror the Edit Unit form labels.
+// Stored field names (above) stay unchanged so existing history keeps working.
+const DISPLAY_LABELS: Record<string, string> = {
+  "UOM": "Name of unit (formal name)",
+  "Short Name": "Short name (symbol)",
+  "Decimal Places": "Number of decimal places",
+  "UQC": "UQC – Unit Quantity Code",
+  "Status": "Status",
+}
 
 const FIELD_LABEL_TO_KEY: Record<string, string> = {
   "UOM": "unit_name",
@@ -140,7 +152,8 @@ export function UnitEffectiveDatesModalView({
     return displayVal(version.snapshot?.[fieldName] ?? "—")
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("units", "default")
+  const rawItems = (unitId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -169,7 +182,7 @@ export function UnitEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: item.createdAt || item.updatedAt || item.changedAt, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: item.createdAt || item.updatedAt || item.changedAt, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
@@ -197,11 +210,12 @@ export function UnitEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("units", unitId)
+
   const handleSaveNewVersion = async () => {
-    if (!unitId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -226,61 +240,66 @@ export function UnitEffectiveDatesModalView({
       const logEntries = DEDICATED_COLUMNS.map((label) => {
         const key = FIELD_LABEL_TO_KEY[label]
         if (key === "uqc_id") {
-          return { fieldName: label, oldValue: unitForm.uqc_id ? uqcLabel(unitForm.uqc_id) : "—", newValue: newVersionForm.uqc_id ? uqcLabel(newVersionForm.uqc_id) : "—" }
+          return { fieldName: label, oldValue: unitForm.uqc_id ? String(uqcLabel(unitForm.uqc_id)) : "—", newValue: newVersionForm.uqc_id ? String(uqcLabel(newVersionForm.uqc_id)) : "—" }
         }
-        return { fieldName: label, oldValue: unitForm[key] ?? "—", newValue: newVersionForm[key] ?? "—" }
+        return { fieldName: label, oldValue: String(unitForm[key] ?? "—"), newValue: String(newVersionForm[key] ?? "—") }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "units",
-          recordId: unitId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      const masterUpdatePayload =
+        Boolean(newVersionForm.wefDate)
+          ? {
+              unit_name: newVersionForm.unit_name,
+              short_name: String(newVersionForm.short_name).trim(),
+              decimal_places: dec,
+              uqc_id: newVersionForm.uqc_id || null,
+              status: newVersionForm.status,
+            }
+          : undefined
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "units",
+        recordId: unitId,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (unitId && masterUpdatePayload) {
+          const updated = await unitApi.getById(String(unitId))
+          if (updated?.success && updated.data && onUnitUpdated) {
+            onUnitUpdated(updated.data)
+          }
+        }
+        if (!unitId && onUnitUpdated) {
+          onUnitUpdated(computeMergedDraftMasterData("units", unitForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New Unit version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const payload = {
-          unit_name: newVersionForm.unit_name,
-          short_name: String(newVersionForm.short_name).trim(),
-          decimal_places: dec,
-          uqc_id: newVersionForm.uqc_id || null,
-          status: newVersionForm.status,
-        }
-        await unitApi.update(unitId, payload)
-
-        const updated = await unitApi.getById(String(unitId))
-        if (updated?.success && updated.data && onUnitUpdated) {
-          onUnitUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-units"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New Unit version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["unit-history-modal", unitId] })
-      await queryClient.invalidateQueries({ queryKey: ["unit-sectional-history"] })
-      await refetch()
+      if (unitId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "units", unitId, [
+        ["master-units"],
+        ["unit-history-modal", unitId],
+        ["unit-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "units", unitId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -305,7 +324,7 @@ export function UnitEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -313,12 +332,28 @@ export function UnitEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["unit-history-modal", unitId] })
-      await queryClient.invalidateQueries({ queryKey: ["unit-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "units",
+        recordId: unitId,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!unitId && onUnitUpdated) {
+          onUnitUpdated(computeMergedDraftMasterData("units", unitForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (unitId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "units", unitId, [
+        ["master-units"],
+        ["unit-history-modal", unitId],
+        ["unit-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "units", unitId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
@@ -326,27 +361,27 @@ export function UnitEffectiveDatesModalView({
   return (
     <div className="w-full min-w-0 max-w-full pb-8 space-y-4 text-slate-800">
       <div className="sticky -top-6 z-10 -mx-6 -mt-6 space-y-4 border-b border-slate-200 bg-background px-6 pb-4 pt-2">
-      <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onBack}
-          className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to Unit Form
-        </Button>
-      </div>
+        <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onBack}
+            className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to Unit Form
+          </Button>
+        </div>
 
-      <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-          <Clock className="h-4 w-4 text-blue-600" />
-          Unit Effective-Dated Versions & History
-        </h2>
-        <p className="text-xs text-slate-500 font-medium mt-0.5">
-          Unit: <span className="font-bold text-slate-800">{unitName || `#${unitId}`}</span>
-        </p>
-      </div>
+        <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <Clock className="h-4 w-4 text-blue-600" />
+            Unit Effective-Dated Versions & History
+          </h2>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            Unit: <span className="font-bold text-slate-800">{unitName || `#${unitId}`}</span>
+          </p>
+        </div>
       </div>
 
       <div className="mb-4 flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200">
@@ -361,9 +396,9 @@ export function UnitEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
-            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
-              isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
-            }`}
+            disabled={Boolean(unitId) && isLocked && !isAdding}
+            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
+              }`}
             onClick={() => {
               if (!isAdding) {
                 // Opening a fresh blank form (not via Edit) - clear any stale edit-tracking state.
@@ -378,6 +413,13 @@ export function UnitEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="units"
+        recordId={unitId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-units"], ["unit-history-modal", unitId], ["unit-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -404,7 +446,7 @@ export function UnitEffectiveDatesModalView({
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">UOM</Label>
+              <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">{DISPLAY_LABELS["UOM"]}</Label>
               <Input
                 className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
                 value={newVersionForm.unit_name ?? ""}
@@ -414,7 +456,7 @@ export function UnitEffectiveDatesModalView({
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Short Name</Label>
+              <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">{DISPLAY_LABELS["Short Name"]}</Label>
               <Input
                 className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
                 maxLength={20}
@@ -425,20 +467,23 @@ export function UnitEffectiveDatesModalView({
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Decimal Places</Label>
+              <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">{DISPLAY_LABELS["Decimal Places"]}</Label>
               <Input
                 type="number"
                 min={0}
                 max={6}
                 step={1}
+                inputMode="numeric"
+                onKeyDown={(e) => { if ([".", ",", "e", "E", "+", "-"].includes(e.key)) e.preventDefault() }}
+                onPaste={(e) => { if (!/^\d+$/.test(e.clipboardData.getData("text").trim())) e.preventDefault() }}
                 className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
                 value={newVersionForm.decimal_places ?? 2}
-                onChange={(e) => setNewVersionForm(prev => ({ ...prev, decimal_places: e.target.value }))}
+                onChange={(e) => setNewVersionForm(prev => ({ ...prev, decimal_places: e.target.value.replace(/\D/g, "") }))}
               />
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">UQC</Label>
+              <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">{DISPLAY_LABELS["UQC"]}</Label>
               <Select value={newVersionForm.uqc_id ? String(newVersionForm.uqc_id) : ""} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, uqc_id: val }))}>
                 <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
                   <SelectValue placeholder="Select UQC" />
@@ -451,7 +496,7 @@ export function UnitEffectiveDatesModalView({
 
             <div className="space-y-1.5">
               <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Status</Label>
-              <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+              <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
                 <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
                   <SelectValue placeholder="Select Status" />
                 </SelectTrigger>
@@ -476,7 +521,7 @@ export function UnitEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -508,7 +553,7 @@ export function UnitEffectiveDatesModalView({
                   Applicable From (W.E.F)
                 </th>
                 {DEDICATED_COLUMNS.map((label) => (
-                  <th key={label} className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">{label}</th>
+                  <th key={label} className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">{DISPLAY_LABELS[label] ?? label}</th>
                 ))}
                 <th className="py-2.5 px-3 text-left whitespace-nowrap border-r border-slate-300 w-36">Updated By</th>
                 <th className="py-2.5 px-3 text-left whitespace-nowrap border-r border-slate-300 w-36">Approved By</th>
@@ -527,16 +572,15 @@ export function UnitEffectiveDatesModalView({
                 return (
                   <tr
                     key={version.wefDate}
-                    className={`transition-colors ${
-                      isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
-                    } hover:bg-slate-100/80`}
+                    className={`transition-colors ${isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
+                      } hover:bg-slate-100/80`}
                   >
                     <td className="py-2 px-3 font-bold text-slate-900 bg-amber-50/50 border-r border-slate-300 whitespace-nowrap text-right">
                       <div className="flex items-center justify-end gap-1">
                         <Calendar className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                         <span className="font-mono text-[11px]">{formattedWef}</span>
-                        
-                        
+
+
                       </div>
                     </td>
 
@@ -579,6 +623,7 @@ export function UnitEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -589,8 +634,9 @@ export function UnitEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

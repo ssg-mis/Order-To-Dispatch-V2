@@ -33,6 +33,7 @@ import { WORKFLOW_STAGE_COLUMNS as ALL_COLUMNS } from "@/lib/workflow-columns"
 import { ColumnToggleContent } from "@/components/ui/column-toggle-content"
 import { checkInvoiceApi, skuApi } from "@/lib/api-service"
 import { isStaleWriteError } from "@/lib/stale-write"
+import { extractErrorMessage, formatBatchFailureMessage } from "@/lib/error-message"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
 import { OrderChargesPanel } from "@/components/order-punch/order-charges-panel"
@@ -53,6 +54,7 @@ import { rateWithoutGst, rateWithoutGstText, summarizeGst, sumTaxable, taxableOf
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
 import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
 import { StageListHeader, StageToolbar, StageSegmented, StageFilterSelect, StageColumnsMenu, StageDivider, StageActiveChips, StageHeadCell, StageTotalsRow, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 function InvoiceSummary({ selectedGroups, selectedProducts }: {
   selectedGroups: any[]
@@ -597,11 +599,11 @@ export default function CheckInvoicePage() {
           if (response.success) {
             successfulSubmissions.push(product);
           } else {
-            failedSubmissions.push({ product, error: response.message });
+            failedSubmissions.push({ product, error: extractErrorMessage(response, "Verification failed") });
           }
         } catch (err: any) {
           console.error(`[CHECK] Failed for ID ${product.id}`, err);
-          failedSubmissions.push({ product, error: err.message, code: err?.code });
+          failedSubmissions.push({ product, error: extractErrorMessage(err, "Verification failed"), code: err?.code });
         }
       }
 
@@ -641,8 +643,8 @@ export default function CheckInvoicePage() {
 
       if (otherFailures.length > 0) {
         toast({
-          title: "Partial Failure",
-          description: `Failed to process ${otherFailures.length} items.`,
+          title: successfulSubmissions.length > 0 ? "Partial Failure" : "Verification Failed",
+          description: formatBatchFailureMessage(otherFailures.length, "item(s)", otherFailures.map((f: any) => f.error)),
           variant: "destructive"
         })
       }
@@ -651,7 +653,7 @@ export default function CheckInvoicePage() {
       console.error("Batch submit error:", error);
       toast({
         title: "Error",
-        description: error.message || "An unexpected error occurred",
+        description: extractErrorMessage(error, "An unexpected error occurred"),
         variant: "destructive",
       })
     } finally {
@@ -1046,6 +1048,7 @@ export default function CheckInvoicePage() {
                 {viewOnly ? "View Details" : "Verify Invoices"} - {selectedGroups.length > 1 ? `${selectedGroups.length} Invoices Selected` : selectedGroups[0]?.invoiceNo}
               </DialogTitle>
             </DialogHeader>
+            <StageTimestampBar label="Check Invoice" />
 
             {selectedGroups.length > 0 && (
               <div className="space-y-6 sm:space-y-12 mt-6 min-w-0">

@@ -1,6 +1,6 @@
 "use client"
 
-import {useState, useMemo, useEffect, useRef} from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -21,6 +21,9 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { masterHistoryApi, tdsRuleApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { useToast } from "@/hooks/use-toast"
 import { fmtDate, fmtDateTime, fmtHistoryAmount } from "@/lib/table-format"
 
@@ -133,7 +136,8 @@ export function TdsRuleEffectiveDatesModalView({
     return displayVal(typeof raw === "string" ? raw : String(raw))
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("tds_rules", "default")
+  const rawItems = (tdsRuleId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -162,7 +166,7 @@ export function TdsRuleEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: item.createdAt || item.updatedAt || item.changedAt, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: item.createdAt || item.updatedAt || item.changedAt, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
@@ -190,11 +194,12 @@ export function TdsRuleEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("tds_rules", tdsRuleId)
+
   const handleSaveNewVersion = async () => {
-    if (!tdsRuleId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -213,59 +218,66 @@ export function TdsRuleEffectiveDatesModalView({
         const key = FIELD_LABEL_TO_KEY[label]
         const oldValue = tdsRuleForm[key] ?? "—"
         const newValue = key === "wef_date" ? finalWefDate : (newVersionForm[key] || "—")
-        return { fieldName: label, oldValue, newValue }
+        return { fieldName: label, oldValue: String(oldValue), newValue: String(newValue) }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "tds_rules",
-          recordId: tdsRuleId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      const masterUpdatePayload: Record<string, any> | undefined =
+        Boolean(newVersionForm.wefDate)
+          ? {
+              wef_date: finalWefDate,
+              name: String(newVersionForm.name).trim(),
+              guiding_rule: newVersionForm.guiding_rule || null,
+              threshold_limit: newVersionForm.threshold_limit !== "" && newVersionForm.threshold_limit !== null && newVersionForm.threshold_limit !== undefined ? newVersionForm.threshold_limit : null,
+              rate: newVersionForm.rate !== "" && newVersionForm.rate !== null && newVersionForm.rate !== undefined ? newVersionForm.rate : null,
+              applicable_amount_type: newVersionForm.applicable_amount_type || "Amount Exceeding Threshold",
+              status: newVersionForm.status || "Active",
+            }
+          : undefined
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "tds_rules",
+        recordId: tdsRuleId,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (tdsRuleId && masterUpdatePayload) {
+          const updated = await tdsRuleApi.getById(String(tdsRuleId))
+          if (updated?.success && updated.data && onTdsRuleUpdated) {
+            onTdsRuleUpdated(updated.data)
+          }
+        }
+        if (!tdsRuleId && onTdsRuleUpdated) {
+          onTdsRuleUpdated(computeMergedDraftMasterData("tds_rules", tdsRuleForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New TDS Rule version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const payload: Record<string, any> = {
-          wef_date: finalWefDate,
-          name: String(newVersionForm.name).trim(),
-          guiding_rule: newVersionForm.guiding_rule || null,
-          threshold_limit: newVersionForm.threshold_limit !== "" && newVersionForm.threshold_limit !== null && newVersionForm.threshold_limit !== undefined ? newVersionForm.threshold_limit : null,
-          rate: newVersionForm.rate !== "" && newVersionForm.rate !== null && newVersionForm.rate !== undefined ? newVersionForm.rate : null,
-          applicable_amount_type: newVersionForm.applicable_amount_type || "Amount Exceeding Threshold",
-          status: newVersionForm.status || "Active",
-        }
-        await tdsRuleApi.update(tdsRuleId, payload)
-
-        const updated = await tdsRuleApi.getById(String(tdsRuleId))
-        if (updated?.success && updated.data && onTdsRuleUpdated) {
-          onTdsRuleUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-tds-rules"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New TDS Rule version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If editing an existing version and wef date changed, delete the old rows to
-      // prevent a stale duplicate version remaining at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["tds-rule-history-modal", tdsRuleId] })
-      await queryClient.invalidateQueries({ queryKey: ["tds-rule-sectional-history"] })
-      await refetch()
+      if (tdsRuleId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "tds_rules", tdsRuleId, [
+        ["master-tds-rules"],
+        ["tds-rule-history-modal", tdsRuleId],
+        ["tds-rule-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "tds_rules", tdsRuleId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -290,7 +302,7 @@ export function TdsRuleEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -298,12 +310,28 @@ export function TdsRuleEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["tds-rule-history-modal", tdsRuleId] })
-      await queryClient.invalidateQueries({ queryKey: ["tds-rule-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "tds_rules",
+        recordId: tdsRuleId,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!tdsRuleId && onTdsRuleUpdated) {
+          onTdsRuleUpdated(computeMergedDraftMasterData("tds_rules", tdsRuleForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (tdsRuleId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "tds_rules", tdsRuleId, [
+        ["master-tds-rules"],
+        ["tds-rule-history-modal", tdsRuleId],
+        ["tds-rule-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "tds_rules", tdsRuleId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
@@ -311,27 +339,27 @@ export function TdsRuleEffectiveDatesModalView({
   return (
     <div className="w-full min-w-0 max-w-full pb-8 space-y-4 text-slate-800">
       <div className="sticky -top-6 z-10 -mx-6 -mt-6 space-y-4 border-b border-slate-200 bg-background px-6 pb-4 pt-2">
-      <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onBack}
-          className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to TDS Rule Form
-        </Button>
-      </div>
+        <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onBack}
+            className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to TDS Rule Form
+          </Button>
+        </div>
 
-      <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-          <Clock className="h-4 w-4 text-blue-600" />
-          TDS Rule Effective-Dated Versions &amp; History
-        </h2>
-        <p className="text-xs text-slate-500 font-medium mt-0.5">
-          TDS Rule: <span className="font-bold text-slate-800">{tdsRuleCode || `#${tdsRuleId}`}</span>
-        </p>
-      </div>
+        <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <Clock className="h-4 w-4 text-blue-600" />
+            TDS Rule Effective-Dated Versions &amp; History
+          </h2>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            TDS Rule: <span className="font-bold text-slate-800">{tdsRuleCode || `#${tdsRuleId}`}</span>
+          </p>
+        </div>
       </div>
 
       <div className="mb-4 flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200">
@@ -346,9 +374,9 @@ export function TdsRuleEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
-            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
-              isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
-            }`}
+            disabled={Boolean(tdsRuleId) && isLocked && !isAdding}
+            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
+              }`}
             onClick={() => {
               if (!isAdding) {
                 setEditingVersion(null)
@@ -362,6 +390,13 @@ export function TdsRuleEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="tds_rules"
+        recordId={tdsRuleId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-tds-rules"], ["tds-rule-history-modal", tdsRuleId], ["tds-rule-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -443,7 +478,7 @@ export function TdsRuleEffectiveDatesModalView({
 
             <div className="space-y-1.5">
               <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Applicable On</Label>
-              <Select value={newVersionForm.applicable_amount_type || "Amount Exceeding Threshold"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, applicable_amount_type: val }))}>
+              <Select clearable={false} value={newVersionForm.applicable_amount_type || "Amount Exceeding Threshold"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, applicable_amount_type: val }))}>
                 <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
                   <SelectValue placeholder="Select basis" />
                 </SelectTrigger>
@@ -457,7 +492,7 @@ export function TdsRuleEffectiveDatesModalView({
 
             <div className="space-y-1.5">
               <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Status</Label>
-              <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+              <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
                 <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
                   <SelectValue placeholder="Select Status" />
                 </SelectTrigger>
@@ -482,7 +517,7 @@ export function TdsRuleEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -533,16 +568,15 @@ export function TdsRuleEffectiveDatesModalView({
                 return (
                   <tr
                     key={version.wefDate}
-                    className={`transition-colors ${
-                      isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
-                    } hover:bg-slate-100/80`}
+                    className={`transition-colors ${isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
+                      } hover:bg-slate-100/80`}
                   >
                     <td className="py-2 px-3 font-bold text-slate-900 bg-amber-50/50 border-r border-slate-300 whitespace-nowrap text-right">
                       <div className="flex items-center justify-end gap-1">
                         <Calendar className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                         <span className="font-mono text-[11px]">{formattedWef}</span>
-                        
-                        
+
+
                       </div>
                     </td>
 
@@ -585,6 +619,7 @@ export function TdsRuleEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -595,8 +630,9 @@ export function TdsRuleEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

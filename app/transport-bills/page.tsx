@@ -21,6 +21,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Info, BadgeCheck, FileText, Loader2, Lock, Receipt, Save, Truck } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { fmtDate, fmtNum, fmtAmount } from "@/lib/table-format"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 const money = (v: any) =>
   `₹${(parseFloat(v || 0) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -397,6 +398,7 @@ export default function TransportBillsPage() {
               </DialogTitle>
               <DialogDescription className="sr-only">Trip-wise transport bill with planned and actual transportation</DialogDescription>
             </DialogHeader>
+            <StageTimestampBar label="Transport Bill" />
 
             {isDetailLoading || !detail ? (
               <div className="py-16 text-center text-slate-500"><Loader2 className="mr-2 inline h-5 w-5 animate-spin" />Loading…</div>

@@ -139,7 +139,7 @@ export function CustomerHistoryDrawer({ open, onOpenChange, section, customerId,
                     {section === "msme" && (
                       <div className="space-y-1 text-slate-700">
                         <div><span className="text-slate-400">MSME No: </span><span className="font-mono font-medium">{row.msmeRegistrationNo || '—'}</span></div>
-                        <div><span className="text-slate-400">Category: </span>{row.msmeRegistrationType || '—'}</div>
+                        <div><span className="text-slate-400">Enterprise Type: </span>{row.msmeRegistrationType || '—'}</div>
                       </div>
                     )}
 

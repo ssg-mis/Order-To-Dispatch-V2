@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useState, useMemo, useEffect, Fragment, type ReactNode } from "react"
 import { useQuery, useQueries, useMutation, useQueryClient } from "@tanstack/react-query"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -34,6 +35,7 @@ import {
   Tag,
   ShieldCheck,
   Fuel,
+  Satellite,
   Info,
   RefreshCw,
   SlidersHorizontal,
@@ -47,9 +49,13 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
-  GripVertical
+  GripVertical,
+  Check,
+  X
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { PendingEditBadge } from "@/components/masters/PendingEditBadge"
+import { PendingApprovalTable } from "@/components/masters/PendingApprovalTable"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -63,7 +69,18 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { COUNTRIES } from "@/lib/countries"
 import { stateApi, districtApi, subDistrictApi, lookupApi, oilTagApi, type LookupType } from "@/lib/api-service"
-import { DEFAULT_MASTER_RECORDS, formatDropdownLabel, compareMasterRecords, isPrimaryMasterRecord, formatBankLabel } from "@/lib/dropdown-masters"
+import { getRefCsvConfig } from "@/lib/reference-data-csv"
+import { ReferenceDataBulkImportModal } from "@/components/masters/modals/reference-data-bulk-import-modal"
+import {
+  DEFAULT_MASTER_RECORDS,
+  formatDropdownLabel,
+  compareMasterRecords,
+  isPrimaryMasterRecord,
+  formatBankLabel,
+  DRIVER_VALID_UPTO_OPTIONS,
+  driverValidUptoLabel,
+  normalizeDriverValidUptoField,
+} from "@/lib/dropdown-masters"
 
 interface RefColumn {
   key: string
@@ -96,8 +113,17 @@ async function fetchMasterRecords(category: LookupType): Promise<any[]> {
   return res.success ? (res.data?.items || []) : []
 }
 
+/** Maps a Reference Data category to its /api/v1/master-pending/:master segment. */
+function pendingMasterSlugFor(category: LookupType): string {
+  if (category === "state") return "states"
+  if (category === "district") return "districts"
+  if (category === "sub_district") return "sub-districts"
+  return "lookups"
+}
+
 export interface ReferenceDataTabProps {
   activeStates?: Array<{ id: number | string; state_name: string; status?: string; gst_state_code?: string; short_name?: string }>
+  isAdminOrSuper?: boolean
   isMasterTabReadOnly?: boolean
   onImportOilTags?: () => void
   onExportOilTags?: () => void
@@ -148,7 +174,8 @@ const CATEGORY_GROUPS: CategoryGroup[] = [
     group: "Business Masters",
     icon: CreditCard,
     types: [
-      { key: "msme_registration_type", label: "MSME Registration Type", shortDesc: "Micro / Small / Medium", icon: Building2 },
+      { key: "msme_registration_type", label: "MSME Enterprise Type", shortDesc: "Micro / Small / Medium", icon: Building2 },
+      { key: "msme_activity_type", label: "MSME Activity Type", shortDesc: "Manufacturing / Services / Traders", icon: Building2 },
       { key: "fssai_licence_type", label: "FSSAI Licence Type", shortDesc: "Registration / State / National", icon: ShieldCheck },
       { key: "bank_name", label: "Bank Name", shortDesc: "Approved banking institutions", icon: CreditCard },
       { key: "transaction_type", label: "Transaction Type", shortDesc: "NEFT, RTGS, UPI, Cheque, Cash", icon: CreditCard },
@@ -160,15 +187,19 @@ const CATEGORY_GROUPS: CategoryGroup[] = [
     group: "Vehicle Masters",
     icon: Truck,
     types: [
-      { key: "vehicle_type", label: "Vehicle Type", shortDesc: "Tanker, Truck, Trailer, LCV", icon: Truck },
+      { key: "vehicle_type", label: "Vehicle Type", shortDesc: "Truck, Pickup, eRickshaw, eCart, Tanker, Hiva, Trailer, Tractor", icon: Truck },
       { key: "fuel_type", label: "Fuel Type", shortDesc: "Fuel with PUCC Applicable flag", icon: Fuel },
       { key: "rto_code", label: "RTO Master", shortDesc: "Code – RTO Name mapping", icon: Truck },
+      { key: "gps_company", label: "GPS Company", shortDesc: "GPS provider companies (dropdown on Vehicle)", icon: Satellite },
+      { key: "gps_type", label: "GPS Type", shortDesc: "GPS device types, e.g. OBD, Hardwired", icon: Satellite },
+      { key: "gps_installed_by", label: "GPS Installed By", shortDesc: "Who installed the GPS, e.g. Company, Transporter", icon: Satellite },
     ],
   },
 ]
 
 export function ReferenceDataTab({
   activeStates = [],
+  isAdminOrSuper = false,
   isMasterTabReadOnly = false,
   onImportOilTags,
   onExportOilTags,
@@ -179,6 +210,7 @@ export function ReferenceDataTab({
 
   // Primary navigation & UI state
   const [selectedCategory, setSelectedCategory] = useState<LookupType>("state")
+  const [subTab, setSubTab] = useState<"active" | "pending">("active")
   const [categorySearch, setCategorySearch] = useState("")
   const [tableSearch, setTableSearch] = useState("")
   const [statusFilter, setStatusFilter] = useState<"All" | "Active" | "Inactive">("All")
@@ -213,13 +245,19 @@ export function ReferenceDataTab({
     }
   }, [localRecords])
 
-  // Dialog State (Add / Edit)
+  // Dialog State (Add / Edit / Review)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
-  const [dialogMode, setDialogMode] = useState<"add" | "edit">("add")
+  const [dialogMode, setDialogMode] = useState<"add" | "edit" | "review">("add")
   const [editingItem, setEditingItem] = useState<any | null>(null)
   const [formData, setFormData] = useState<Record<string, any>>({ status: "Active" })
   const [formErrors, setFormErrors] = useState<Record<string, string>>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [rejectTarget, setRejectTarget] = useState<any | null>(null)
+  const [rejectionReason, setRejectionReason] = useState("")
+  const [isReviewing, setIsReviewing] = useState(false)
+  const [isReviewRejecting, setIsReviewRejecting] = useState(false)
+  const [bulkImportOpen, setBulkImportOpen] = useState(false)
+  const [isExportingCsv, setIsExportingCsv] = useState(false)
 
   // 1. Data Query for current category
   const {
@@ -230,6 +268,18 @@ export function ReferenceDataTab({
     queryKey: ["small-masters", selectedCategory],
     queryFn: () => fetchMasterRecords(selectedCategory),
     staleTime: 60 * 1000,
+  })
+
+  // Pending approval items for current category (admin/super_admin only)
+  const { data: pendingRemoteData = [], refetch: refetchPending } = useQuery({
+    queryKey: ["small-masters-pending", selectedCategory],
+    enabled: Boolean(isAdminOrSuper),
+    queryFn: async () => {
+      const res = await lookupApi.getPending(selectedCategory)
+      if (!res?.success) return []
+      return Array.isArray(res.data) ? res.data : (res.data?.items || res.data?.states || res.data?.districts || res.data?.sub_districts || [])
+    },
+    staleTime: 30 * 1000,
   })
 
   // Sidebar badge counts: the real record count of every master (same query keys as the table, so they
@@ -415,6 +465,7 @@ export function ReferenceDataTab({
   // Switch category
   const handleCategoryChange = (key: LookupType) => {
     setSelectedCategory(key)
+    setSubTab("active")
     setTableSearch("")
     setStatusFilter("All")
     setParentFilterStateId("ALL")
@@ -432,6 +483,8 @@ export function ReferenceDataTab({
 
     if (selectedCategory === "fuel_type") {
       initialDefaults.pucc_applicable = "Applicable"
+    } else if (selectedCategory === "vehicle_type") {
+      initialDefaults.driver_valid_upto_field = "trans_valid_upto"
     } else if (selectedCategory === "bank_name") {
       initialDefaults.country = "India"
     } else if (selectedCategory === "is_gst_registered") {
@@ -440,6 +493,8 @@ export function ReferenceDataTab({
       initialDefaults.name = "Regular"
     } else if (selectedCategory === "msme_registration_type") {
       initialDefaults.name = "Micro"
+    } else if (selectedCategory === "msme_activity_type") {
+      initialDefaults.name = "Manufacturing"
     } else if (selectedCategory === "fssai_licence_type") {
       initialDefaults.name = "Registration"
     }
@@ -448,34 +503,89 @@ export function ReferenceDataTab({
     setIsDialogOpen(true)
   }
 
-  // Open Dialog for Edit
-  const handleOpenEditDialog = (item: any) => {
-    setDialogMode("edit")
+  const populateDialogFromItem = (item: any, mode: "edit" | "review") => {
+    let pc = item?.pending_changes
+    if (typeof pc === "string") {
+      try { pc = JSON.parse(pc) } catch { pc = null }
+    }
+    const source = mode === "review" && pc && item?.request_type === "edit" ? { ...item, ...pc } : item
+    setDialogMode(mode)
     setEditingItem(item)
     setFormErrors({})
+    setIsReviewRejecting(false)
+    setRejectionReason("")
 
     setFormData({
       id: item.id,
-      name: item.name || item.state_name || item.district_name || item.sub_district_name || "",
-      description: item.description || "",
-      code: item.code || item.gst_state_code || item.state_code || item.hsn_code || item.sac_code || "",
-      short_name: item.short_name || "",
-      country: item.country || "",
-      state_code: item.gst_state_code || item.state_code || "",
+      name: source.name || source.state_name || source.district_name || source.sub_district_name || "",
+      description: source.description || "",
+      code: source.code || source.gst_state_code || source.state_code || source.hsn_code || source.sac_code || "",
+      short_name: source.short_name || "",
+      country: source.country || "",
+      state_code: source.gst_state_code || source.state_code || "",
       state_id: String(
-        item.state_id || (selectedCategory === "sub_district" ? districtMapById[String(item.district_id)]?.state_id : "") || ""
+        source.state_id || (selectedCategory === "sub_district" ? districtMapById[String(source.district_id)]?.state_id : "") || ""
       ),
-      district_id: String(item.district_id || ""),
-      sub_district_id: String(item.sub_district_id || ""),
-      city_id: String(item.city_id || ""),
-      post_id: String(item.post_id || ""),
-      rate: item.rate !== undefined && item.rate !== null ? String(item.rate) : "",
-      pucc_applicable: puccLabel(item.pucc_applicable ?? item.puccApplicable),
-      rto_name: item.rto_name || item.name || "",
-      status: item.status || "Active",
+      district_id: String(source.district_id || ""),
+      sub_district_id: String(source.sub_district_id || ""),
+      city_id: String(source.city_id || ""),
+      post_id: String(source.post_id || ""),
+      rate: source.rate !== undefined && source.rate !== null ? String(source.rate) : "",
+      pucc_applicable: puccLabel(source.pucc_applicable ?? source.puccApplicable),
+      driver_valid_upto_field: normalizeDriverValidUptoField(
+        source.driver_valid_upto_field ?? source.driverValidUptoField,
+        source.name
+      ),
+      rto_name: source.rto_name || source.name || "",
+      status: source.status || "Active",
     })
 
     setIsDialogOpen(true)
+  }
+
+  // Open Dialog for Edit
+  const handleOpenEditDialog = (item: any) => {
+    if (item?.has_pending_edit) {
+      toast({
+        title: "Edit pending approval",
+        description: "This record has an edit waiting for approval. It can be edited again once approved, rejected or withdrawn.",
+        variant: "destructive",
+      })
+      return
+    }
+    populateDialogFromItem(item, "edit")
+  }
+
+  // Open Review & Approve Dialog for a Pending item
+  const handleOpenReviewDialog = (item: any) => {
+    populateDialogFromItem(item, "review")
+  }
+
+  const handleReviewAction = async (item: any, action: "approve" | "reject", reason?: string, overrides?: Record<string, any>) => {
+    setIsReviewing(true)
+    try {
+      const payload = { action, reason, ...(action === "approve" ? overrides : {}) }
+      const res = await lookupApi.review(selectedCategory, item.id, payload)
+      if (res && res.success === false) throw new Error(res.message || `Failed to ${action} record`)
+      toast({
+        title: action === "approve" ? "Approved" : "Rejected",
+        description: res?.message || `Record ${action}d successfully.`,
+      })
+      setRejectTarget(null)
+      setRejectionReason("")
+      setIsReviewRejecting(false)
+      setIsDialogOpen(false)
+      queryClient.invalidateQueries({ queryKey: ["small-masters", selectedCategory] })
+      queryClient.invalidateQueries({ queryKey: ["small-masters-pending", selectedCategory] })
+    } catch (err: any) {
+      toast({
+        title: "Review failed",
+        description: err?.message || `Could not ${action} this record.`,
+        variant: "destructive",
+      })
+    } finally {
+      setIsReviewing(false)
+    }
   }
 
   // A row coming from the database (as opposed to the built-in demo rows shown while a master is still empty)
@@ -872,6 +982,11 @@ export function ReferenceDataTab({
         const puccText = puccLabel(formData.pucc_applicable)
         payload.pucc_applicable = puccText === "Applicable" // boolean column in the database
         formattedDisplayName = `${payload.name} (${puccText})`
+      } else if (selectedCategory === "vehicle_type") {
+        payload.name = formData.name.trim()
+        payload.description = (formData.description || "").trim()
+        payload.driver_valid_upto_field = normalizeDriverValidUptoField(formData.driver_valid_upto_field, payload.name)
+        formattedDisplayName = `${payload.name} (${driverValidUptoLabel(payload.driver_valid_upto_field)})`
       } else if (selectedCategory === "rto_code") {
         payload.code = formData.code.trim().toUpperCase()
         payload.name = formData.rto_name.trim()
@@ -886,7 +1001,11 @@ export function ReferenceDataTab({
       // API Call
       let savedRecordId = editingItem?.id
 
-      if (dialogMode === "add") {
+      if (dialogMode === "review" && editingItem) {
+        await handleReviewAction(editingItem, "approve", undefined, payload)
+        setIsSubmitting(false)
+        return
+      } else if (dialogMode === "add") {
         // Send ONLY real fields to the API (a made-up client id used to be sent here, which the database
         // rejected). API errors are NOT swallowed any more - they surface in the catch below as a toast.
         let res: any
@@ -932,6 +1051,7 @@ export function ReferenceDataTab({
       }
 
       queryClient.invalidateQueries({ queryKey: ["small-masters", selectedCategory] })
+      queryClient.invalidateQueries({ queryKey: ["small-masters-pending", selectedCategory] })
       setIsDialogOpen(false)
     } catch (err: any) {
       toast({
@@ -951,7 +1071,7 @@ export function ReferenceDataTab({
     return CATEGORY_GROUPS.map((group) => ({
       ...group,
       types: group.types.filter(
-        (t) => t.label.toLowerCase().includes(query) || t.shortDesc.toLowerCase().includes(query)
+        (t) => matchesSearch(t.label, query) || matchesSearch(t.shortDesc, query)
       ),
     })).filter((group) => group.types.length > 0)
   }, [categorySearch])
@@ -990,22 +1110,22 @@ export function ReferenceDataTab({
       list = list.filter((r) => {
         // Sub-District search matches the Sub-District Name column only
         if (selectedCategory === "sub_district") {
-          return !!r.name && String(r.name).toLowerCase().includes(q)
+          return !!r.name && matchesSearch(String(r.name), q)
         }
         return (
-          (r.name && String(r.name).toLowerCase().includes(q)) ||
-          (r.code && String(r.code).toLowerCase().includes(q)) ||
-          (r.description && String(r.description).toLowerCase().includes(q)) ||
-          (r.state_name && String(r.state_name).toLowerCase().includes(q)) ||
-          (r.district_name && String(r.district_name).toLowerCase().includes(q)) ||
-          (r.sub_district_name && String(r.sub_district_name).toLowerCase().includes(q)) ||
-          (r.city_name && String(r.city_name).toLowerCase().includes(q)) ||
-          (r.country && String(r.country).toLowerCase().includes(q)) ||
-          (r.post_name && String(r.post_name).toLowerCase().includes(q)) ||
-          (r.short_name && String(r.short_name).toLowerCase().includes(q)) ||
-          (r.rto_name && String(r.rto_name).toLowerCase().includes(q)) ||
+          (r.name && matchesSearch(String(r.name), q)) ||
+          (r.code && matchesSearch(String(r.code), q)) ||
+          (r.description && matchesSearch(String(r.description), q)) ||
+          (r.state_name && matchesSearch(String(r.state_name), q)) ||
+          (r.district_name && matchesSearch(String(r.district_name), q)) ||
+          (r.sub_district_name && matchesSearch(String(r.sub_district_name), q)) ||
+          (r.city_name && matchesSearch(String(r.city_name), q)) ||
+          (r.country && matchesSearch(String(r.country), q)) ||
+          (r.post_name && matchesSearch(String(r.post_name), q)) ||
+          (r.short_name && matchesSearch(String(r.short_name), q)) ||
+          (r.rto_name && matchesSearch(String(r.rto_name), q)) ||
           (r.rate && String(r.rate).includes(q)) ||
-          (r.status && String(r.status).toLowerCase().includes(q))
+          (r.status && matchesSearch(String(r.status), q))
         )
       })
     }
@@ -1035,16 +1155,21 @@ export function ReferenceDataTab({
         const active = item.status === "Active"
         return (
           <TableCell>
-            <Badge
-              variant={active ? "default" : "secondary"}
-              className={
-                active
-                  ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200 border-none font-medium text-[10px]"
-                  : "bg-slate-100 text-slate-500 border-none font-medium text-[10px]"
-              }
-            >
-              {item.status || "Active"}
-            </Badge>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <Badge
+                variant={active ? "default" : "secondary"}
+                className={
+                  active
+                    ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200 border-none font-medium text-[10px]"
+                    : "bg-slate-100 text-slate-500 border-none font-medium text-[10px]"
+                }
+              >
+                {item.status || "Active"}
+              </Badge>
+              {Boolean(item.has_pending_edit) && (
+                <PendingEditBadge item={item} master={pendingMasterSlugFor(selectedCategory)} label="Pending approval" />
+              )}
+            </div>
           </TableCell>
         )
       },
@@ -1355,6 +1480,39 @@ export function ReferenceDataTab({
         ]
         break
       }
+      case "vehicle_type":
+        cols = [
+          { key: "name", label: "Vehicle Type", sort: (i) => i.name, cell: nameCell },
+          {
+            key: "driver_valid_upto",
+            label: "Driver Valid Upto Considered",
+            sort: (i) => driverValidUptoLabel(i.driver_valid_upto_field ?? i.driverValidUptoField, i.name),
+            cell: (i) => {
+              const field = normalizeDriverValidUptoField(i.driver_valid_upto_field ?? i.driverValidUptoField, i.name)
+              return (
+                <TableCell>
+                  <Badge
+                    variant="outline"
+                    className={
+                      field === "trans_valid_upto"
+                        ? "bg-blue-50 text-blue-700 border-blue-200"
+                        : "bg-purple-50 text-purple-700 border-purple-200"
+                    }
+                  >
+                    {driverValidUptoLabel(field)}
+                  </Badge>
+                </TableCell>
+              )
+            },
+          },
+          {
+            key: "description",
+            label: "Description / Details",
+            sort: (i) => i.description || "",
+            cell: (i) => <TableCell className="text-slate-600">{i.description || "—"}</TableCell>,
+          },
+        ]
+        break
       case "fuel_type":
         cols = [
           { key: "name", label: "Fuel Type", sort: (i) => i.name, cell: nameCell },
@@ -1402,6 +1560,11 @@ export function ReferenceDataTab({
             ),
           },
         ]
+        break
+      case "gps_company":
+      case "gps_type":
+      case "gps_installed_by":
+        cols = [{ key: "name", label: "Name", sort: (i) => i.name, cell: nameCell }]
         break
       default:
         cols = [
@@ -1492,6 +1655,40 @@ export function ReferenceDataTab({
     const start = (currentPage - 1) * pageSize
     return sortedRecords.slice(start, start + pageSize)
   }, [sortedRecords, currentPage, pageSize])
+
+  const handleExportCsv = () => {
+    try {
+      setIsExportingCsv(true)
+      const config = getRefCsvConfig(selectedCategory)
+      const csvEscape = (v: any) => `"${String(v ?? "").replace(/"/g, '""')}"`
+      const lookups = {
+        allStates,
+        allDistricts,
+        allSubDistricts,
+        allCities,
+        allPosts,
+        stateNameById,
+        districtMapById,
+      }
+      const rows = sortedRecords.map((item) => config.toExportRow(item, lookups))
+      const csv = `\uFEFF${[config.headers.map(csvEscape).join(","), ...rows.map((r) => r.map(csvEscape).join(","))].join("\r\n")}\r\n`
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement("a")
+      link.href = url
+      link.download = `${selectedCategory}_master_${new Date().toISOString().slice(0, 10)}.csv`
+      link.click()
+      URL.revokeObjectURL(url)
+      toast({
+        title: "Exported CSV",
+        description: `Exported ${rows.length} record(s) from ${selectedCategoryMeta.label} Master.`,
+      })
+    } catch (err: any) {
+      toast({ title: "Export Failed", description: err?.message || "Could not export CSV", variant: "destructive" })
+    } finally {
+      setIsExportingCsv(false)
+    }
+  }
 
   // Active / Total stats for category
   const activeCount = useMemo(() => masterRecords.filter((r) => r.status === "Active").length, [masterRecords])
@@ -1649,37 +1846,45 @@ export function ReferenceDataTab({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                {selectedCategory === "oil_type" && (
-                  <>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-9 border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/80 text-emerald-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
-                      disabled={isMasterTabReadOnly}
-                      onClick={onImportOilTags}
-                      title={isMasterTabReadOnly ? "View Only Access" : "Import Oil Tags via CSV/Excel"}
-                    >
-                      <Upload className="w-3.5 h-3.5 mr-1" />
-                      Import CSV
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-9 border-blue-200 bg-blue-50/60 hover:bg-blue-100/80 text-blue-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
-                      disabled={isExportingOilTags}
-                      onClick={onExportOilTags}
-                      title="Export Oil Tags to CSV"
-                    >
-                      {isExportingOilTags ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
-                      ) : (
-                        <Download className="w-3.5 h-3.5 mr-1" />
-                      )}
-                      Export CSV
-                    </Button>
-                  </>
-                )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/80 text-emerald-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
+                  disabled={isMasterTabReadOnly}
+                  onClick={() => {
+                    if (selectedCategory === "oil_type" && onImportOilTags) {
+                      onImportOilTags()
+                    } else {
+                      setBulkImportOpen(true)
+                    }
+                  }}
+                  title={isMasterTabReadOnly ? "View Only Access" : `Import ${selectedCategoryMeta.label} via CSV/Excel`}
+                >
+                  <Upload className="w-3.5 h-3.5 mr-1" />
+                  Import CSV
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 border-blue-200 bg-blue-50/60 hover:bg-blue-100/80 text-blue-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
+                  disabled={selectedCategory === "oil_type" && onExportOilTags ? isExportingOilTags : isExportingCsv}
+                  onClick={() => {
+                    if (selectedCategory === "oil_type" && onExportOilTags) {
+                      onExportOilTags()
+                    } else {
+                      handleExportCsv()
+                    }
+                  }}
+                  title={`Export ${selectedCategoryMeta.label} to CSV`}
+                >
+                  {(selectedCategory === "oil_type" && onExportOilTags ? isExportingOilTags : isExportingCsv) ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5 mr-1" />
+                  )}
+                  Export CSV
+                </Button>
                 <Button
                   onClick={handleOpenAddDialog}
                   disabled={isMasterTabReadOnly}
@@ -1690,6 +1895,62 @@ export function ReferenceDataTab({
                 </Button>
               </div>
             </div>
+
+            {isAdminOrSuper && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSubTab("active")}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
+                    subTab === "active" ? "bg-primary text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  Active Records
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTab("pending")}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all flex items-center gap-1.5 ${
+                    subTab === "pending" ? "bg-amber-500 text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  Pending Approval
+                  {pendingRemoteData.length > 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[11px] font-bold ${
+                        subTab === "pending" ? "bg-white text-amber-600" : "bg-amber-500 text-white"
+                      }`}
+                    >
+                      {pendingRemoteData.length}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {isAdminOrSuper && subTab === "pending" ? (
+              <div className="rounded-2xl border border-slate-100 bg-white overflow-hidden">
+                <PendingApprovalTable
+                  pendingItems={pendingRemoteData}
+                  tabName={selectedCategory}
+                  isReviewing={isReviewing}
+                  codeLabel="Code / ID"
+                  getCode={(item) => item.code || item.state_id || item.gst_state_code || item.district_id || item.sub_district_id || `#${item.id}`}
+                  nameLabel={`${selectedCategoryMeta.label} Name`}
+                  getName={(item) => item.name || item.state_name || item.district_name || item.sub_district_name || item.rto_name || item.description || "—"}
+                  extraColumns={[
+                    {
+                      key: "status",
+                      header: "Status",
+                      render: (item) => item.status || "Active",
+                    },
+                  ]}
+                  onApprove={(item) => handleOpenReviewDialog(item)}
+                  onReject={(item) => setRejectTarget(item)}
+                />
+              </div>
+            ) : (
+              <>
 
             {/* Filter Toolbar */}
             <div className="bg-slate-50/60 rounded-2xl border border-slate-100 p-3 flex flex-col gap-2">
@@ -1872,10 +2133,10 @@ export function ReferenceDataTab({
                             <Button
                               variant="ghost"
                               size="icon"
-                              disabled={isMasterTabReadOnly || isPrimaryMasterRecord(selectedCategory, item)}
+                              disabled={isMasterTabReadOnly || isPrimaryMasterRecord(selectedCategory, item) || Boolean(item.has_pending_edit)}
                               onClick={() => handleOpenEditDialog(item)}
                               className="h-8 w-8 text-blue-600 hover:text-blue-700 hover:bg-blue-50"
-                              title="Edit Record"
+                              title={item.has_pending_edit ? "Edit pending approval - it can be edited again once approved, rejected or withdrawn" : "Edit Record"}
                             >
                               <Edit2 className="h-3.5 w-3.5" />
                             </Button>
@@ -1915,6 +2176,7 @@ export function ReferenceDataTab({
                   <span>Show</span>
                   <div className="w-20">
                     <Combobox
+                      clearable={false}
                       options={[
                         { value: "10", label: "10" },
                         { value: "25", label: "25" },
@@ -1979,24 +2241,79 @@ export function ReferenceDataTab({
                 </div>
               </div>
             )}
+              </>
+            )}
           </div>
         </div>
       </CardContent>
 
-      {/* Add / Edit Master Record Dialog Modal */}
-      <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="sm:max-w-lg bg-white rounded-2xl p-6">
+      {/* Add / Edit / Review Master Record Dialog Modal */}
+      <Dialog open={isDialogOpen} onOpenChange={(open) => { setIsDialogOpen(open); if (!open) { setIsReviewRejecting(false); setRejectionReason("") } }}>
+        <DialogContent className="sm:max-w-lg bg-white rounded-2xl p-6 max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold flex items-center gap-2">
-              <CategoryIcon className="h-5 w-5 text-primary" />
-              {dialogMode === "add" ? `Add New ${selectedCategoryMeta.label}` : `Edit ${selectedCategoryMeta.label}`}
+              {dialogMode === "review" ? (
+                <Check className="h-5 w-5 text-emerald-600" />
+              ) : (
+                <CategoryIcon className="h-5 w-5 text-primary" />
+              )}
+              {dialogMode === "add"
+                ? `Add New ${selectedCategoryMeta.label}`
+                : dialogMode === "review"
+                  ? "Review & Approve"
+                  : `Edit ${selectedCategoryMeta.label}`}
             </DialogTitle>
             <DialogDescription className="text-xs">
               {dialogMode === "add"
                 ? `Create a reusable dropdown entry for ${selectedCategoryMeta.label}.`
-                : `Modify master details for ${selectedCategoryMeta.label}. Changes update referenced dropdowns.`}
+                : dialogMode === "review"
+                  ? "Review the submitted values below. You can edit any field before approving, or reject the request."
+                  : `Modify master details for ${selectedCategoryMeta.label}. Changes update referenced dropdowns.`}
             </DialogDescription>
           </DialogHeader>
+
+          {dialogMode === "review" && editingItem?.request_type === "edit" && editingItem?.pending_changes && (() => {
+            const pc = typeof editingItem.pending_changes === "string"
+              ? (() => { try { return JSON.parse(editingItem.pending_changes) } catch { return {} } })()
+              : editingItem.pending_changes
+            const REF_FIELD_LABELS: Record<string, string> = {
+              name: "Name",
+              state_name: "State Name",
+              gst_state_code: "GST State Code",
+              state_code: "State Code",
+              short_name: "Short Name",
+              district_name: "District Name",
+              sub_district_name: "Sub-District Name",
+              rto_name: "RTO Name",
+              code: "Code",
+              description: "Description",
+              rate: "Rate (%)",
+              country: "Country",
+              pucc_applicable: "PUCC Applicable",
+              driver_valid_upto_field: "Driver Valid Upto Field",
+              status: "Status",
+            }
+            const changedKeys = Object.keys(pc || {}).filter((k) => String(pc[k] ?? "") !== String(editingItem[k] ?? ""))
+            return (
+              <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 space-y-1.5">
+                <p className="text-xs font-semibold text-blue-800">Proposed changes to an existing record</p>
+                {changedKeys.length === 0 ? (
+                  <p className="text-xs text-blue-600">No field differs from the current record.</p>
+                ) : (
+                  <div className="space-y-1">
+                    {changedKeys.map((k) => (
+                      <div key={k} className="text-xs flex flex-wrap gap-1">
+                        <span className="font-medium text-slate-600">{REF_FIELD_LABELS[k] || k}:</span>
+                        <span className="text-red-600 line-through">{String(editingItem[k] ?? "—") || "—"}</span>
+                        <span className="text-slate-400">→</span>
+                        <span className="text-emerald-700 font-medium">{String(pc[k] ?? "—") || "—"}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
 
           <form onSubmit={handleSaveForm} className="space-y-4 py-2">
             {/* Form Fields by Category */}
@@ -2403,7 +2720,7 @@ export function ReferenceDataTab({
 
             {selectedCategory === "msme_registration_type" && (
               <div className="grid gap-1.5">
-                <Label>MSME Registration Type <span className="text-red-500">*</span></Label>
+                <Label>MSME Enterprise Type <span className="text-red-500">*</span></Label>
                 <div className="flex gap-2 mb-1">
                   {["Micro", "Small", "Medium"].map((opt) => (
                     <Button
@@ -2422,6 +2739,32 @@ export function ReferenceDataTab({
                   value={formData.name || ""}
                   onChange={(e) => handleFieldChange("name", e.target.value)}
                   placeholder="e.g. Micro, Small, Medium"
+                />
+                {formErrors.name && <p className="text-[11px] text-red-500 font-medium">{formErrors.name}</p>}
+              </div>
+            )}
+
+            {selectedCategory === "msme_activity_type" && (
+              <div className="grid gap-1.5">
+                <Label>MSME Activity Type <span className="text-red-500">*</span></Label>
+                <div className="flex gap-2 mb-1">
+                  {["Manufacturing", "Services", "Traders"].map((opt) => (
+                    <Button
+                      key={opt}
+                      type="button"
+                      variant={formData.name === opt ? "default" : "outline"}
+                      size="sm"
+                      className="h-8 text-xs font-semibold"
+                      onClick={() => handleFieldChange("name", opt)}
+                    >
+                      {opt}
+                    </Button>
+                  ))}
+                </div>
+                <Input
+                  value={formData.name || ""}
+                  onChange={(e) => handleFieldChange("name", e.target.value)}
+                  placeholder="e.g. Manufacturing, Services, Traders"
                 />
                 {formErrors.name && <p className="text-[11px] text-red-500 font-medium">{formErrors.name}</p>}
               </div>
@@ -2668,6 +3011,7 @@ export function ReferenceDataTab({
               "is_gst_registered",
               "gst_registration_type",
               "msme_registration_type",
+              "msme_activity_type",
               "fssai_licence_type",
             ].includes(selectedCategory) && (
               <div className="grid gap-1.5">
@@ -2685,6 +3029,20 @@ export function ReferenceDataTab({
             )}
 
             {/* Optional Description for generic types */}
+            {selectedCategory === "vehicle_type" && (
+              <div className="grid gap-1.5">
+                <Label htmlFor="dlg_driver_valid_upto">
+                  From driver master which valid upto date would be considered. <span className="text-red-500">*</span>
+                </Label>
+                <Combobox
+                  options={DRIVER_VALID_UPTO_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
+                  value={formData.driver_valid_upto_field || "trans_valid_upto"}
+                  onValueChange={(val) => val && handleFieldChange("driver_valid_upto_field", val)}
+                  searchPlaceholder="Search..."
+                />
+              </div>
+            )}
+
             {![
               "city",
               "post",
@@ -2698,6 +3056,9 @@ export function ReferenceDataTab({
               "gst_rate",
               "fuel_type",
               "rto_code",
+              "gps_company",
+              "gps_type",
+              "gps_installed_by",
             ].includes(selectedCategory) && (
               <div className="grid gap-1.5">
                 <Label htmlFor="dlg_gen_desc">Description / Notes (Optional)</Label>
@@ -2724,28 +3085,130 @@ export function ReferenceDataTab({
               />
             </div>
 
+            {dialogMode === "review" && isReviewRejecting && (
+              <div className="rounded-lg border border-red-200 bg-red-50/70 p-3 space-y-2">
+                <Label className="text-xs font-semibold text-red-700">Rejection Reason (Optional)</Label>
+                <Input
+                  placeholder="Rejection reason (optional)"
+                  value={rejectionReason}
+                  onChange={(e) => setRejectionReason(e.target.value)}
+                  className="bg-white border-red-200 focus-visible:ring-red-400"
+                  autoFocus
+                />
+              </div>
+            )}
+
             <DialogFooter className="gap-2 pt-3 border-t border-slate-100">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setIsDialogOpen(false)}
-                disabled={isSubmitting}
-                className="text-xs"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={isSubmitting}
-                className="bg-primary text-white hover:bg-primary/90 text-xs font-medium"
-              >
-                <Save className="h-3.5 w-3.5 mr-1.5" />
-                {isSubmitting ? "Saving..." : dialogMode === "add" ? "Save Master Record" : "Update Record"}
-              </Button>
+              {dialogMode === "review" ? (
+                isReviewRejecting ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => { setIsReviewRejecting(false); setRejectionReason("") }}
+                      disabled={isReviewing}
+                      className="text-xs"
+                    >
+                      Back
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() => editingItem && handleReviewAction(editingItem, "reject", rejectionReason)}
+                      disabled={isReviewing}
+                      className="bg-destructive text-white hover:bg-destructive/90 text-xs font-medium"
+                    >
+                      <X className="h-3.5 w-3.5 mr-1" />
+                      {isReviewing ? "Rejecting..." : "Confirm Reject"}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setIsDialogOpen(false)}
+                      disabled={isSubmitting || isReviewing}
+                      className="text-xs"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setIsReviewRejecting(true)}
+                      disabled={isSubmitting || isReviewing}
+                      className="border-red-200 text-red-600 hover:bg-red-50 text-xs font-medium"
+                    >
+                      <X className="h-3.5 w-3.5 mr-1" />
+                      Reject
+                    </Button>
+                    <Button
+                      type="submit"
+                      disabled={isSubmitting || isReviewing}
+                      className="bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-medium"
+                    >
+                      <Check className="h-3.5 w-3.5 mr-1" />
+                      {isSubmitting || isReviewing ? "Approving..." : "Approve"}
+                    </Button>
+                  </>
+                )
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setIsDialogOpen(false)}
+                    disabled={isSubmitting}
+                    className="text-xs"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="bg-primary text-white hover:bg-primary/90 text-xs font-medium"
+                  >
+                    <Save className="h-3.5 w-3.5 mr-1.5" />
+                    {isSubmitting ? "Saving..." : dialogMode === "add" ? "Save Master Record" : "Update Record"}
+                  </Button>
+                </>
+              )}
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Reject confirmation */}
+      <AlertDialog open={!!rejectTarget} onOpenChange={(open) => { if (!open && !isReviewing) { setRejectTarget(null); setRejectionReason("") } }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reject Record</AlertDialogTitle>
+            <AlertDialogDescription>
+              Optionally provide a reason. The record will not be used anywhere once rejected.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="px-1 pb-2">
+            <Input
+              placeholder="Rejection reason (optional)"
+              value={rejectionReason}
+              onChange={(e) => setRejectionReason(e.target.value)}
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isReviewing}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isReviewing}
+              onClick={(e) => {
+                e.preventDefault()
+                if (rejectTarget) handleReviewAction(rejectTarget, "reject", rejectionReason)
+              }}
+              className="bg-destructive text-white hover:bg-destructive/90"
+            >
+              {isReviewing ? "Rejecting..." : "Reject"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {/* Delete confirmation */}
       <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && !isDeleting && setDeleteTarget(null)}>
         <AlertDialogContent>
@@ -2772,6 +3235,27 @@ export function ReferenceDataTab({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ReferenceDataBulkImportModal
+        open={bulkImportOpen}
+        onOpenChange={setBulkImportOpen}
+        category={selectedCategory}
+        categoryLabel={selectedCategoryMeta.label}
+        lookups={{
+          allStates,
+          allDistricts,
+          allSubDistricts,
+          allCities,
+          allPosts,
+          stateNameById,
+          districtMapById,
+        }}
+        existingRecords={masterRecords}
+        onSuccess={() => {
+          queryClient.invalidateQueries({ queryKey: ["small-masters", selectedCategory] })
+          queryClient.invalidateQueries({ queryKey: ["small-masters-pending", selectedCategory] })
+        }}
+      />
     </Card>
   )
 }

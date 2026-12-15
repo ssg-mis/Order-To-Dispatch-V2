@@ -1,5 +1,7 @@
 "use client"
 import { useScrollRestoration } from "@/hooks/use-scroll-restoration";
+import { formatUnitOption } from "@/lib/unit-label"
+import { GroupNameLabel } from "@/components/ui/group-name-label"
 
 import React from "react"
 import { Label } from "@/components/ui/label"
@@ -7,12 +9,14 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Boxes, Scale, Receipt, Landmark, Plus, Lock } from "lucide-react"
-import { STATUS_OPTIONS } from "../types"
+import { Warehouse, Boxes, Scale, Receipt, Landmark, Plus, Lock, X } from "lucide-react"
+import { OpeningStockByDepotFields } from "./OpeningStockByDepotFields"
+import { useToast } from "@/components/ui/use-toast"
+import { STATUS_OPTIONS, RawMaterialAdditionalUom } from "../types"
 import { SemiFinishedGoodSectionalHistoryTable } from "@/components/semi-finished-good-sectional-history-table"
 import { getWeightDecimals } from "@/lib/weight-format"
 
-type SemiFinishedGoodSectionType = "basic" | "weight_conversion" | "tax_compliance" | "accounting"
+type SemiFinishedGoodSectionType = "basic" | "weight_conversion" | "tax_compliance" | "accounting" | "depots"
 
 function AutoCalculatedBadge() {
   return (
@@ -35,6 +39,11 @@ export interface SemiFinishedGoodFormProps {
   editingItem?: any | null
   handleSemiFinishedGoodFieldChangeAttempt?: (fieldName: string, section: SemiFinishedGoodSectionType, applyChange: () => void) => void
   setSemiFinishedGoodEffectiveDatesSection?: (section: SemiFinishedGoodSectionType | null) => void
+  activeDepots?: any[]
+  showAdditionalUomSection: boolean
+  setShowAdditionalUomSection: (show: boolean) => void
+  newAdditionalUom: { uom_id: string; conversion_ratio: string }
+  setNewAdditionalUom: React.Dispatch<React.SetStateAction<{ uom_id: string; conversion_ratio: string }>>
 }
 
 export function SemiFinishedGoodForm({
@@ -50,7 +59,15 @@ export function SemiFinishedGoodForm({
   editingItem,
   handleSemiFinishedGoodFieldChangeAttempt,
   setSemiFinishedGoodEffectiveDatesSection,
+  activeDepots = [],
+  showAdditionalUomSection,
+  setShowAdditionalUomSection,
+  newAdditionalUom,
+  setNewAdditionalUom,
 }: SemiFinishedGoodFormProps) {
+  const { toast } = useToast()
+  const primaryUom = unitOptions.find((u: any) => String(u.id) === String(semiFinishedGoodForm.main_uom_id))
+  const primaryUomName = primaryUom?.short_name || primaryUom?.unit_name || "Primary UOM"
   const handleOpenEffectiveDatesView = useScrollRestoration();
 
   const attemptChange = (fieldName: string, section: SemiFinishedGoodSectionType, applyChange: () => void) => {
@@ -87,13 +104,11 @@ export function SemiFinishedGoodForm({
         <Icon className="h-4.5 w-4.5 text-blue-600" />
         <span>{title}</span>
       </Label>
-      {editingItem?.id && (
-        <SemiFinishedGoodSectionalHistoryTable
+      <SemiFinishedGoodSectionalHistoryTable
           section={section}
-          semiFinishedGoodId={editingItem.id}
+          semiFinishedGoodId={editingItem?.id}
           onOpenView={handleOpenEffectiveDatesView((sec: any) => setSemiFinishedGoodEffectiveDatesSection?.(sec))}
         />
-      )}
     </div>
   )
 
@@ -125,15 +140,15 @@ export function SemiFinishedGoodForm({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5 min-w-0">
-            <Label htmlFor="sfg_main_uom_id" className="text-xs font-semibold text-slate-800">UOM</Label>
+            <Label htmlFor="sfg_main_uom_id" className="text-xs font-semibold text-slate-800">Primary UOM</Label>
             <div className="flex items-center gap-2">
               <Select
                 value={semiFinishedGoodForm.main_uom_id ? String(semiFinishedGoodForm.main_uom_id) : ''}
                 onValueChange={val => attemptChange("UOM", "basic", () => setSemiFinishedGoodForm((prev: any) => ({...prev, main_uom_id: val})))}
               >
-                <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select UOM" /></SelectTrigger>
+                <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select Primary UOM" /></SelectTrigger>
                 <SelectContent>
-                  {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{u.short_name || u.unit_name}</SelectItem>)}
+                  {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>)}
                 </SelectContent>
               </Select>
               <Button type="button" variant="outline" size="icon" className="shrink-0 h-9 w-9" onClick={() => openQuickAdd('unit', (id) => setSemiFinishedGoodForm((prev: any) => ({ ...prev, main_uom_id: String(id) })))}>
@@ -149,11 +164,92 @@ export function SemiFinishedGoodForm({
             >
               <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select stock group" /></SelectTrigger>
               <SelectContent>
-                {stockGroupOptions.map((g: any) => <SelectItem key={g.id} value={String(g.id)}>{g.group_name}</SelectItem>)}
+                {stockGroupOptions.map((g: any) => <SelectItem key={g.id} value={String(g.id)}><GroupNameLabel name={g.group_name} /></SelectItem>)}
               </SelectContent>
             </Select>
           </div>
         </div>
+
+        {(showAdditionalUomSection || (semiFinishedGoodForm.additional_uoms || []).length > 0) ? (
+          <div className="rounded-lg border border-slate-200 p-3.5 bg-slate-50/50 space-y-3.5">
+            <p className="text-xs font-semibold text-slate-700">Additional UOM</p>
+            {(semiFinishedGoodForm.additional_uoms || []).length > 0 && (
+              <div className="space-y-2">
+                {(semiFinishedGoodForm.additional_uoms || []).map((row: RawMaterialAdditionalUom, idx: number) => {
+                  const uom = unitOptions.find((u: any) => String(u.id) === String(row.uom_id))
+                  return (
+                    <div key={idx} className="flex items-center justify-between gap-2 bg-white rounded-md px-3 py-2 text-xs border border-slate-200">
+                      <span className="text-slate-700 font-medium">1 {primaryUomName} = {row.conversion_ratio} {uom?.short_name || uom?.unit_name || `UOM #${row.uom_id}`}</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-destructive hover:bg-red-50"
+                        onClick={() => attemptChange("Additional UOMs", "basic", () => setSemiFinishedGoodForm((prev: any) => ({ ...prev, additional_uoms: prev.additional_uoms.filter((_: any, i: number) => i !== idx) })))}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {showAdditionalUomSection ? (
+              <div className="bg-white rounded-lg p-3.5 border border-slate-200 space-y-3.5">
+                <div className="space-y-1.5 min-w-0">
+                  <Label htmlFor="new_additional_uom_ratio" className="text-xs font-semibold text-slate-800">Additional UOM</Label>
+                  <p className="text-[11px] text-slate-500">
+                    Pick an Additional UOM and enter how much of it equals 1 <span className="font-semibold text-slate-700">{primaryUomName}</span> (the Primary UOM). Example: 1 {primaryUomName} = 1000 Kilograms.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-700 shrink-0 whitespace-nowrap">1 {primaryUomName}</span>
+                    <span className="text-xs font-semibold text-slate-400 shrink-0">=</span>
+                    <Input id="new_additional_uom_ratio" type="number" min={0} className="text-xs w-28 shrink-0" value={newAdditionalUom.conversion_ratio} onChange={e => { const val = e.target.value; attemptChange("Additional UOMs", "basic", () => setNewAdditionalUom((prev: any) => ({...prev, conversion_ratio: val}))) }} placeholder="e.g. 1000" />
+                    <Select value={newAdditionalUom.uom_id} onValueChange={val => attemptChange("Additional UOMs", "basic", () => setNewAdditionalUom((prev: any) => ({...prev, uom_id: val})))}>
+                      <SelectTrigger id="new_additional_uom_id" className="w-full text-xs"><SelectValue placeholder="Select Additional UOM" /></SelectTrigger>
+                      <SelectContent>
+                        {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                    <Button type="button" variant="outline" size="icon" className="shrink-0 h-9 w-9" onClick={() => openQuickAdd('unit', (id) => setNewAdditionalUom(prev => ({ ...prev, uom_id: String(id) })))}>
+                      <Plus className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="outline" size="sm" className="text-xs" onClick={() => {
+                    setNewAdditionalUom({ uom_id: '', conversion_ratio: '' })
+                    setShowAdditionalUomSection(false)
+                  }}>Cancel</Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="text-xs"
+                    onClick={() => {
+                      if (!newAdditionalUom.uom_id || !newAdditionalUom.conversion_ratio) {
+                        toast({ title: "Error", description: "Enter the quantity and select the Additional UOM", variant: "destructive" })
+                        return
+                      }
+                      attemptChange("Additional UOMs", "basic", () => setSemiFinishedGoodForm((prev: any) => ({ ...prev, additional_uoms: [...(prev.additional_uoms || []), { uom_id: newAdditionalUom.uom_id, conversion_ratio: newAdditionalUom.conversion_ratio }] })))
+                      setNewAdditionalUom({ uom_id: '', conversion_ratio: '' })
+                      setShowAdditionalUomSection(false)
+                    }}
+                  >
+                    Add
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button type="button" variant="outline" size="sm" className="w-fit text-xs" onClick={() => setShowAdditionalUomSection(true)}>
+                <Plus className="h-3.5 w-3.5 mr-1" /> Add Another Additional UOM
+              </Button>
+            )}
+          </div>
+        ) : (
+          <Button type="button" variant="outline" size="sm" className="w-fit text-xs" onClick={() => setShowAdditionalUomSection(true)}>
+            <Plus className="h-3.5 w-3.5 mr-1" /> Add Additional UOM
+          </Button>
+        )}
       </div>
 
       {/* 2. Weight Conversion */}
@@ -183,7 +279,7 @@ export function SemiFinishedGoodForm({
             >
               <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select unit" /></SelectTrigger>
               <SelectContent>
-                {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{u.short_name || u.unit_name}</SelectItem>)}
+                {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -223,7 +319,7 @@ export function SemiFinishedGoodForm({
             >
               <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select unit" /></SelectTrigger>
               <SelectContent>
-                {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{u.short_name || u.unit_name}</SelectItem>)}
+                {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -259,7 +355,7 @@ export function SemiFinishedGoodForm({
             >
               <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select unit" /></SelectTrigger>
               <SelectContent>
-                {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{u.short_name || u.unit_name}</SelectItem>)}
+                {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -378,6 +474,12 @@ export function SemiFinishedGoodForm({
           />
           <Label htmlFor="sfg_batch_tracking_enabled" className="cursor-pointer text-xs font-semibold text-slate-800">Enable batch tracking for this item</Label>
         </div>
+      </div>
+
+      {/* Opening Stock by Depot */}
+      <div className="border-t border-slate-200 pt-4 space-y-3">
+        <SectionHeader title="Opening Stock by Depot" section="depots" icon={Warehouse} />
+        <OpeningStockByDepotFields form={semiFinishedGoodForm} setForm={setSemiFinishedGoodForm} activeDepots={activeDepots} attemptChange={attemptChange} />
       </div>
     </div>
   )

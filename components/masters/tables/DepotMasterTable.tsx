@@ -2,10 +2,13 @@
 
 import React from "react"
 import { TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/components/ui/table"
+import { MasterDataTable } from "./MasterDataTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Pencil, Trash2, CheckCircle2, Eye, Check, X, SortAsc, SortDesc } from "lucide-react"
+import { Pencil, Trash2, Eye, SortAsc, SortDesc } from "lucide-react"
 import { Depot } from "../types"
+import { PendingEditBadge } from "@/components/masters/PendingEditBadge"
+import { PendingApprovalTable } from "@/components/masters/PendingApprovalTable"
 
 interface DepotMasterTableProps {
   depotSubTab: "active" | "pending"
@@ -59,133 +62,26 @@ export const DepotMasterTable: React.FC<DepotMasterTableProps> = ({
 }) => {
   if (depotSubTab === "pending") {
     return (
-      <div className="flex flex-col h-[600px]">
-        <div className="flex-1 overflow-auto rounded-b-2xl">
-          {pendingDepots.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-full gap-3 text-slate-400">
-              <CheckCircle2 className="h-10 w-10 text-emerald-300" />
-              <p className="text-sm font-medium">No pending approvals</p>
-            </div>
-          ) : (
-            <>
-              {/* Mobile card view */}
-              <div className="md:hidden p-3 space-y-3">
-                {pendingDepots.map((item) => {
-                  const isEdit = item.request_type === "edit"
-                  const submittedBy = isEdit ? item.pending_edit_by_name || item.created_by_name : item.created_by_name
-                  const submittedOn = isEdit ? item.pending_edit_at : item.created_at
-                  return (
-                    <div key={item.depot_id} className="border border-slate-100 rounded-xl p-4 bg-white shadow-sm space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="font-semibold text-slate-800 truncate">{item.depot_name}</p>
-                          <p className="text-xs text-slate-500">{item.depot_id}</p>
-                        </div>
-                        <Badge
-                          variant="outline"
-                          className={isEdit ? "border-blue-300 text-blue-700 bg-blue-50 shrink-0" : "border-emerald-300 text-emerald-700 bg-emerald-50 shrink-0"}
-                        >
-                          {isEdit ? "Edit" : "New"}
-                        </Badge>
-                      </div>
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-500">
-                        <div className="col-span-2">
-                          <span className="font-medium text-slate-600">State: </span>
-                          {item.state || "—"}
-                        </div>
-                        <div className="col-span-2">
-                          <span className="font-medium text-slate-600">Submitted By: </span>
-                          {submittedBy || "—"}
-                        </div>
-                        <div className="col-span-2">
-                          <span className="font-medium text-slate-600">Submitted On: </span>
-                          {submittedOn ? new Date(submittedOn).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—"}
-                        </div>
-                      </div>
-                      <div className="pt-2 border-t border-slate-50 flex gap-2 w-full justify-end">
-                        <Button
-                          size="sm"
-                          onClick={() => openApprovalModal("depots", item)}
-                          disabled={isReviewing}
-                          className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white px-3 rounded-lg text-xs flex-1"
-                        >
-                          <Check className="h-3.5 w-3.5 mr-1" />
-                          Approve
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setRejectDialogContext({ tab: "depots", id: item.id })}
-                          disabled={isReviewing}
-                          className="h-8 border-red-200 text-red-600 hover:bg-red-50 px-3 rounded-lg text-xs flex-1"
-                        >
-                          <X className="h-3.5 w-3.5 mr-1" />
-                          Reject
-                        </Button>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-
-              {/* Desktop Table View */}
-              <table className="hidden md:table w-full caption-bottom text-sm">
-                <TableHeader className="sticky top-0 z-20 bg-amber-50 shadow-sm">
-                  <TableRow className="hover:bg-transparent border-b">
-                    <TableHead className="pl-6">ID</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Depot Name</TableHead>
-                    <TableHead>State</TableHead>
-                    <TableHead>Salesman/Broker</TableHead>
-                    <TableHead>Submitted By</TableHead>
-                    <TableHead>Submitted On</TableHead>
-                    <TableHead className="text-right pr-6">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {pendingDepots.map((item) => {
-                    const isEdit = item.request_type === "edit"
-                    const submittedBy = isEdit ? item.pending_edit_by_name || item.created_by_name : item.created_by_name
-                    const submittedOn = isEdit ? item.pending_edit_at : item.created_at
-                    return (
-                      <TableRow key={item.depot_id} className="hover:bg-amber-50/30 border-b border-slate-50 h-16">
-                        <TableCell className="font-medium pl-6 text-slate-500">{item.depot_id}</TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className={isEdit ? "border-blue-300 text-blue-700 bg-blue-50" : "border-emerald-300 text-emerald-700 bg-emerald-50"}>
-                            {isEdit ? "Edit" : "New"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="font-semibold text-slate-900">{item.depot_name}</TableCell>
-                        <TableCell>{item.state || "—"}</TableCell>
-                        <TableCell>{submittedBy || "—"}</TableCell>
-                        <TableCell className="text-slate-500 text-xs">
-                          {submittedOn ? new Date(submittedOn).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—"}
-                        </TableCell>
-                        <TableCell className="text-right pr-6">
-                          <div className="flex justify-end gap-2">
-                            <Button size="sm" onClick={() => openApprovalModal("depots", item)} disabled={isReviewing} className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white px-3 rounded-lg">
-                              <Check className="h-3.5 w-3.5 mr-1" /> Approve
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setRejectDialogContext({ tab: "depots", id: item.id })}
-                              disabled={isReviewing}
-                              className="h-8 border-red-200 text-red-600 hover:bg-red-50 px-3 rounded-lg"
-                            >
-                              <X className="h-3.5 w-3.5 mr-1" /> Reject
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </table>
-            </>
-          )}
-        </div>
-      </div>
+      <PendingApprovalTable
+        pendingItems={pendingDepots}
+        tabName="depots"
+        isReviewing={isReviewing}
+        openApprovalModal={openApprovalModal}
+        setRejectDialogContext={setRejectDialogContext}
+        codeLabel="ID"
+        getCode={(item) => item.depot_id}
+        nameLabel="Depot Name"
+        getName={(item) => item.depot_name}
+        getRowKey={(item, i) => item.id ?? item.depot_id ?? i}
+        extraColumns={[
+          {
+            key: "state",
+            header: "State",
+            mobileFullWidth: true,
+            render: (item) => item.state || "—",
+          },
+        ]}
+      />
     )
   }
 
@@ -215,7 +111,7 @@ export const DepotMasterTable: React.FC<DepotMasterTableProps> = ({
                     <p className="text-xs text-slate-500">{item.depot_id}</p>
                   </div>
                   <div className="flex gap-1 shrink-0">
-                    <Button variant="ghost" size="icon" onClick={() => openEditDialog(item)} className="h-8 w-8 text-blue-600 hover:bg-blue-50" disabled={!canEditActiveTab} title={!canEditActiveTab ? "View Only" : "Edit"}>
+                    <Button variant="ghost" size="icon" onClick={() => openEditDialog(item)} className="h-8 w-8 text-blue-600 hover:bg-blue-50" disabled={!canEditActiveTab || Boolean((item as any).has_pending_edit)} title={!canEditActiveTab ? "View Only" : (item as any).has_pending_edit ? "Edit pending approval - it can be edited again once approved, rejected or withdrawn" : "Edit"}>
                       <Pencil className="h-4 w-4" />
                     </Button>
                     <Button variant="ghost" size="icon" onClick={() => { setDeletingItem(item); setIsDeleteDialogOpen(true); }} className="h-8 w-8 text-destructive hover:bg-red-50" disabled={!canEditExisting} title={!canEditExisting ? "Admin Only" : "Delete"}>
@@ -237,11 +133,7 @@ export const DepotMasterTable: React.FC<DepotMasterTableProps> = ({
                   <Badge variant={item.status === "Active" ? "default" : "secondary"} className={item.status === "Active" ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200 border-none" : ""}>
                     {item.status}
                   </Badge>
-                  {(item as any).has_pending_edit && (
-                    <Badge variant="outline" className="border-amber-300 text-amber-700 bg-amber-50">
-                      Edit pending approval
-                    </Badge>
-                  )}
+                  {(item as any).has_pending_edit && <PendingEditBadge item={item} master={"depots"} label="Pending approval" />}
                 </div>
               </div>
             ))}
@@ -260,7 +152,7 @@ export const DepotMasterTable: React.FC<DepotMasterTableProps> = ({
       {/* Desktop table */}
       <div className="hidden md:flex flex-col h-[600px]">
         <div className="flex-1 overflow-auto rounded-b-2xl">
-          <table className="w-full caption-bottom text-sm">
+          <MasterDataTable tableKey="depots" className="w-full caption-bottom text-sm">
             <TableHeader className="sticky top-0 z-20 bg-slate-50 shadow-sm">
               <TableRow className="hover:bg-transparent border-b">
                 <TableHead className="pl-6 cursor-pointer select-none hover:bg-slate-100 transition-colors" onClick={() => toggleSort("depot_id", depotSort, setDepotSort)}>
@@ -309,16 +201,12 @@ export const DepotMasterTable: React.FC<DepotMasterTableProps> = ({
                           <Badge variant={item.status === "Active" ? "default" : "secondary"} className={item.status === "Active" ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200 border-none" : ""}>
                             {item.status}
                           </Badge>
-                          {(item as any).has_pending_edit && (
-                            <Badge variant="outline" className="border-amber-300 text-amber-700 bg-amber-50 whitespace-nowrap" title="An edit to this record is awaiting admin approval">
-                              Edit pending
-                            </Badge>
-                          )}
+                          {(item as any).has_pending_edit && <PendingEditBadge item={item} master={"depots"} label="Pending approval" />}
                         </div>
                       </TableCell>
                       <TableCell className="text-right pr-6">
                         <div className="flex justify-end gap-2">
-                          <Button variant="ghost" size="icon" onClick={() => openEditDialog(item)} className="h-8 w-8 text-blue-600 hover:bg-blue-50" disabled={!canEditActiveTab} title={!canEditActiveTab ? "View Only" : "Edit Depot"}>
+                          <Button variant="ghost" size="icon" onClick={() => openEditDialog(item)} className="h-8 w-8 text-blue-600 hover:bg-blue-50" disabled={!canEditActiveTab || Boolean((item as any).has_pending_edit)} title={!canEditActiveTab ? "View Only" : (item as any).has_pending_edit ? "Edit pending approval - it can be edited again once approved, rejected or withdrawn" : "Edit Depot"}>
                             <Pencil className="h-4 w-4" />
                           </Button>
                           <Button variant="ghost" size="icon" onClick={() => { setDeletingItem(item); setIsDeleteDialogOpen(true); }} className="h-8 w-8 text-destructive hover:bg-red-50" disabled={!canEditExisting} title={!canEditExisting ? "Admin Only" : "Delete Depot"}>
@@ -346,7 +234,7 @@ export const DepotMasterTable: React.FC<DepotMasterTableProps> = ({
                 </>
               )}
             </TableBody>
-          </table>
+          </MasterDataTable>
         </div>
       </div>
     </>

@@ -1,5 +1,6 @@
 "use client"
 import { useScrollRestoration } from "@/hooks/use-scroll-restoration";
+import { sortGroupsSystemFirst } from "@/lib/group-options-sort"
 
 import React from "react"
 import { Label } from "@/components/ui/label"
@@ -45,12 +46,10 @@ export function LedgerGroupForm({
           <BookOpen className="h-4.5 w-4.5 text-blue-600" />
           <span>Ledger Group Details</span>
         </Label>
-        {editingItem?.id && (
-          <LedgerGroupSectionalHistoryTable
-            ledgerGroupId={editingItem.id}
+        <LedgerGroupSectionalHistoryTable
+            ledgerGroupId={editingItem?.id}
             onOpenView={handleOpenEffectiveDatesView(() => setLedgerGroupEffectiveDatesOpen?.(true))}
           />
-        )}
       </div>
 
       {isSystemRow && (
@@ -83,7 +82,7 @@ export function LedgerGroupForm({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div className="space-y-1.5 min-w-0">
           <Label className="text-xs font-semibold text-slate-800">Under (Parent Group)</Label>
-          <Combobox
+          <Combobox clearable
             options={(ledgerGroupOptionsData || []).filter((g: any) => g.id !== editingItem?.id).map((g: any) => ({ value: String(g.id), label: g.group_name }))}
             value={ledgerGroupForm.parent_id ? String(ledgerGroupForm.parent_id) : ""}
             onValueChange={val => attemptChange("Under (Parent Group)", () => setLedgerGroupForm((prev: any) => ({...prev, parent_id: val ? parseInt(val, 10) : null, nature_of_group: ""})))}
@@ -162,12 +161,10 @@ export function StockGroupForm({
           <Layers className="h-4.5 w-4.5 text-blue-600" />
           <span>Stock Group Details</span>
         </Label>
-        {editingItem?.id && (
-          <StockGroupSectionalHistoryTable
-            stockGroupId={editingItem.id}
+        <StockGroupSectionalHistoryTable
+            stockGroupId={editingItem?.id}
             onOpenView={handleOpenEffectiveDatesView(() => setStockGroupEffectiveDatesOpen?.(true))}
           />
-        )}
       </div>
 
       {isSystemRow && (
@@ -201,7 +198,7 @@ export function StockGroupForm({
         <div className="space-y-1.5 min-w-0">
           <Label className="text-xs font-semibold text-slate-800">Under (Parent Group)</Label>
           <Combobox
-            options={(stockGroupOptionsData || []).filter((g: any) => g.id !== editingItem?.id).map((g: any) => ({ value: String(g.id), label: g.group_name }))}
+            options={sortGroupsSystemFirst((stockGroupOptionsData || []).filter((g: any) => g.id !== editingItem?.id)).map((g: any) => ({ value: String(g.id), label: g.group_name }))}
             value={stockGroupForm.parent_id ? String(stockGroupForm.parent_id) : ""}
             onValueChange={val => attemptChange("Under (Parent Group)", () => setStockGroupForm((prev: any) => ({...prev, parent_id: val ? parseInt(val, 10) : null})))}
             placeholder="Select parent group"
@@ -258,12 +255,10 @@ export function UnitForm({
           <Ruler className="h-4.5 w-4.5 text-blue-600" />
           <span>Unit Details</span>
         </Label>
-        {editingItem?.id && (
-          <UnitSectionalHistoryTable
-            unitId={editingItem.id}
+        <UnitSectionalHistoryTable
+            unitId={editingItem?.id}
             onOpenView={handleOpenEffectiveDatesView(() => setUnitEffectiveDatesOpen?.(true))}
           />
-        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -310,10 +305,13 @@ export function UnitForm({
             min={0}
             max={6}
             step={1}
+            inputMode="numeric"
+            onKeyDown={(e) => { if ([".", ",", "e", "E", "+", "-"].includes(e.key)) e.preventDefault() }}
+            onPaste={(e) => { if (!/^\d+$/.test(e.clipboardData.getData("text").trim())) e.preventDefault() }}
             className="text-xs font-medium"
             value={unitForm.decimal_places ?? 2}
             onChange={e => {
-              const val = e.target.value
+              const val = e.target.value.replace(/\D/g, "")
               attemptChange("Decimal Places", () => setUnitForm((prev: any) => ({...prev, decimal_places: val})))
             }}
           />

@@ -5,10 +5,11 @@ import React from "react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Combobox } from "@/components/ui/combobox"
-import { FileUploadField } from "@/components/file-upload-field"
+import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-field"
 import { User, FileText, MapPin } from "lucide-react"
 import { STATUS_OPTIONS } from "../types"
+import { RtoCodeSelect } from "./RtoCodeSelect"
+import { AddressLocationFields } from "./AddressLocationFields"
 import { DriverSectionalHistoryTable } from "@/components/driver-sectional-history-table"
 
 type DriverSectionType = "basic" | "license_rto" | "identity_address"
@@ -60,13 +61,11 @@ export function DriverForm({
         <Icon className="h-4.5 w-4.5 text-blue-600" />
         <span>{title}</span>
       </Label>
-      {editingItem?.id && (
-        <DriverSectionalHistoryTable
+      <DriverSectionalHistoryTable
           section={section}
-          driverId={editingItem.id}
+          driverId={editingItem?.id}
           onOpenView={handleOpenEffectiveDatesView((sec: any) => setDriverEffectiveDatesSection?.(sec))}
         />
-      )}
     </div>
   )
 
@@ -139,19 +138,6 @@ export function DriverForm({
               placeholder="email@example.com"
             />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="pan_no" className="text-xs font-semibold text-slate-800">PAN No</Label>
-            <Input
-              id="pan_no"
-              className="text-xs font-medium"
-              value={driverForm.pan_no ?? ""}
-              onChange={e => {
-                const val = e.target.value
-                attemptChange("PAN No", "basic", () => setDriverForm((prev: any) => ({...prev, pan_no: val})))
-              }}
-              placeholder="Permanent Account Number"
-            />
-          </div>
         </div>
       </div>
 
@@ -173,46 +159,13 @@ export function DriverForm({
               placeholder="DL Number"
             />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="driving_licence_type" className="text-xs font-semibold text-slate-800">DL Type</Label>
-            <Input
-              id="driving_licence_type"
-              className="text-xs font-medium"
-              value={driverForm.driving_licence_type ?? ""}
-              onChange={e => {
-                const val = e.target.value
-                attemptChange("DL Type", "license_rto", () => setDriverForm((prev: any) => ({...prev, driving_licence_type: val})))
-              }}
-              placeholder="e.g. LMV/HMV"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="space-y-1.5">
-            <Label htmlFor="valid_upto" className="text-xs font-semibold text-slate-800">DL Valid Upto</Label>
-            <Input
-              id="valid_upto"
-              type="date"
-              className="text-xs font-medium"
-              value={driverForm.valid_upto?.split('T')[0] || ''}
-              onChange={e => {
-                const val = e.target.value
-                attemptChange("DL Valid Upto", "license_rto", () => setDriverForm((prev: any) => ({...prev, valid_upto: val})))
-              }}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="rto" className="text-xs font-semibold text-slate-800">RTO</Label>
-            <Input
-              id="rto"
-              className="text-xs font-medium"
-              value={driverForm.rto ?? ""}
-              onChange={e => {
-                const val = e.target.value
-                attemptChange("RTO", "license_rto", () => setDriverForm((prev: any) => ({...prev, rto: val})))
-              }}
-              placeholder="RTO"
+          <div className="space-y-1.5 min-w-0">
+            <Label htmlFor="rto_id" className="text-xs font-semibold text-slate-800">RTO Code (Reference)</Label>
+            <RtoCodeSelect
+              id="rto_id"
+              value={driverForm.rto_id}
+              activeRtoCodes={activeRtoCodes}
+              onValueChange={val => attemptChange("RTO Code (Reference)", "license_rto", () => setDriverForm((prev: any) => ({...prev, rto_id: val ? parseInt(val, 10) : null})))}
             />
           </div>
         </div>
@@ -246,21 +199,6 @@ export function DriverForm({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="space-y-1.5 min-w-0">
-            <Label htmlFor="rto_id" className="text-xs font-semibold text-slate-800">RTO Code (Reference)</Label>
-            <Select
-              value={driverForm.rto_id ? String(driverForm.rto_id) : ''}
-              onValueChange={val => attemptChange("RTO Code", "license_rto", () => setDriverForm((prev: any) => ({...prev, rto_id: val ? parseInt(val, 10) : null})))}
-            >
-              <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select RTO code" /></SelectTrigger>
-              <SelectContent>
-                {activeRtoCodes.map((r: any) => <SelectItem key={r.id} value={String(r.id)}>{r.code} - {r.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
         <div className="space-y-1.5">
           <FileUploadField
             label="Driving Licence Upload"
@@ -268,12 +206,8 @@ export function DriverForm({
             value={driverForm.dl_upload || ""}
             helperText="Max file size: 20 MB"
             uploading={false}
-            onFilesSelected={(files) => {
-              if (files[0]) {
-                const file = files[0]
-                attemptChange("Driving Licence Upload", "license_rto", () => handleFileUpload(file, "dl_upload"))
-              }
-            }}
+            onBeforeOpen={() => confirmBeforePicker(attemptChange, "Driving Licence Upload", "license_rto")}
+            onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "dl_upload")}
             onRemove={() => attemptChange("Driving Licence Upload", "license_rto", () => handleFileRemove("dl_upload"))}
           />
         </div>
@@ -283,12 +217,12 @@ export function DriverForm({
       <div className="border-t border-slate-200 pt-4 space-y-3">
         <SectionHeader title="Identity & Address" section="identity_address" icon={MapPin} />
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
           <div className="space-y-1.5">
-            <Label htmlFor="aadhaar_no" className="text-xs font-semibold text-slate-800">Aadhaar No</Label>
+            <Label htmlFor="aadhaar_no" className="text-xs font-semibold text-slate-800 leading-5 flex items-center">Aadhaar No</Label>
             <Input
               id="aadhaar_no"
-              className="text-xs font-medium"
+              className="h-9 text-xs font-medium"
               value={driverForm.aadhaar_no ?? ""}
               onChange={e => {
                 const val = e.target.value
@@ -298,63 +232,107 @@ export function DriverForm({
             />
           </div>
           <div className="space-y-1.5">
+            <Label className="text-xs font-semibold text-slate-800 leading-5 flex items-center justify-between">
+              <span>Aadhaar Upload</span>
+              {Boolean(driverForm.aadhaar_upload) && (
+                <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
+                  Uploaded
+                </span>
+              )}
+            </Label>
             <FileUploadField
-              label="Aadhaar Upload"
               accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf"
               value={driverForm.aadhaar_upload || ""}
               helperText="Max file size: 20 MB"
               uploading={false}
-              onFilesSelected={(files) => {
-                if (files[0]) {
-                  const file = files[0]
-                  attemptChange("Aadhaar Upload", "identity_address", () => handleFileUpload(file, "aadhaar_upload"))
-                }
-              }}
+              className="space-y-1.5"
+              triggerClassName="h-9"
+              onBeforeOpen={() => confirmBeforePicker(attemptChange, "Aadhaar Upload", "identity_address")}
+              onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "aadhaar_upload")}
               onRemove={() => attemptChange("Aadhaar Upload", "identity_address", () => handleFileRemove("aadhaar_upload"))}
             />
           </div>
         </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="address_line1" className="text-xs font-semibold text-slate-800">Address</Label>
-          <Input
-            id="address_line1"
-            className="text-xs font-medium"
-            value={driverForm.address_line1 ?? ""}
-            onChange={e => {
-              const val = e.target.value
-              attemptChange("Address", "identity_address", () => setDriverForm((prev: any) => ({...prev, address_line1: val})))
-            }}
-            placeholder="Full address"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="space-y-1.5 min-w-0">
-            <Label htmlFor="state_id" className="text-xs font-semibold text-slate-800">State</Label>
-            <Combobox
-              options={activeStates.map((s: any) => ({ value: String(s.id), label: [s.gst_state_code, s.short_name, s.state_name].filter(Boolean).join(" ") }))}
-              value={driverForm.state_id ? String(driverForm.state_id) : ""}
-              onValueChange={val => {
-                const selected = activeStates.find((s: any) => String(s.id) === val)
-                attemptChange("State", "identity_address", () => setDriverForm((prev: any) => ({...prev, state_id: val ? parseInt(val, 10) : null, state: selected?.state_name || prev.state })))
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
+          <div className="space-y-1.5">
+            <Label htmlFor="pan_no" className="text-xs font-semibold text-slate-800 leading-5 flex items-center">PAN No</Label>
+            <Input
+              id="pan_no"
+              className="h-9 text-xs font-medium uppercase"
+              value={driverForm.pan_no ?? ""}
+              onChange={e => {
+                const val = e.target.value.toUpperCase()
+                attemptChange("PAN No", "identity_address", () => setDriverForm((prev: any) => ({...prev, pan_no: val})))
               }}
-              placeholder="Select state"
-              searchPlaceholder="Search state..."
+              placeholder="Permanent Account Number"
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="pincode" className="text-xs font-semibold text-slate-800">Pincode</Label>
+            <Label className="text-xs font-semibold text-slate-800 leading-5 flex items-center justify-between">
+              <span>PAN Upload</span>
+              {Boolean(driverForm.pan_upload) && (
+                <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
+                  Uploaded
+                </span>
+              )}
+            </Label>
+            <FileUploadField
+              accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf"
+              value={driverForm.pan_upload || ""}
+              helperText="Max file size: 20 MB"
+              uploading={false}
+              className="space-y-1.5"
+              triggerClassName="h-9"
+              onBeforeOpen={() => confirmBeforePicker(attemptChange, "PAN Upload", "identity_address")}
+              onFilesSelected={(files) => files[0] && handleFileUpload(files[0], "pan_upload")}
+              onRemove={() => attemptChange("PAN Upload", "identity_address", () => handleFileRemove("pan_upload"))}
+            />
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 p-3 space-y-3 bg-slate-50/40">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+            <span className="text-xs font-bold text-slate-900">Address</span>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="address_line1" className="text-xs font-medium text-slate-800">Address Line</Label>
             <Input
-              id="pincode"
-              className="text-xs font-medium"
-              value={driverForm.pincode ?? ""}
+              id="address_line1"
+              className="text-xs font-medium bg-white"
+              value={driverForm.address_line1 ?? ""}
               onChange={e => {
                 const val = e.target.value
-                attemptChange("Pincode", "identity_address", () => setDriverForm((prev: any) => ({...prev, pincode: val})))
+                attemptChange("Address Line", "identity_address", () => setDriverForm((prev: any) => ({ ...prev, address_line1: val })))
               }}
-              placeholder="Pincode"
+              placeholder="Address"
             />
+          </div>
+          <AddressLocationFields
+            value={driverForm as any}
+            activeStates={activeStates}
+            fieldClassName="bg-white"
+            onChange={(patch, label) =>
+              attemptChange(label, "identity_address", () => setDriverForm((prev: any) => ({ ...prev, ...patch })))
+            }
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="pincode" className="text-xs font-medium text-slate-800">Pincode</Label>
+              <Input
+                id="pincode"
+                className={`font-mono text-xs bg-white ${driverForm.pincode && !/^[0-9]{6}$/.test(String(driverForm.pincode)) ? "border-red-500 focus-visible:ring-red-400" : ""}`}
+                value={driverForm.pincode ?? ""}
+                onChange={e => {
+                  const val = e.target.value.replace(/[^0-9]/g, "").slice(0, 6)
+                  attemptChange("Pincode", "identity_address", () => setDriverForm((prev: any) => ({ ...prev, pincode: val })))
+                }}
+                placeholder="PIN Code (6 digits)"
+              />
+              {driverForm.pincode && !/^[0-9]{6}$/.test(String(driverForm.pincode)) && (
+                <p className="text-xs text-red-500 mt-1">PIN Code must be exactly 6 digits</p>
+              )}
+            </div>
           </div>
         </div>
       </div>

@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import React, { useState, useMemo, useCallback } from "react"
 import { cn } from "@/lib/utils"
 import { Card } from "@/components/ui/card"
@@ -231,7 +232,7 @@ export function StageHistoryTab({
       })
       .filter(([key, value]) => {
         if (!historySearch) return true
-        return key.toLowerCase().includes(s) || String(value).toLowerCase().includes(s)
+        return matchesSearch(key, s) || matchesSearch(String(value), s)
       })
       .forEach(([key, value]) => {
         const level = FIELD_GROUPS[key] ?? 999

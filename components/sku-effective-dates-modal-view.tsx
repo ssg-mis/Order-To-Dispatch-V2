@@ -1,6 +1,10 @@
 "use client"
 
+import { resolveUnit } from "@/lib/unit-pick"
+import { withComputedSkuWeights, withSemiFinishedGood } from "@/lib/sku-weights"
 import {useState, useMemo, useEffect, useRef} from "react"
+import { displaySkuFieldLabel } from "@/lib/field-labels"
+import { formatUnitOption } from "@/lib/unit-label"
 import { fmtDate, fmtDateTime, fmtHistoryAmount } from "@/lib/table-format"
 import { fmtHistoryWeight } from "@/lib/weight-col"
 import { getWeightDecimals } from "@/lib/weight-format"
@@ -15,6 +19,7 @@ import {
   Package,
   Scale,
   Receipt,
+  Landmark,
   Warehouse,
   Plus,
   Save,
@@ -29,9 +34,12 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
 import { masterHistoryApi, skuDetailsApi, inventoryApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { useToast } from "@/hooks/use-toast"
 
-type SkuSectionType = "basic" | "uom" | "weights" | "tax" | "depots"
+type SkuSectionType = "basic" | "uom" | "weights" | "tax" | "accounting" | "depots"
 
 interface SkuEffectiveDatesModalViewProps {
   skuId: number
@@ -47,6 +55,7 @@ interface SkuEffectiveDatesModalViewProps {
   activeSacCodes?: any[]
   activeHsnCodes?: any[]
   activeUqcCodes?: any[]
+  ledgerOptions?: any[]
   activeDepots?: any[]
   openingStockByDepot?: Record<string, string>
   onBack: () => void
@@ -67,6 +76,7 @@ export function SkuEffectiveDatesModalView({
   activeSacCodes = [],
   activeHsnCodes = [],
   activeUqcCodes = [],
+  ledgerOptions = [],
   activeDepots = [],
   openingStockByDepot = {},
   onBack,
@@ -111,8 +121,8 @@ export function SkuEffectiveDatesModalView({
     // UOM
     main_uom: skuForm.main_uom || "",
     alternate_uom: skuForm.alternate_uom || "",
-    main_uom_id: skuForm.main_uom_id ? String(skuForm.main_uom_id) : "",
-    alternate_uom_id: skuForm.alternate_uom_id ? String(skuForm.alternate_uom_id) : "",
+    alternate_uom_id: resolveUnit(unitOptions, skuForm.alternate_uom_id, skuForm.alternate_uom)?.id !== undefined ? String(resolveUnit(unitOptions, skuForm.alternate_uom_id, skuForm.alternate_uom)?.id) : "",
+    main_uom_id: resolveUnit(unitOptions, skuForm.main_uom_id, skuForm.main_uom)?.id !== undefined ? String(resolveUnit(unitOptions, skuForm.main_uom_id, skuForm.main_uom)?.id) : "",
     nos_per_main_uom: skuForm.nos_per_main_uom !== undefined && skuForm.nos_per_main_uom !== null ? String(skuForm.nos_per_main_uom) : "",
     units: skuForm.units || "",
 
@@ -135,6 +145,10 @@ export function SkuEffectiveDatesModalView({
     hsn_code_id: skuForm.hsn_code_id ? String(skuForm.hsn_code_id) : "",
     sac_code_id: skuForm.sac_code_id ? String(skuForm.sac_code_id) : "",
     uqc_id: skuForm.uqc_id ? String(skuForm.uqc_id) : "",
+
+    // Accounting & Settings
+    default_accounting_ledger_id: skuForm.default_accounting_ledger_id ? String(skuForm.default_accounting_ledger_id) : "",
+    batch_tracking_enabled: !!skuForm.batch_tracking_enabled,
 
     // Depots
     depot_stocks: { ...openingStockByDepot },
@@ -182,10 +196,11 @@ export function SkuEffectiveDatesModalView({
   })
 
   const sectionFieldsMap: Record<SkuSectionType, string[]> = {
-    basic: ["Finished Goods Name", "Sku Name", "Status", "Tag Name", "Tag for Reliance"],
-    uom: ["Main UOM", "Main Uom", "Alternate UOM", "Alternate Uom", "Main UOM Reference", "Alternate UOM Reference", "Nos per Main UOM", "Nos Per Main Uom", "Units", "Main Uom Id", "Alternate Uom Id"],
+    basic: ["Finished Goods Name", "Sku Name", "Tag Name", "Tag for Reliance"],
+    uom: ["Main UOM", "Main Uom", "Alternate UOM", "Alternate Uom", "Nos per Main UOM", "Nos Per Main Uom", "Units", "Main Uom Id", "Alternate Uom Id"],
     weights: ["Semi-Finished Good", "Semi Finished Good Id", "Oil Tag", "Oil Tag Id", "Oil Filling per Unit", "Oil Filling Per Unit", "Filling Units", "Converted Kg", "Packing Weight per Main Unit", "Weight Difference", "SKU Weight", "Sku Weight", "Packing Weight", "Gross Weight"],
-    tax: ["Stock Category", "Stock Category Id", "Type of Supply", "Type Of Supply", "GST Rate", "Gst Rate Id", "HSN Code", "Hsn Code Id", "SAC Code", "Sac Code Id", "UQC", "Uqc Id"],
+    tax: ["Stock Category", "Stock Category Id", "Type of Supply", "Type Of Supply", "GST Rate", "Gst Rate Id", "HSN Code", "Hsn Code Id", "SAC Code", "Sac Code Id"],
+    accounting: ["Default Accounting Ledger", "Status", "Batch Tracking Enabled"],
     depots: ["Depot", "Opening Stock", "Godown"],
   }
 
@@ -194,6 +209,7 @@ export function SkuEffectiveDatesModalView({
     uom: "UOM & Units History Table",
     weights: "Weights & Filling History Table",
     tax: "Tax & Compliance History Table",
+    accounting: "Accounting & Settings History Table",
     depots: "Depot Stocks History Table",
   }
 
@@ -202,24 +218,30 @@ export function SkuEffectiveDatesModalView({
   // Depot columns are generated from the live depot list, one column per depot,
   // same as every other section gets one column per field - not a special case.
   const DEDICATED_COLUMNS: Record<SkuSectionType, string[]> = {
-    basic: ["Finished Goods Name", "Status", "Tag for Reliance"],
-    uom: ["Main UOM", "Alternate UOM", "Main UOM Reference", "Alternate UOM Reference", "Nos per Main UOM", "Units"],
+    basic: ["Finished Goods Name", "Tag for Reliance"],
+    uom: ["Main UOM", "Alternate UOM", "Nos per Main UOM", "Units"],
     weights: ["Semi-Finished Good", "Oil Tag", "Oil Filling per Unit", "Filling Units", "Converted Kg", "Packing Weight per Main Unit", "Weight Difference", "SKU Weight", "Packing Weight", "Gross Weight"],
-    tax: ["Stock Category", "Type of Supply", "GST Rate", "HSN Code", "SAC Code", "UQC"],
+    tax: ["Stock Category", "Type of Supply", "GST Rate", "HSN Code", "SAC Code"],
+    accounting: ["Default Accounting Ledger", "Status", "Batch Tracking Enabled"],
     depots: activeDepots.map((depot: any) => `Opening Stock - ${depot.depot_name}`),
   }
 
   // The column header shows just the depot name, not the full logged field name.
-  const columnLabel = (fieldName: string): string => fieldName.replace(/^Opening Stock - /, "")
+  const columnLabel = (fieldName: string): string => displaySkuFieldLabel(fieldName.replace(/^Opening Stock - /, ""))
 
   // Effective value of a field as of this version's W.E.F date (carried forward
   // from earlier versions, same "snapshot" convention as Customer Master's table -
   // no strikethrough/arrow diffs, just the value that was in effect).
   const getSnapshotValue = (version: any, fieldName: string): string => {
+    // Goods use HSN only, Services use SAC only: the other one always reads "—", whatever was logged before.
+    const supply = version.snapshot?.["Type of Supply"]
+    if (fieldName === "SAC Code" && supply === "Goods") return "—"
+    if (fieldName === "HSN Code" && supply === "Services") return "—"
     return version.snapshot?.[fieldName] ?? "—"
   }
 
-  const rawItems = (historyData || []).filter((item: any) => {
+  const draftRows = useDraftHistoryRows("sku_details", activeSection)
+  const rawItems = (skuId ? (historyData || []) : draftRows).filter((item: any) => {
     if (activeSection === "basic") return sectionFieldsMap.basic.some(f => f.toLowerCase() === (item.fieldName || "").toLowerCase()) || item.fieldName === "SKU Info"
     // Depot rows are logged per-depot as "Opening Stock - <Depot Name>", which
     // never exactly equals "Opening Stock" - match by prefix instead so they
@@ -259,7 +281,7 @@ export function SkuEffectiveDatesModalView({
       if (!dateMap.has(key)) {
         dateMap.set(key, {
           wefDate: key,
-          changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null,
+          changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null,
           changedAt: null,
           changes: [],
           ids: [],
@@ -277,7 +299,7 @@ export function SkuEffectiveDatesModalView({
           fieldName: item.fieldName,
           oldValue: item.oldValue,
           newValue: item.newValue,
-          changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null,
+          changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null,
         })
         if (item.changedByName) entry.changedByName = item.changedByName
         if (item.approvedByName) { entry.approvedByName = item.approvedByName; entry.approvedAt = item.approvedAt }
@@ -304,8 +326,12 @@ export function SkuEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
+
+  // Semi-Finished Good link applies only when No.s per Primary UOM > 1; once linked, its fields are read-only here.
+  const showSfgLink = Number(newVersionForm.nos_per_main_uom) > 1
+  const sfgLinkedNow = showSfgLink && !!newVersionForm.semi_finished_good_id
 
   // Options helpers
   const getUnitLabel = (id: any) => {
@@ -360,9 +386,16 @@ export function SkuEffectiveDatesModalView({
     return found.code ? `${found.code} – ${found.name || ''}` : (found.uqc_code || id)
   }
 
+  const getLedgerLabel = (id: any) => {
+    if (!id) return "—"
+    const found = ledgerOptions.find((l: any) => String(l.id) === String(id))
+    return found ? `${found.ledger_name} (#${found.id})` : id
+  }
+
+  const { lockState, isLocked } = useHistoryLockStatus("sku_details", skuId)
+
   // Helper for saving an effective date version
   const handleSaveNewVersion = async () => {
-    if (!skuId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -379,13 +412,10 @@ export function SkuEffectiveDatesModalView({
 
       if (activeSection === "basic") {
         logEntries.push({ fieldName: "Finished Goods Name", oldValue: skuForm.sku_name || "—", newValue: newVersionForm.sku_name || "—" })
-        logEntries.push({ fieldName: "Status", oldValue: skuForm.status || "Active", newValue: newVersionForm.status || "—" })
         logEntries.push({ fieldName: "Tag for Reliance", oldValue: skuForm.tag_name || "—", newValue: newVersionForm.tag_name || "—" })
       } else if (activeSection === "uom") {
         logEntries.push({ fieldName: "Main UOM", oldValue: skuForm.main_uom || "—", newValue: newVersionForm.main_uom || "—" })
         logEntries.push({ fieldName: "Alternate UOM", oldValue: skuForm.alternate_uom || "—", newValue: newVersionForm.alternate_uom || "—" })
-        logEntries.push({ fieldName: "Main UOM Reference", oldValue: getUnitLabel(skuForm.main_uom_id), newValue: getUnitLabel(newVersionForm.main_uom_id) })
-        logEntries.push({ fieldName: "Alternate UOM Reference", oldValue: getUnitLabel(skuForm.alternate_uom_id), newValue: getUnitLabel(newVersionForm.alternate_uom_id) })
         logEntries.push({ fieldName: "Nos per Main UOM", oldValue: skuForm.nos_per_main_uom ?? "—", newValue: newVersionForm.nos_per_main_uom || "—" })
         logEntries.push({ fieldName: "Units", oldValue: skuForm.units || "—", newValue: newVersionForm.units || "—" })
       } else if (activeSection === "weights") {
@@ -403,9 +433,13 @@ export function SkuEffectiveDatesModalView({
         logEntries.push({ fieldName: "Stock Category", oldValue: getStockCategoryLabel(skuForm.stock_category_id), newValue: getStockCategoryLabel(newVersionForm.stock_category_id) })
         logEntries.push({ fieldName: "Type of Supply", oldValue: skuForm.type_of_supply || "—", newValue: newVersionForm.type_of_supply || "—" })
         logEntries.push({ fieldName: "GST Rate", oldValue: getGstRateLabel(skuForm.gst_rate_id), newValue: getGstRateLabel(newVersionForm.gst_rate_id) })
-        logEntries.push({ fieldName: "HSN Code", oldValue: getHsnLabel(skuForm.hsn_code_id), newValue: getHsnLabel(newVersionForm.hsn_code_id) })
-        logEntries.push({ fieldName: "SAC Code", oldValue: getSacLabel(skuForm.sac_code_id), newValue: getSacLabel(newVersionForm.sac_code_id) })
-        logEntries.push({ fieldName: "UQC", oldValue: getUqcLabel(skuForm.uqc_id), newValue: getUqcLabel(newVersionForm.uqc_id) })
+        // Goods use HSN only, Services use SAC only: log "—" for the one that does not apply.
+        logEntries.push({ fieldName: "HSN Code", oldValue: skuForm.type_of_supply === "Services" ? "—" : getHsnLabel(skuForm.hsn_code_id), newValue: newVersionForm.type_of_supply === "Services" ? "—" : getHsnLabel(newVersionForm.hsn_code_id) })
+        logEntries.push({ fieldName: "SAC Code", oldValue: skuForm.type_of_supply === "Goods" ? "—" : getSacLabel(skuForm.sac_code_id), newValue: newVersionForm.type_of_supply === "Goods" ? "—" : getSacLabel(newVersionForm.sac_code_id) })
+      } else if (activeSection === "accounting") {
+        logEntries.push({ fieldName: "Default Accounting Ledger", oldValue: String(getLedgerLabel(skuForm.default_accounting_ledger_id)), newValue: String(getLedgerLabel(newVersionForm.default_accounting_ledger_id)) })
+        logEntries.push({ fieldName: "Status", oldValue: skuForm.status || "Active", newValue: newVersionForm.status || "—" })
+        logEntries.push({ fieldName: "Batch Tracking Enabled", oldValue: skuForm.batch_tracking_enabled ? "Yes" : "No", newValue: newVersionForm.batch_tracking_enabled ? "Yes" : "No" })
       } else if (activeSection === "depots") {
         for (const depot of activeDepots) {
           const dKey = depot.depot_name || String(depot.id)
@@ -419,39 +453,27 @@ export function SkuEffectiveDatesModalView({
         }
       }
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "sku_details",
-          recordId: skuId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
-        })
-      }
-
-      // If this version is effective today or in the past, apply it to the live
-      // record now (same rule Customer Master's backend uses) - otherwise saving
-      // a version only ever logs history and the SKU record itself never updates.
       const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
+      let masterUpdatePayload: Record<string, any> | undefined
+      let depotStocks: Array<{ depotName: string; openingQty: number }> | undefined
+
+      if (Boolean(newVersionForm.wefDate)) {
         if (activeSection === "basic") {
-          await skuDetailsApi.update(skuId, {
+          masterUpdatePayload = {
             sku_name: newVersionForm.sku_name,
-            status: newVersionForm.status,
             tag_name: newVersionForm.tag_name,
-          })
+          }
         } else if (activeSection === "uom") {
-          await skuDetailsApi.update(skuId, {
+          masterUpdatePayload = {
             main_uom: newVersionForm.main_uom,
+            main_uom_id: resolveUnit(unitOptions, newVersionForm.main_uom_id, newVersionForm.main_uom)?.id ?? null,
             alternate_uom: newVersionForm.alternate_uom,
-            main_uom_id: newVersionForm.main_uom_id || null,
-            alternate_uom_id: newVersionForm.alternate_uom_id || null,
+            alternate_uom_id: resolveUnit(unitOptions, newVersionForm.alternate_uom_id, newVersionForm.alternate_uom)?.id ?? null,
             nos_per_main_uom: newVersionForm.nos_per_main_uom,
             units: newVersionForm.units,
-          })
+          }
         } else if (activeSection === "weights") {
-          await skuDetailsApi.update(skuId, {
+          masterUpdatePayload = {
             semi_finished_good_id: newVersionForm.semi_finished_good_id ? parseInt(newVersionForm.semi_finished_good_id, 10) : null,
             oil_tag_id: newVersionForm.oil_tag_id || null,
             oil_filling_per_unit: newVersionForm.oil_filling_per_unit,
@@ -462,60 +484,78 @@ export function SkuEffectiveDatesModalView({
             sku_weight: newVersionForm.sku_weight,
             packing_weight: newVersionForm.packing_weight,
             gross_weight: newVersionForm.gross_weight,
-          })
+          }
         } else if (activeSection === "tax") {
-          await skuDetailsApi.update(skuId, {
+          masterUpdatePayload = {
             stock_category_id: newVersionForm.stock_category_id || null,
             type_of_supply: newVersionForm.type_of_supply,
             gst_rate_id: newVersionForm.gst_rate_id || null,
             hsn_code_id: newVersionForm.hsn_code_id || null,
             sac_code_id: newVersionForm.sac_code_id || null,
-            uqc_id: newVersionForm.uqc_id || null,
-          })
+          }
+        } else if (activeSection === "accounting") {
+          masterUpdatePayload = {
+            default_accounting_ledger_id: newVersionForm.default_accounting_ledger_id ? parseInt(newVersionForm.default_accounting_ledger_id, 10) : null,
+            status: newVersionForm.status,
+            batch_tracking_enabled: !!newVersionForm.batch_tracking_enabled,
+          }
         } else if (activeSection === "depots") {
-          await Promise.allSettled(
-            activeDepots.map((depot: any) => {
-              const dKey = depot.depot_name || String(depot.id)
-              const qty = (newVersionForm.depot_stocks && newVersionForm.depot_stocks[dKey]) ?? "0"
-              return inventoryApi.upsertOpeningQty({
-                depo_name: depot.depot_name,
-                product_name: skuName,
-                sku_id: skuId,
-                opening_qty: parseInt(qty, 10) || 0,
-              })
-            })
-          )
+          masterUpdatePayload = {}
+          depotStocks = activeDepots.map((depot: any) => {
+            const dKey = depot.depot_name || String(depot.id)
+            const qty = (newVersionForm.depot_stocks && newVersionForm.depot_stocks[dKey]) ?? "0"
+            return { depotName: depot.depot_name, openingQty: parseInt(qty, 10) || 0 }
+          })
         }
-
-        const updated = await skuDetailsApi.getById(skuId)
-        if (updated?.success && updated.data && onSkuUpdated) {
-          onSkuUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-sku-details"] })
-        await queryClient.invalidateQueries({ queryKey: ["inventory-data"] })
       }
 
-      toast({
-        title: "Effective Version Saved",
-        description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "sku_details",
+        recordId: skuId,
+        section: activeSection,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries.map((e) => ({ fieldName: e.fieldName, oldValue: String(e.oldValue), newValue: String(e.newValue) })),
+        deleteOldIds,
+        masterUpdatePayload,
+        depotStocks,
+        skuName,
+        syncToMaster: Boolean(masterUpdatePayload || (depotStocks && depotStocks.length > 0)),
       })
 
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
+      if (!saveRes?.pending) {
+        if (skuId && (masterUpdatePayload || (depotStocks && depotStocks.length > 0))) {
+          const updated = await skuDetailsApi.getById(skuId)
+          if (updated?.success && updated.data && onSkuUpdated) {
+            onSkuUpdated(updated.data)
+          }
         }
+        if (!skuId && onSkuUpdated) {
+          onSkuUpdated(computeMergedDraftMasterData("sku_details", skuForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
+        })
       }
-      setEditingVersion(null)
 
+      setEditingVersion(null)
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["sku-history-modal", skuId] })
-      await queryClient.invalidateQueries({ queryKey: ["sku-sectional-history"] })
-      await refetch()
+      if (skuId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "sku_details", skuId, [
+        ["master-sku-details"],
+        ["inventory-data"],
+        ["sku-history-modal", skuId],
+        ["sku-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "sku_details", skuId)
       toast({
         title: "Failed to Save Version",
         description: err.message || "Something went wrong",
@@ -576,7 +616,7 @@ export function SkuEffectiveDatesModalView({
     })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -584,14 +624,30 @@ export function SkuEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) {
-        await masterHistoryApi.deleteHistory(id)
+      const res = await submitHistoryVersionDelete({
+        masterType: "sku_details",
+        recordId: skuId,
+        section: activeSection,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!skuId && onSkuUpdated) {
+          onSkuUpdated(computeMergedDraftMasterData("sku_details", skuForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
       }
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["sku-history-modal", skuId] })
-      await queryClient.invalidateQueries({ queryKey: ["sku-sectional-history"] })
-      await refetch()
+      if (skuId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "sku_details", skuId, [
+        ["master-sku-details"],
+        ["inventory-data"],
+        ["sku-history-modal", skuId],
+        ["sku-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "sku_details", skuId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
@@ -678,6 +734,19 @@ export function SkuEffectiveDatesModalView({
 
         <button
           type="button"
+          onClick={() => { setActiveSection("accounting"); setIsAdding(false) }}
+          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+            activeSection === "accounting"
+              ? "bg-teal-600 text-white shadow-xs"
+              : "bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200"
+          }`}
+        >
+          <Landmark className="h-3.5 w-3.5" />
+          Accounting & Settings History
+        </button>
+
+        <button
+          type="button"
           onClick={() => { setActiveSection("depots"); setIsAdding(false) }}
           className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
             activeSection === "depots"
@@ -704,6 +773,7 @@ export function SkuEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
+            disabled={Boolean(skuId) && isLocked && !isAdding}
             className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
               isAdding
                 ? "bg-slate-600 hover:bg-slate-700 text-white"
@@ -723,6 +793,13 @@ export function SkuEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="sku_details"
+        recordId={skuId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-sku-details"], ["inventory-data"], ["sku-history-modal", skuId], ["sku-sectional-history"]]}
+      />
 
       {/* Add New Version Form Panel (100% Identical to Customer Master) */}
       {isAdding && (
@@ -763,22 +840,7 @@ export function SkuEffectiveDatesModalView({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Status</Label>
-                  <Select
-                    value={newVersionForm.status || "Active"}
-                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}
-                  >
-                    <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-                      <SelectValue placeholder="Select Status" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="Active">Active</SelectItem>
-                      <SelectItem value="Inactive">Inactive</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Tag for Reliance</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Tag for Commitment</Label>
                   <Select
                     value={newVersionForm.tag_name || "No"}
                     onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, tag_name: val }))}
@@ -798,93 +860,95 @@ export function SkuEffectiveDatesModalView({
             {activeSection === "uom" && (
               <>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Main UOM</Label>
-                  <Input
-                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
-                    placeholder="e.g. Box"
-                    value={newVersionForm.main_uom || ""}
-                    onChange={(e) => setNewVersionForm(prev => ({ ...prev, main_uom: e.target.value }))}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Alternate UOM</Label>
-                  <Input
-                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
-                    placeholder="e.g. Pcs"
-                    value={newVersionForm.alternate_uom || ""}
-                    onChange={(e) => setNewVersionForm(prev => ({ ...prev, alternate_uom: e.target.value }))}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Main UOM (Reference)</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Primary UOM</Label>
                   <Select
                     value={newVersionForm.main_uom_id ? String(newVersionForm.main_uom_id) : ""}
-                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, main_uom_id: val }))}
+                    onValueChange={(val) => {
+                      const u = unitOptions.find((x: any) => String(x.id) === val)
+                      setNewVersionForm(prev => ({ ...prev, main_uom_id: val, main_uom: u?.unit_name || "" }))
+                    }}
                   >
                     <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-                      <SelectValue placeholder="Select Main UOM" />
+                      <SelectValue placeholder="Select Primary UOM" />
                     </SelectTrigger>
                     <SelectContent>
                       {unitOptions.map((u: any) => (
-                        <SelectItem key={u.id} value={String(u.id)}>
-                          {u.unit_name || u.name}
-                        </SelectItem>
+                        <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Alternate UOM (Reference)</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Additional UOM</Label>
                   <Select
                     value={newVersionForm.alternate_uom_id ? String(newVersionForm.alternate_uom_id) : ""}
-                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, alternate_uom_id: val }))}
+                    onValueChange={(val) => {
+                      const u = unitOptions.find((x: any) => String(x.id) === val)
+                      setNewVersionForm(prev => ({ ...prev, alternate_uom_id: val, alternate_uom: u?.unit_name || "" }))
+                    }}
                   >
                     <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-                      <SelectValue placeholder="Select Alternate UOM" />
+                      <SelectValue placeholder="Select Additional UOM" />
                     </SelectTrigger>
                     <SelectContent>
                       {unitOptions.map((u: any) => (
-                        <SelectItem key={u.id} value={String(u.id)}>
-                          {u.unit_name || u.name}
-                        </SelectItem>
+                        <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Nos per Main UOM</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">No.s per Primary UOM</Label>
                   <Input
                     type="number"
                     className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
-                    placeholder="Nos per Main UOM"
+                    placeholder="Nos per Primary UOM"
                     value={newVersionForm.nos_per_main_uom || ""}
-                    onChange={(e) => setNewVersionForm(prev => ({ ...prev, nos_per_main_uom: e.target.value }))}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setNewVersionForm(prev => withComputedSkuWeights({ ...prev, nos_per_main_uom: val, ...(Number(val) > 1 ? {} : { semi_finished_good_id: "" }) }))
+                    }}
                   />
                 </div>
                 <div className="space-y-1.5">
                   <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Units</Label>
-                  <Input
-                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
-                    placeholder="e.g. Kg"
-                    value={newVersionForm.units || ""}
-                    onChange={(e) => setNewVersionForm(prev => ({ ...prev, units: e.target.value }))}
-                  />
+                  <Select value={newVersionForm.units || ""} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, units: val }))}>
+                    <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
+                      <SelectValue placeholder="Select Units" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {newVersionForm.units && !unitOptions.some((u: any) => u.unit_name === newVersionForm.units) && (
+                        <SelectItem value={newVersionForm.units}>{newVersionForm.units}</SelectItem>
+                      )}
+                      {unitOptions.map((u: any) => (
+                        <SelectItem key={u.id} value={u.unit_name}>{formatUnitOption(u)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               </>
             )}
 
             {activeSection === "weights" && (
               <>
-                <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Semi-Finished Good</Label>
-                  <Combobox
-                    options={semiFinishedGoodOptions.map((s: any) => ({ label: s.name || s.item_name, value: String(s.id) }))}
-                    value={newVersionForm.semi_finished_good_id}
-                    onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, semi_finished_good_id: val }))}
-                    placeholder="Select Semi-Finished Good"
-                    className="h-9 text-xs bg-white font-normal rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
-                  />
-                </div>
+                {showSfgLink && (
+                  <div className="space-y-1.5">
+                    <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Semi-Finished Good</Label>
+                    <Combobox
+                      options={semiFinishedGoodOptions.map((s: any) => ({ label: s.name || s.item_name, value: String(s.id) }))}
+                      value={newVersionForm.semi_finished_good_id}
+                      onValueChange={(val: string) => {
+                        const sfg = semiFinishedGoodOptions.find((s: any) => String(s.id) === String(val))
+                        setNewVersionForm(prev => sfg
+                          ? { ...withSemiFinishedGood(prev, sfg, unitOptions), semi_finished_good_id: String(sfg.id) }
+                          : { ...prev, semi_finished_good_id: "" })
+                      }}
+                      placeholder="Select Semi-Finished Good"
+                      className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors font-normal"
+                    />
+                    <p className="text-[10px] text-slate-500">When selected, Oil Filling, Filling Units, Converted Kg and Packing Weight per Primary UOM come from the Semi-Finished Good master.</p>
+                  </div>
+                )}
                 <div className="space-y-1.5">
                   <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Tag</Label>
                   <Select
@@ -895,7 +959,7 @@ export function SkuEffectiveDatesModalView({
                       <SelectValue placeholder="Select Oil Tag" />
                     </SelectTrigger>
                     <SelectContent>
-                      {oilTagsList.map((o: any) => (
+                      {oilTagsList.filter((o: any) => !o.status || o.status === "Active").map((o: any) => (
                         <SelectItem key={o.id} value={String(o.id)}>
                           {o.name || o.tag_name}
                         </SelectItem>
@@ -904,84 +968,95 @@ export function SkuEffectiveDatesModalView({
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Filling per Unit</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">Oil Filling per Unit</Label>
                   <Input
                     type="number"
                     step="any"
-                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
-                    placeholder="Filling per Unit"
+                    className={`h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors${sfgLinkedNow ? " bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
+                    placeholder="Oil Filling per Unit"
                     value={newVersionForm.oil_filling_per_unit || ""}
-                    onChange={(e) => setNewVersionForm(prev => ({ ...prev, oil_filling_per_unit: e.target.value }))}
+                    readOnly={sfgLinkedNow}
+                    onChange={(e) => { const val = e.target.value; setNewVersionForm(prev => withComputedSkuWeights({ ...prev, oil_filling_per_unit: val })) }}
                   />
                 </div>
                 <div className="space-y-1.5">
                   <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Filling Units</Label>
                   <Select
-                    value={newVersionForm.filling_units || "Ltr"}
+                    value={newVersionForm.filling_units || ""}
+                    disabled={sfgLinkedNow}
                     onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, filling_units: val }))}
                   >
-                    <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-                      <SelectValue placeholder="Select Units" />
+                    <SelectTrigger className={`h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors${sfgLinkedNow ? " bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}>
+                      <SelectValue placeholder="Select filling unit" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="Ltr">Ltr</SelectItem>
-                      <SelectItem value="Kg">Kg</SelectItem>
+                      {newVersionForm.filling_units && !unitOptions.some((u: any) => u.unit_name === newVersionForm.filling_units) && (
+                        <SelectItem value={newVersionForm.filling_units}>{newVersionForm.filling_units}</SelectItem>
+                      )}
+                      {unitOptions.map((u: any) => (
+                        <SelectItem key={u.id} value={u.unit_name}>{formatUnitOption(u)}</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Converted Kg</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">Converted Kg</Label>
                   <Input
                     type="number"
                     step="any"
-                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+                    className={`h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors${sfgLinkedNow ? " bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
                     placeholder="Converted Kg"
                     value={newVersionForm.converted_kg || ""}
-                    onChange={(e) => setNewVersionForm(prev => ({ ...prev, converted_kg: e.target.value }))}
+                    readOnly={sfgLinkedNow}
+                    onChange={(e) => { const val = e.target.value; setNewVersionForm(prev => withComputedSkuWeights({ ...prev, converted_kg: val })) }}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Packing Weight/Main Unit</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">Packing Weight per Primary UOM</Label>
                   <Input
                     type="number"
                     step="any"
-                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
-                    placeholder="Packing Weight"
+                    className={`h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors${sfgLinkedNow ? " bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
+                    placeholder="Packing Weight per Primary UOM"
                     value={newVersionForm.packing_weight_per_main_unit || ""}
-                    onChange={(e) => setNewVersionForm(prev => ({ ...prev, packing_weight_per_main_unit: e.target.value }))}
+                    readOnly={sfgLinkedNow}
+                    onChange={(e) => { const val = e.target.value; setNewVersionForm(prev => withComputedSkuWeights({ ...prev, packing_weight_per_main_unit: val })) }}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Weight Difference</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">Weight Difference <span className="normal-case tracking-normal text-[9px] font-semibold text-slate-400 bg-slate-100 px-1 py-0.5 rounded border border-slate-200">Auto</span></Label>
                   <Input
                     type="number"
                     step="any"
-                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+                    className={`h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors${true ? " bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
                     placeholder="Weight Difference"
                     value={newVersionForm.weight_difference || ""}
-                    onChange={(e) => setNewVersionForm(prev => ({ ...prev, weight_difference: e.target.value }))}
+                    readOnly={true}
+                    onChange={() => {}}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">SKU Weight</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">SKU Weight <span className="normal-case tracking-normal text-[9px] font-semibold text-slate-400 bg-slate-100 px-1 py-0.5 rounded border border-slate-200">Auto</span></Label>
                   <Input
                     type="number"
                     step="any"
-                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+                    className={`h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors${true ? " bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
                     placeholder="SKU Weight"
                     value={newVersionForm.sku_weight || ""}
-                    onChange={(e) => setNewVersionForm(prev => ({ ...prev, sku_weight: e.target.value }))}
+                    readOnly={true}
+                    onChange={() => {}}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Packing Weight</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">Total Packing Weight <span className="normal-case tracking-normal text-[9px] font-semibold text-slate-400 bg-slate-100 px-1 py-0.5 rounded border border-slate-200">Auto</span></Label>
                   <Input
                     type="number"
                     step="any"
-                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
-                    placeholder="Packing Weight"
+                    className={`h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors${true ? " bg-slate-100 text-slate-500 cursor-not-allowed" : ""}`}
+                    placeholder="Total Packing Weight"
                     value={newVersionForm.packing_weight || ""}
-                    onChange={(e) => setNewVersionForm(prev => ({ ...prev, packing_weight: e.target.value }))}
+                    readOnly={true}
+                    onChange={() => {}}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -1051,57 +1126,92 @@ export function SkuEffectiveDatesModalView({
                     </SelectContent>
                   </Select>
                 </div>
+                {newVersionForm.type_of_supply !== "Services" && (
+                  <div className="space-y-1.5">
+                    <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">HSN Code</Label>
+                    <Select
+                      value={newVersionForm.hsn_code_id ? String(newVersionForm.hsn_code_id) : ""}
+                      onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, hsn_code_id: val }))}
+                    >
+                      <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
+                        <SelectValue placeholder="Select HSN Code" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {activeHsnCodes.map((h: any) => (
+                          <SelectItem key={h.id} value={String(h.id)}>
+                            {h.code || h.hsn_code} – {h.description || h.name || ''}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                {newVersionForm.type_of_supply === "Services" && (
+                  <div className="space-y-1.5">
+                    <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">SAC Code</Label>
+                    <Select
+                      value={newVersionForm.sac_code_id ? String(newVersionForm.sac_code_id) : ""}
+                      onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, sac_code_id: val }))}
+                    >
+                      <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
+                        <SelectValue placeholder="Select SAC Code" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {activeSacCodes.map((s: any) => (
+                          <SelectItem key={s.id} value={String(s.id)}>
+                            {s.code || s.sac_code} – {s.description || s.name || ''}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </>
+            )}
+
+            {activeSection === "accounting" && (
+              <>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">HSN Code</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Default Accounting Ledger</Label>
                   <Select
-                    value={newVersionForm.hsn_code_id ? String(newVersionForm.hsn_code_id) : ""}
-                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, hsn_code_id: val }))}
+                    value={newVersionForm.default_accounting_ledger_id ? String(newVersionForm.default_accounting_ledger_id) : ""}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, default_accounting_ledger_id: val }))}
                   >
                     <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-                      <SelectValue placeholder="Select HSN Code" />
+                      <SelectValue placeholder="Select ledger" />
                     </SelectTrigger>
                     <SelectContent>
-                      {activeHsnCodes.map((h: any) => (
-                        <SelectItem key={h.id} value={String(h.id)}>
-                          {h.code || h.hsn_code} – {h.description || h.name || ''}
-                        </SelectItem>
-                      ))}
+                      {ledgerOptions.map((l: any) => <SelectItem key={l.id} value={String(l.id)}>{l.ledger_name}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">SAC Code</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Status</Label>
                   <Select
-                    value={newVersionForm.sac_code_id ? String(newVersionForm.sac_code_id) : ""}
-                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, sac_code_id: val }))}
+                    value={newVersionForm.status || "Active"}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}
                   >
                     <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-                      <SelectValue placeholder="Select SAC Code" />
+                      <SelectValue placeholder="Select Status" />
                     </SelectTrigger>
                     <SelectContent>
-                      {activeSacCodes.map((s: any) => (
-                        <SelectItem key={s.id} value={String(s.id)}>
-                          {s.code || s.sac_code} – {s.description || s.name || ''}
-                        </SelectItem>
-                      ))}
+                      <SelectItem value="Active">Active</SelectItem>
+                      <SelectItem value="Inactive">Inactive</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">UQC</Label>
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Batch Tracking Enabled</Label>
                   <Select
-                    value={newVersionForm.uqc_id ? String(newVersionForm.uqc_id) : ""}
-                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, uqc_id: val }))}
+                    value={newVersionForm.batch_tracking_enabled ? "Yes" : "No"}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, batch_tracking_enabled: val === "Yes" }))}
                   >
                     <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-                      <SelectValue placeholder="Select UQC" />
+                      <SelectValue placeholder="Select" />
                     </SelectTrigger>
                     <SelectContent>
-                      {activeUqcCodes.map((u: any) => (
-                        <SelectItem key={u.id} value={String(u.id)}>
-                          {u.code || u.uqc_code} – {u.name || u.quantity_description || ''}
-                        </SelectItem>
-                      ))}
+                      <SelectItem value="Yes">Yes</SelectItem>
+                      <SelectItem value="No">No</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -1149,7 +1259,7 @@ export function SkuEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -1266,6 +1376,7 @@ export function SkuEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -1276,8 +1387,9 @@ export function SkuEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

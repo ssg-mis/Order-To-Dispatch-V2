@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useState } from "react"
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger,
@@ -33,7 +34,7 @@ export function CustomerWiseSaudaModal({ triggerClassName, open: openProp, onOpe
   })
 
   const customers = data || []
-  const filtered = customers.filter((c) => c.customer_name.toLowerCase().includes(search.toLowerCase()))
+  const filtered = customers.filter((c) => matchesSearch(c.customer_name, search.toLowerCase()))
 
   const toggle = (name: string) =>
     setSelected((prev) => {

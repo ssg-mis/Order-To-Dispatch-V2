@@ -121,6 +121,9 @@ export interface Broker extends PartyParityFields {
   depot_name: string
   depot_id: string
   ledger_group_id?: number | string | null
+  brokerage_retail_per_main_uom?: string | number | null // Rs per Main UOM, Retail Packaging items
+  brokerage_bulk_per_main_uom?: string | number | null // Rs per Main UOM, Bulk Packaging items
+  brokerage_stage?: number | null // workflow stage number after whose completion brokerage is payable (see lib/workflow-stages.ts)
 }
 
 export interface Salesperson extends PartyParityFields {
@@ -223,6 +226,8 @@ export interface SkuDetail {
   hsn_code_id?: number | string | null
   sac_code_id?: number | string | null
   uqc_id?: number | string | null
+  default_accounting_ledger_id?: number | string | null
+  batch_tracking_enabled?: boolean
 }
 
 export interface SkuSellingPrice {
@@ -287,12 +292,18 @@ export interface Driver {
   trans_valid_upto?: string
   lmv_valid_upto?: string
   address_line1: string
+  city?: string
+  post?: string
+  thana?: string
+  sub_district?: string
+  district?: string
   state: string
   state_id?: number | null
   pincode: string
   aadhaar_no: string
   pan_no: string
   aadhaar_upload: string
+  pan_upload?: string
   dl_upload: string
 }
 
@@ -308,9 +319,17 @@ export interface Transport extends PartyParityFields {
   state: string
   state_id?: number | null
   pincode: string
+  city?: string
+  post?: string
+  thana?: string
+  sub_district?: string
+  district?: string
+  primary_address_status?: string // Active / Inactive status of the Primary Address
+  addresses?: CustomerAddress[] // additional addresses (transporter_addresses child table)
   pan: string
   gstin: string
   ledger_group_id?: number | string | null
   bilty_copy_upload?: string | null
   linked_customer_id?: number | string | null
+  bank_accounts?: CustomerBankAccount[]
 }

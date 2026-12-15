@@ -5,6 +5,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { XIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+import { ViewOnlyNotice } from '@/components/view-only-notice'
 
 function Dialog({
   ...props
@@ -46,6 +47,19 @@ function DialogOverlay({
   )
 }
 
+// A form (its footer) inside a dialog can ask the dialog to show the "view only" banner at its very top.
+const DialogViewOnlyContext = React.createContext<((on: boolean) => void) | null>(null)
+
+/** Call from inside a dialog (e.g. its footer): while `on` is true the dialog shows the view-only banner at the top. */
+function useDialogViewOnlyBanner(on: boolean) {
+  const setBanner = React.useContext(DialogViewOnlyContext)
+  React.useEffect(() => {
+    if (!setBanner) return
+    setBanner(on)
+    return () => setBanner(false)
+  }, [setBanner, on])
+}
+
 function DialogContent({
   className,
   children,
@@ -54,6 +68,7 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const [viewOnlyBanner, setViewOnlyBanner] = React.useState(false)
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
@@ -65,7 +80,10 @@ function DialogContent({
         )}
         {...props}
       >
-        {children}
+        <DialogViewOnlyContext.Provider value={setViewOnlyBanner}>
+          {viewOnlyBanner && <ViewOnlyNotice className="shrink-0 pr-12" />}
+          {children}
+        </DialogViewOnlyContext.Provider>
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
@@ -140,4 +158,5 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  useDialogViewOnlyBanner,
 }

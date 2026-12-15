@@ -5,13 +5,15 @@ import { History } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { masterHistoryApi } from "@/lib/api-service"
+import { countHistoryVersionEntries } from "@/lib/history-badge-utils"
+import { useDraftHistoryRows } from "@/lib/draft-history-store"
 
 type DriverSectionType = "basic" | "license_rto" | "identity_address"
 
 const SECTION_FIELD_NAMES: Record<DriverSectionType, string[]> = {
-  basic: ["Driver Name", "Mobile No", "Email ID", "PAN No", "Status"],
-  license_rto: ["Driving Licence No", "DL Type", "DL Valid Upto", "RTO", "RTO Code", "Trans Valid Upto", "LMV Valid Upto", "Driving Licence Upload"],
-  identity_address: ["Aadhaar No", "Aadhaar Upload", "Address", "State", "Pincode"],
+  basic: ["Driver Name", "Mobile No", "Email ID", "Status"],
+  license_rto: ["Driving Licence No", "RTO Code (Reference)", "Trans Valid Upto", "LMV Valid Upto", "Driving Licence Upload"],
+  identity_address: ["Aadhaar No", "Aadhaar Upload", "PAN No", "PAN Upload", "Address Line", "State", "District", "Sub-District", "Thana", "Post", "City", "Pincode"],
 }
 
 const SECTION_LABELS: Record<DriverSectionType, string> = {
@@ -43,25 +45,15 @@ export function DriverSectionalHistoryTable({
       return res.data.filter((h: any) => fields.includes(h.fieldName))
     },
     enabled: !!driverId,
-    staleTime: 30 * 1000,
+    staleTime: 0,
+    refetchOnMount: "always",
   })
 
-  if (!driverId) return null
 
-  const uniqueVersionDates = new Set(
-    (historyData || []).map((h: any) => {
-      const rawDateStr = h.applicableFrom || h.createdAt
-      if (!rawDateStr) return "unknown"
-      if (typeof rawDateStr === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawDateStr)) {
-        return rawDateStr.slice(0, 10)
-      }
-      const d = new Date(rawDateStr)
-      return !isNaN(d.getTime())
-        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-        : String(rawDateStr).slice(0, 10)
-    })
-  )
-  const count = uniqueVersionDates.size
+  const draftRows = useDraftHistoryRows("driver_master", section)
+  const effectiveRows = driverId ? historyData : draftRows
+
+  const count = countHistoryVersionEntries(effectiveRows)
 
   return (
     <Button

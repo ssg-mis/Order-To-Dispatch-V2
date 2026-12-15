@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useState } from "react"
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger,
@@ -34,7 +35,7 @@ export function OilDispatchVoucherModal({ triggerClassName, open: openProp, onOp
 
   const vouchers = data || []
   const q = search.toLowerCase()
-  const filtered = vouchers.filter((v) => v.do_no.toLowerCase().includes(q) || v.customer_name.toLowerCase().includes(q))
+  const filtered = vouchers.filter((v) => matchesSearch(v.do_no, q) || matchesSearch(v.customer_name, q))
 
   const toggle = (doNo: string) =>
     setSelected((prev) => {

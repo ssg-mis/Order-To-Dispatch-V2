@@ -5,14 +5,17 @@ import { History } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { masterHistoryApi } from "@/lib/api-service"
+import { countHistoryVersionEntries } from "@/lib/history-badge-utils"
+import { useDraftHistoryRows } from "@/lib/draft-history-store"
 
-type SemiFinishedGoodSectionType = "basic" | "weight_conversion" | "tax_compliance" | "accounting"
+type SemiFinishedGoodSectionType = "basic" | "weight_conversion" | "tax_compliance" | "accounting" | "depots"
 
 const SECTION_FIELD_NAMES: Record<SemiFinishedGoodSectionType, string[]> = {
-  basic: ["Name", "UOM", "Stock Group"],
+  basic: ["Name", "UOM", "Stock Group", "Additional UOMs"],
   weight_conversion: ["Oil Filling per Unit", "Filling Unit", "Converted Kg", "Packing Weight per Main Unit", "Packing Weight Unit", "Weight Difference", "Standard Weight", "Standard Weight Unit"],
   tax_compliance: ["Type of Supply", "GST Rate", "HSN Code", "SAC Code"],
   accounting: ["Default Accounting Ledger", "Status", "Batch Tracking Enabled"],
+  depots: ["Opening Stock W.E.F.", "Opening Stock by Depot"],
 }
 
 const SECTION_LABELS: Record<SemiFinishedGoodSectionType, string> = {
@@ -20,6 +23,7 @@ const SECTION_LABELS: Record<SemiFinishedGoodSectionType, string> = {
   weight_conversion: "Weight Conversion History",
   tax_compliance: "Tax & Compliance History",
   accounting: "Accounting & Settings History",
+  depots: "Opening Stock by Depot History",
 }
 
 interface SemiFinishedGoodSectionalHistoryTableProps {
@@ -45,25 +49,15 @@ export function SemiFinishedGoodSectionalHistoryTable({
       return res.data.filter((h: any) => fields.includes(h.fieldName))
     },
     enabled: !!semiFinishedGoodId,
-    staleTime: 30 * 1000,
+    staleTime: 0,
+    refetchOnMount: "always",
   })
 
-  if (!semiFinishedGoodId) return null
 
-  const uniqueVersionDates = new Set(
-    (historyData || []).map((h: any) => {
-      const rawDateStr = h.applicableFrom || h.createdAt
-      if (!rawDateStr) return "unknown"
-      if (typeof rawDateStr === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawDateStr)) {
-        return rawDateStr.slice(0, 10)
-      }
-      const d = new Date(rawDateStr)
-      return !isNaN(d.getTime())
-        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-        : String(rawDateStr).slice(0, 10)
-    })
-  )
-  const count = uniqueVersionDates.size
+  const draftRows = useDraftHistoryRows("semi_finished_goods", section)
+  const effectiveRows = semiFinishedGoodId ? historyData : draftRows
+
+  const count = countHistoryVersionEntries(effectiveRows)
 
   return (
     <Button

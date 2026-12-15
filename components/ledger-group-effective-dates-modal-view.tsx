@@ -1,6 +1,6 @@
 "use client"
 
-import {useState, useMemo, useEffect, useRef} from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -22,6 +22,9 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
 import { masterHistoryApi, ledgerGroupApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { useToast } from "@/hooks/use-toast"
 
 import { fmtDate, fmtDateTime } from "@/lib/table-format"
@@ -150,7 +153,8 @@ export function LedgerGroupEffectiveDatesModalView({
     return typeof raw === "string" ? raw.replace(/\s*\(#\d+\)/g, "") : raw
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("ledger_groups", "default")
+  const rawItems = (ledgerGroupId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS.includes(item.fieldName))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -179,7 +183,7 @@ export function LedgerGroupEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
@@ -207,11 +211,12 @@ export function LedgerGroupEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("ledger_groups", ledgerGroupId)
+
   const handleSaveNewVersion = async () => {
-    if (!ledgerGroupId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -229,58 +234,63 @@ export function LedgerGroupEffectiveDatesModalView({
         const isRef = key === "parent_id"
         const oldValue = isRef ? getParentGroupLabel(ledgerGroupForm[key]) : (ledgerGroupForm[key] ?? "—")
         const newValue = isRef ? getParentGroupLabel(newVersionForm[key]) : (newVersionForm[key] || "—")
-        return { fieldName: label, oldValue, newValue }
+        return { fieldName: label, oldValue: String(oldValue), newValue: String(newValue) }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "ledger_groups",
-          recordId: ledgerGroupId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      const masterUpdatePayload: Record<string, any> | undefined =
+        Boolean(newVersionForm.wefDate)
+          ? {
+              group_name: newVersionForm.group_name,
+              parent_id: newVersionForm.parent_id ? parseInt(newVersionForm.parent_id, 10) : null,
+              nature_of_group: newVersionForm.nature_of_group || "",
+              status: newVersionForm.status,
+            }
+          : undefined
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "ledger_groups",
+        recordId: ledgerGroupId,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (ledgerGroupId && masterUpdatePayload) {
+          const updated = await ledgerGroupApi.getById(String(ledgerGroupId))
+          if (updated?.success && updated.data && onLedgerGroupUpdated) {
+            onLedgerGroupUpdated(updated.data)
+          }
+        }
+        if (!ledgerGroupId && onLedgerGroupUpdated) {
+          onLedgerGroupUpdated(computeMergedDraftMasterData("ledger_groups", ledgerGroupForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New Ledger Group version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const payload: Record<string, any> = {
-          group_name: newVersionForm.group_name,
-          parent_id: newVersionForm.parent_id ? parseInt(newVersionForm.parent_id, 10) : null,
-          nature_of_group: newVersionForm.nature_of_group || "",
-          status: newVersionForm.status,
-        }
-        await ledgerGroupApi.update(ledgerGroupId, payload)
-
-        const updated = await ledgerGroupApi.getById(String(ledgerGroupId))
-        if (updated?.success && updated.data && onLedgerGroupUpdated) {
-          onLedgerGroupUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-ledger-groups"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New Ledger Group version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["ledger-group-history-modal", ledgerGroupId] })
-      await queryClient.invalidateQueries({ queryKey: ["ledger-group-sectional-history"] })
-      await refetch()
+      if (ledgerGroupId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "ledger_groups", ledgerGroupId, [
+        ["master-ledger-groups"],
+        ["ledger-group-history-modal", ledgerGroupId],
+        ["ledger-group-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "ledger_groups", ledgerGroupId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -311,7 +321,7 @@ export function LedgerGroupEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -319,12 +329,28 @@ export function LedgerGroupEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["ledger-group-history-modal", ledgerGroupId] })
-      await queryClient.invalidateQueries({ queryKey: ["ledger-group-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "ledger_groups",
+        recordId: ledgerGroupId,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!ledgerGroupId && onLedgerGroupUpdated) {
+          onLedgerGroupUpdated(computeMergedDraftMasterData("ledger_groups", ledgerGroupForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (ledgerGroupId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "ledger_groups", ledgerGroupId, [
+        ["master-ledger-groups"],
+        ["ledger-group-history-modal", ledgerGroupId],
+        ["ledger-group-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "ledger_groups", ledgerGroupId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
@@ -334,27 +360,27 @@ export function LedgerGroupEffectiveDatesModalView({
   return (
     <div className="w-full min-w-0 max-w-full pb-8 space-y-4 text-slate-800">
       <div className="sticky -top-6 z-10 -mx-6 -mt-6 space-y-4 border-b border-slate-200 bg-background px-6 pb-4 pt-2">
-      <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onBack}
-          className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to Ledger Group Form
-        </Button>
-      </div>
+        <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onBack}
+            className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to Ledger Group Form
+          </Button>
+        </div>
 
-      <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-          <Clock className="h-4 w-4 text-blue-600" />
-          Ledger Group Effective-Dated Versions & History
-        </h2>
-        <p className="text-xs text-slate-500 font-medium mt-0.5">
-          Group: <span className="font-bold text-slate-800">{groupName || `#${ledgerGroupId}`}</span>
-        </p>
-      </div>
+        <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <Clock className="h-4 w-4 text-blue-600" />
+            Ledger Group Effective-Dated Versions & History
+          </h2>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            Group: <span className="font-bold text-slate-800">{groupName || `#${ledgerGroupId}`}</span>
+          </p>
+        </div>
       </div>
 
       <div className="mb-4 flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200">
@@ -374,9 +400,9 @@ export function LedgerGroupEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
-                isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
-              }`}
+              disabled={Boolean(ledgerGroupId) && isLocked && !isAdding}
+              className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                }`}
               onClick={() => {
                 if (!isAdding) {
                   // Opening a fresh blank form (not via Edit) - clear any stale edit-tracking state.
@@ -392,6 +418,13 @@ export function LedgerGroupEffectiveDatesModalView({
           )}
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="ledger_groups"
+        recordId={ledgerGroupId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-ledger-groups"], ["ledger-group-history-modal", ledgerGroupId], ["ledger-group-sectional-history"]]}
+      />
 
       {isAdding && !isSystemRow && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -429,7 +462,7 @@ export function LedgerGroupEffectiveDatesModalView({
 
             <div className="space-y-1.5 min-w-0">
               <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Under (Parent Group)</Label>
-              <Combobox
+              <Combobox clearable
                 options={ledgerGroupOptionsData.filter((g: any) => g.id !== ledgerGroupId).map((g: any) => ({ value: String(g.id), label: g.group_name }))}
                 value={newVersionForm.parent_id}
                 onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, parent_id: val, nature_of_group: "" }))}
@@ -455,7 +488,7 @@ export function LedgerGroupEffectiveDatesModalView({
 
             <div className="space-y-1.5">
               <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Status</Label>
-              <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+              <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
                 <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
                   <SelectValue placeholder="Select Status" />
                 </SelectTrigger>
@@ -480,7 +513,7 @@ export function LedgerGroupEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -531,16 +564,15 @@ export function LedgerGroupEffectiveDatesModalView({
                 return (
                   <tr
                     key={version.wefDate}
-                    className={`transition-colors ${
-                      isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
-                    } hover:bg-slate-100/80`}
+                    className={`transition-colors ${isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
+                      } hover:bg-slate-100/80`}
                   >
                     <td className="py-2 px-3 font-bold text-slate-900 bg-amber-50/50 border-r border-slate-300 whitespace-nowrap text-right">
                       <div className="flex items-center justify-end gap-1">
                         <Calendar className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                         <span className="font-mono text-[11px]">{formattedWef}</span>
-                        
-                        
+
+
                       </div>
                     </td>
 
@@ -581,6 +613,7 @@ export function LedgerGroupEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -591,8 +624,9 @@ export function LedgerGroupEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

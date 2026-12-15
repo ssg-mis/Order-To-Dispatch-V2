@@ -9,23 +9,24 @@ import { useAuth } from "@/hooks/use-auth"
 interface PageHeaderProps {
   title: string
   description?: string
+  compact?: boolean
   children?: React.ReactNode
 }
 
-export function PageHeader({ title, description, children }: PageHeaderProps) {
+export function PageHeader({ title, description, compact = false, children }: PageHeaderProps) {
   const { user } = useAuth()
   
   return (
-    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-slate-100 pb-4 mb-4 md:pb-5 md:mb-5">
-      <div className="flex items-center gap-4 flex-1 min-w-0">
+    <div className={compact ? "flex flex-col lg:flex-row lg:items-center justify-between gap-2 border-b border-slate-100 pb-2 mb-0" : "flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-slate-100 pb-4 mb-4 md:pb-5 md:mb-5"}>
+      <div className="flex items-center gap-3 md:gap-4 flex-1 min-w-0">
         <SidebarTrigger className="-ml-1 shrink-0" />
         <Separator orientation="vertical" className="h-6 hidden sm:block shrink-0" />
-        <div className="mr-4 min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight whitespace-nowrap">
+        <div className="mr-2 md:mr-4 min-w-0">
+          <h1 className={compact ? "text-lg sm:text-xl font-bold tracking-tight whitespace-nowrap" : "text-xl sm:text-2xl font-bold tracking-tight whitespace-nowrap"}>
             {title}
           </h1>
           {description && (
-            <p className="text-xs sm:text-sm text-muted-foreground">
+            <p className={compact ? "text-xs text-muted-foreground truncate" : "text-xs sm:text-sm text-muted-foreground"}>
               {description}
             </p>
           )}

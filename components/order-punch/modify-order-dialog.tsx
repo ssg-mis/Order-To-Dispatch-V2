@@ -10,6 +10,7 @@
  * Only ever opened when the order's Stage 3 rollup is "Required Modification".
  */
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useEffect, useState } from "react"
 import {
   Dialog,
@@ -352,7 +353,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
               {/* Broker */}
               <div className="space-y-1.5">
                 <Label htmlFor="modifyBroker" className="text-xs font-semibold text-slate-800">Broker</Label>
-                <Select value={brokerId || "NONE"} onValueChange={(v) => setBrokerId(v === "NONE" ? "" : v)}>
+                <Select clearable={Boolean(brokerId)} value={brokerId || "NONE"} onValueChange={(v) => setBrokerId(v === "NONE" ? "" : v)}>
                   <SelectTrigger id="modifyBroker"><SelectValue placeholder="No broker" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NONE">No Broker</SelectItem>
@@ -394,7 +395,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
             {hasMultipleAddresses && (
               <div className="space-y-1.5">
                 <Label htmlFor="modifyAddressSelect" className="text-xs font-semibold text-slate-800">Saved Addresses</Label>
-                <Select value={String(selectedAddressId)} onValueChange={(v) => setSelectedAddressId(v === "default" ? "default" : Number(v))}>
+                <Select clearable={false} value={String(selectedAddressId)} onValueChange={(v) => setSelectedAddressId(v === "default" ? "default" : Number(v))}>
                   <SelectTrigger id="modifyAddressSelect">
                     <SelectValue placeholder="Select an address" />
                   </SelectTrigger>
@@ -448,7 +449,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5">
               <div className="space-y-1.5">
                 <Label htmlFor="modifyTransportType" className="text-xs font-semibold text-slate-800">Transport Type</Label>
-                <Select value={transportType || "self"} onValueChange={setTransportType}>
+                <Select clearable={false} value={transportType || "self"} onValueChange={setTransportType}>
                   <SelectTrigger id="modifyTransportType"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="self">FOR</SelectItem>
@@ -459,7 +460,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
 
               <div className="space-y-1.5">
                 <Label htmlFor="modifyPaymentTerms" className="text-xs font-semibold text-slate-800">Payment Terms</Label>
-                <Select value={paymentTerms || "7days"} onValueChange={setPaymentTerms}>
+                <Select clearable={false} value={paymentTerms || "7days"} onValueChange={setPaymentTerms}>
                   <SelectTrigger id="modifyPaymentTerms"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="advance">Advance</SelectItem>
@@ -540,7 +541,12 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                           }}
                           fetchOptions={async (search: string, page: number) => {
                             const q = (search || "").toLowerCase().trim()
-                            const list = skuList.filter((s: any) => !q || (s.sku_name || "").toLowerCase().includes(q))
+                            const list = skuList.filter(
+                              (s: any) =>
+                                String(s?.status || "").trim().toLowerCase() === "active" &&
+                                String(s?.approval_status || "approved").trim().toLowerCase() !== "rejected" &&
+                                (!q || matchesSearch((s.sku_name || ""), q))
+                            )
                             const size = 20
                             const slice = list.slice((page - 1) * size, page * size)
                             return {

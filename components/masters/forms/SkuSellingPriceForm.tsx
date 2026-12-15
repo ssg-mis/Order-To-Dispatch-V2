@@ -52,13 +52,11 @@ export function SkuSellingPriceForm({
           <Tag className="h-4.5 w-4.5 text-blue-600" />
           <span>Pricing Details</span>
         </Label>
-        {editingItem?.id && (
-          <SkuSellingPriceSectionalHistoryTable
-            skuSellingPriceId={editingItem.id}
+        <SkuSellingPriceSectionalHistoryTable
+            skuSellingPriceId={editingItem?.id}
             title="Pricing History"
             onOpenView={handleOpenEffectiveDatesView(() => onOpenSkuSellingPriceHistory?.())}
           />
-        )}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="space-y-2">

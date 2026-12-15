@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import { useOnDataChanged } from "@/hooks/use-on-data-changed"
 import { Clock, Loader2, Pencil, RefreshCw, Save, Trash2 } from "lucide-react"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
@@ -99,6 +100,7 @@ export default function SetTurnAroundTimePage() {
   useEffect(() => {
     fetchStages()
   }, [])
+  useOnDataChanged(fetchStages)
 
   useEffect(() => {
     if (!selectedExistingStage) return

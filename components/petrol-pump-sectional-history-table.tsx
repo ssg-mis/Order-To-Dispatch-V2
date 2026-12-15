@@ -5,13 +5,24 @@ import { History } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { masterHistoryApi } from "@/lib/api-service"
+import { countHistoryVersionEntries } from "@/lib/history-badge-utils"
+import { useDraftHistoryRows } from "@/lib/draft-history-store"
+
+const SECTION_FIELD_NAMES: Record<"basic" | "gst" | "msme" | "fssai" | "bank" | "documents", string[]> = {
+  basic: ["Petrol Pump Name", "Status", "Mobile Number", "Email ID", "Ledger Group", "Address Line", "State", "District", "Sub-District", "Thana", "Post", "City", "Pincode", "Address Status"],
+  gst: ["PAN", "GSTIN", "GST Registered", "GST Registration Type", "GST Registration W.E.F"],
+  msme: ["MSME Registration No", "MSME Enterprise Type", "MSME Registration Type", "MSME Activity Type", "MSME Registration W.E.F"],
+  fssai: ["FSSAI No", "FSSAI Valid Upto", "FSSAI Licence Type"],
+  bank: ["Bank Accounts"],
+  documents: ["Aadhaar Card", "PAN Card", "GST Certificate", "MSME Certificate", "FSSAI Certificate"],
+}
 
 interface SectionalHistoryTableProps {
-  section: "basic" | "gst" | "msme" | "fssai" | "documents"
+  section: "basic" | "gst" | "msme" | "fssai" | "bank" | "documents"
   petrolPumpId?: number | string
   petrolPumpName?: string
   title?: string
-  onOpenView?: (section: "basic" | "gst" | "msme" | "fssai" | "documents") => void
+  onOpenView?: (section: "basic" | "gst" | "msme" | "fssai" | "bank" | "documents") => void
 }
 
 export function PetrolPumpSectionalHistoryTable({ section, petrolPumpId, title, onOpenView }: SectionalHistoryTableProps) {
@@ -21,83 +32,19 @@ export function PetrolPumpSectionalHistoryTable({ section, petrolPumpId, title, 
       if (!petrolPumpId) return []
       const numId = Number(petrolPumpId)
       const res = await masterHistoryApi.getHistory("petrol_pumps", numId)
-      if (res?.success && Array.isArray(res.data)) {
-        if (section === "basic") {
-          return res.data.filter((h: any) =>
-            [
-              "petrol_pump_name", "Petrol Pump Name", "Name",
-              "status", "Status",
-              "mobile_no", "Mobile Number", "Mobile No",
-              "email_id", "Email ID", "Email Id",
-              "ledger_group_id", "Ledger Group",
-              "Petrol Pump Info", "Petrol Pump Details"
-            ].includes(h.fieldName)
-          )
-        } else if (section === "gst") {
-          return res.data.filter((h: any) =>
-            [
-              "state", "State", "state_id", "State Id",
-              "pan", "PAN", "PAN No",
-              "gstin", "GSTIN", "GST No",
-              "gst_registered", "GST Registered",
-              "gst_registration_type", "GST Registration Type",
-              "gst_registration_wef", "GST Registration W.E.F",
-              "GST / Statutory Details", "GST Details"
-            ].includes(h.fieldName)
-          )
-        } else if (section === "msme") {
-          return res.data.filter((h: any) =>
-            [
-              "msme_registration_no", "MSME Registration No",
-              "msme_registration_type", "MSME Registration Type",
-              "msme_registration_wef", "MSME Registration W.E.F",
-              "MSME Details"
-            ].includes(h.fieldName)
-          )
-        } else if (section === "fssai") {
-          return res.data.filter((h: any) =>
-            [
-              "fssai_no", "FSSAI No",
-              "fssai_valid_upto", "FSSAI Valid Upto",
-              "fssai_licence_type", "FSSAI Licence Type",
-              "FSSAI Details"
-            ].includes(h.fieldName)
-          )
-        } else if (section === "documents") {
-          return res.data.filter((h: any) =>
-            [
-              "aadhaar_upload", "Aadhaar Card Upload", "Aadhaar Card",
-              "pan_upload", "PAN Card Upload", "PAN Card",
-              "gst_certificate_upload", "GST Certificate Upload", "GST Certificate",
-              "msme_certificate_upload", "MSME Certificate Upload", "MSME Certificate",
-              "fssai_certificate_upload", "FSSAI Certificate Upload", "FSSAI Certificate",
-              "Document Uploads"
-            ].includes(h.fieldName)
-          )
-        }
-        return res.data
-      }
-      return []
+      if (!res?.success || !Array.isArray(res.data)) return []
+      const fields = SECTION_FIELD_NAMES[section]
+      return res.data.filter((h: any) => fields.includes(h.fieldName))
     },
     enabled: !!petrolPumpId,
-    staleTime: 30 * 1000,
+    staleTime: 0,
+    refetchOnMount: "always",
   })
 
-  if (!petrolPumpId) return null
-  const uniqueVersionDates = new Set(
-    (historyData || []).map((h: any) => {
-      const rawDateStr = h.applicableFrom || h.wef_date || h.wefDate || h.createdAt
-      if (!rawDateStr) return "unknown"
-      if (typeof rawDateStr === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawDateStr)) {
-        return rawDateStr.slice(0, 10)
-      }
-      const d = new Date(rawDateStr)
-      return !isNaN(d.getTime())
-        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-        : String(rawDateStr).slice(0, 10)
-    })
-  )
-  const count = uniqueVersionDates.size
+  const draftRows = useDraftHistoryRows("petrol_pumps", section)
+  const effectiveRows = petrolPumpId ? historyData : draftRows
+
+  const count = countHistoryVersionEntries(effectiveRows)
 
   return (
     <Button
@@ -118,6 +65,8 @@ export function PetrolPumpSectionalHistoryTable({ section, petrolPumpId, title, 
             ? "MSME History"
             : section === "fssai"
             ? "FSSAI History"
+            : section === "bank"
+            ? "Bank Details History"
             : "Document Uploads History")}
       </span>
       <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 bg-blue-50 text-blue-700 font-bold border border-blue-200">

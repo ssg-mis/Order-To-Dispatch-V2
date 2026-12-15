@@ -32,6 +32,7 @@ import { OrderChargesPanel } from "@/components/order-punch/order-charges-panel"
 import { fmtNum, fmtDateTime, fmtAmount, isAmountCol } from "@/lib/table-format"
 import { fmtWeight } from "@/lib/weight-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -209,7 +210,6 @@ function ImageUploadCard({ label, value, fileName, isUploading, required, onFile
           <input
             id={inputId}
             type="file"
-            accept={IMAGE_ACCEPT}
             disabled={isUploading}
             className="sr-only"
             onChange={e => {
@@ -1230,6 +1230,7 @@ const buildSlipParties = () => {
                 </div>
               </div>
             </DialogHeader>
+            <StageTimestampBar label="Gate-In" />
 
             {selectedRecord && (
               <div className="space-y-8">

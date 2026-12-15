@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { sortByNameBanariFirst } from "@/lib/depot-sort"
 import { useState, useMemo, Fragment, useEffect } from "react"
 import { useQuery } from "@tanstack/react-query"
@@ -324,7 +325,7 @@ export default function OwnerDashboardPage() {
             <div className="flex flex-wrap items-end gap-6">
               <div className="flex flex-col gap-2">
                 <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider ml-1">Location / Depot</label>
-                <Select value={depot} onValueChange={setDepot}>
+                <Select clearable={false} value={depot} onValueChange={setDepot}>
                   <SelectTrigger className="w-[200px] h-11 bg-slate-50 border-slate-100 rounded-xl font-semibold text-slate-700 focus:ring-indigo-500">
                     <div className="flex items-center gap-2">
                       <MapPin className="h-3.5 w-3.5 text-slate-400" />
@@ -340,7 +341,7 @@ export default function OwnerDashboardPage() {
 
               <div className="flex flex-col gap-2">
                 <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider ml-1">Business Type</label>
-                <Select value={orderType} onValueChange={setOrderType}>
+                <Select clearable={false} value={orderType} onValueChange={setOrderType}>
                   <SelectTrigger className="w-[180px] h-11 bg-slate-50 border-slate-100 rounded-xl font-semibold text-slate-700 focus:ring-indigo-500">
                     <div className="flex items-center gap-2">
                       <Briefcase className="h-3.5 w-3.5 text-slate-400" />
@@ -1051,7 +1052,7 @@ export default function OwnerDashboardPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {parties.filter((p: any) => !partySearch || p.customerName?.toLowerCase().includes(partySearch.toLowerCase())).map((p: any, i: number) => (
+                {parties.filter((p: any) => !partySearch || matchesSearch(p.customerName, partySearch.toLowerCase())).map((p: any, i: number) => (
                   <TableRow key={i} onClick={() => openDrill('customer', String(p.customerId ?? ''), p.customerName || '—')} className="hover:bg-indigo-50/40 transition-colors border-slate-50 cursor-pointer group">
                     <TableCell className="pl-8 py-4">
                       <div className="flex flex-col">

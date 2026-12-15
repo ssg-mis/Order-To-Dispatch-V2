@@ -82,6 +82,7 @@ export interface PartyParityFields {
   gst_registration_wef?: string | null
   msme_registration_no?: string | null
   msme_registration_type?: string | null
+  msme_activity_type?: string | null
   msme_registration_wef?: string | null
   fssai_no?: string | null
   fssai_valid_upto?: string | null
@@ -127,6 +128,9 @@ export interface Broker extends PartyParityFields {
   depot_name: string
   depot_id: string
   ledger_group_id?: number | string | null
+  brokerage_retail_per_main_uom?: string | number | null // Rs per Main UOM, Retail Packaging items
+  brokerage_bulk_per_main_uom?: string | number | null // Rs per Main UOM, Bulk Packaging items
+  brokerage_stage?: number | null // workflow stage number after whose completion brokerage is payable (see lib/workflow-stages.ts)
 }
 
 export interface Salesperson extends PartyParityFields {
@@ -228,6 +232,8 @@ export interface SkuDetail {
   hsn_code_id?: number | string | null
   sac_code_id?: number | string | null
   uqc_id?: number | string | null
+  default_accounting_ledger_id?: number | string | null
+  batch_tracking_enabled?: boolean
 }
 
 export interface SkuSellingPrice {
@@ -292,12 +298,18 @@ export interface Driver {
   trans_valid_upto?: string
   lmv_valid_upto?: string
   address_line1: string
+  city?: string
+  post?: string
+  thana?: string
+  sub_district?: string
+  district?: string
   state: string
   state_id?: number | null
   pincode: string
   aadhaar_no: string
   pan_no: string
   aadhaar_upload: string
+  pan_upload?: string
   dl_upload: string
 }
 
@@ -313,11 +325,19 @@ export interface Transport extends PartyParityFields {
   state: string
   state_id?: number | null
   pincode: string
+  city?: string
+  post?: string
+  thana?: string
+  sub_district?: string
+  district?: string
+  primary_address_status?: string // Active / Inactive status of the Primary Address
+  addresses?: CustomerAddress[] // additional addresses (transporter_addresses child table)
   pan: string
   gstin: string
   ledger_group_id?: number | string | null
   bilty_copy_upload?: string | null
   linked_customer_id?: number | string | null
+  bank_accounts?: CustomerBankAccount[]
 }
 
 export interface CustomerAddress {
@@ -364,10 +384,23 @@ export const blankCustomerBankAccount = (): CustomerBankAccount => ({
   bank_name_id: null, account_holder_name: "", account_number: "", ifsc_code: "",
 })
 
+/** Validates IFSC codes across a bank_accounts array and returns row errors + normalized accounts. */
+export const validateBankAccountsList = (bankAccounts: CustomerBankAccount[] = []) => {
+  const errors: Record<number, string | undefined> = {}
+  const normalized = bankAccounts.map((bank, i) => {
+    const ifsc = (bank.ifsc_code || "").toString().trim().toUpperCase()
+    if (ifsc && !IFSC_REGEX.test(ifsc)) {
+      errors[i] = "Invalid IFSC format. Expected 11 characters, e.g. SBIN0001234"
+    }
+    return { ...bank, ifsc_code: ifsc }
+  })
+  return { errors, firstError: Object.values(errors).find(Boolean), normalized }
+}
+
 export const blankPartyParityFields = (): PartyParityFields => ({
   state: "", state_id: null, pan: "", gstin: "",
   gst_registered: "", gst_registration_type: "", gst_registration_wef: "",
-  msme_registration_no: "", msme_registration_type: "", msme_registration_wef: "",
+  msme_registration_no: "", msme_registration_type: "", msme_activity_type: "", msme_registration_wef: "",
   fssai_no: "", fssai_registration_wef: "", fssai_valid_upto: "", fssai_licence_type: "",
   aadhaar_upload: "", pan_upload: "", gst_certificate_upload: "", msme_certificate_upload: "", fssai_certificate_upload: "",
 })

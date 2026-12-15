@@ -4,7 +4,9 @@ import * as React from "react"
 import { Check, ChevronsUpDown, X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { matchesSearch } from "@/lib/search-utils"
 import { Button } from "@/components/ui/button"
+import { DropdownClearButton, handleDropdownClearKeyDown } from "@/components/ui/dropdown-clear-button"
 import {
   Command,
   CommandEmpty,
@@ -18,6 +20,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+
+/**
+ * cmdk's default search is fuzzy (the typed letters may appear anywhere, in order), so "sai traders" also matched
+ * "Shiv Shakti Traders Champa" and pushed the real "Sai Traders" out of sight. Use a plain "contains" match instead
+ * (ignores case and spaces).
+ */
+const containsFilter = (value: string, search: string) => (matchesSearch(value, search) ? 1 : 0)
 
 export interface MultiComboboxOption {
   value: string
@@ -35,6 +44,12 @@ interface MultiComboboxProps {
   className?: string
   /** Show a chip per selected item below the trigger (default true). */
   showSelectedList?: boolean
+  /**
+   * Adds a first "select all" checklist row with this label (e.g. "All Transporter"). It is checked when every
+   * option is checked; ticking it checks every option, unticking it clears them. The trigger reads this label
+   * while everything is selected.
+   */
+  allLabel?: string
 }
 
 export function MultiCombobox({
@@ -47,10 +62,19 @@ export function MultiCombobox({
   disabled = false,
   className,
   showSelectedList = true,
+  allLabel,
 }: MultiComboboxProps) {
   const [open, setOpen] = React.useState(false)
 
   const selectedOptions = options.filter((o) => values.includes(o.value))
+  const canClear = Boolean(values.length > 0 && !disabled)
+  const clearAll = () => {
+    onValuesChange([])
+    setOpen(false)
+  }
+
+  const allSelected = Boolean(allLabel) && options.length > 0 && options.every((o) => values.includes(o.value))
+  const toggleAll = () => onValuesChange(allSelected ? [] : options.map((o) => o.value))
 
   const toggle = (value: string) => {
     onValuesChange(values.includes(value) ? values.filter((v) => v !== value) : [...values, value])
@@ -66,6 +90,7 @@ export function MultiCombobox({
             role="combobox"
             aria-expanded={open}
             disabled={disabled}
+            onKeyDown={(e) => handleDropdownClearKeyDown(e, canClear, clearAll)}
             className={cn(
               "w-full justify-between font-normal",
               values.length === 0 && "text-muted-foreground",
@@ -73,8 +98,9 @@ export function MultiCombobox({
             )}
           >
             <span className="min-w-0 flex-1 truncate text-left">
-              {values.length === 0 ? placeholder : `${values.length} selected`}
+              {allSelected ? allLabel : values.length === 0 ? placeholder : `${values.length} selected`}
             </span>
+            {canClear && <DropdownClearButton onClear={clearAll} className="ml-1 h-5 w-5" />}
             <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
           </Button>
         </PopoverTrigger>
@@ -84,12 +110,33 @@ export function MultiCombobox({
           align="start"
           onWheel={(e) => e.stopPropagation()}
           onTouchMove={(e) => e.stopPropagation()}
+          onKeyDown={(e) => handleDropdownClearKeyDown(e, canClear, clearAll)}
         >
-          <Command>
+          <Command filter={containsFilter}>
             <CommandInput placeholder={searchPlaceholder} />
             <CommandList className="max-h-[260px] overflow-y-auto overscroll-contain p-1.5">
               <CommandEmpty>{emptyText}</CommandEmpty>
               <CommandGroup className="p-0">
+                {allLabel && options.length > 0 && (
+                  <CommandItem
+                    value={allLabel}
+                    onSelect={toggleAll}
+                    className={cn(
+                      "gap-2.5 rounded-md px-2.5 py-2 text-[13px] font-semibold text-slate-800 data-[selected=true]:bg-slate-100 data-[selected=true]:text-slate-900",
+                      allSelected && "bg-emerald-50/70 text-emerald-900 data-[selected=true]:bg-emerald-100/70 data-[selected=true]:text-emerald-900"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-colors",
+                        allSelected ? "border-emerald-600 bg-emerald-600" : "border-slate-300 bg-white"
+                      )}
+                    >
+                      {allSelected && <Check className="size-3 text-white" strokeWidth={3.5} />}
+                    </span>
+                    <span className="truncate">{allLabel}</span>
+                  </CommandItem>
+                )}
                 {options.map((option) => {
                   const checked = values.includes(option.value)
                   return (

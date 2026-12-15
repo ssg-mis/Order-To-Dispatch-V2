@@ -1,6 +1,8 @@
 "use client"
 
-import {useState, useMemo, useEffect, useRef} from "react"
+import { useState, useMemo, useEffect, useRef } from "react"
+import { formatUnitOption } from "@/lib/unit-label"
+import { GroupNameLabel } from "@/components/ui/group-name-label"
 import { fmtDate, fmtDateTime, fmtHistoryAmount } from "@/lib/table-format"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -12,6 +14,7 @@ import {
   Boxes,
   Receipt,
   Landmark,
+  Warehouse,
   Plus,
   Save,
   X,
@@ -23,10 +26,15 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { OpeningStockQtyGrid } from "@/components/masters/forms/OpeningStockByDepotFields"
+import { getOpeningStocksLabel, parseOpeningStocksFromLabel, cleanOpeningStocks } from "@/lib/depot-order"
 import { masterHistoryApi, rawMaterialApi } from "@/lib/api-service"
+import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
+import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
+import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { useToast } from "@/hooks/use-toast"
 
-type RawMaterialSectionType = "basic" | "tax_compliance" | "accounting"
+type RawMaterialSectionType = "basic" | "tax_compliance" | "accounting" | "depots"
 
 interface RawMaterialEffectiveDatesModalViewProps {
   rawMaterialId: number
@@ -40,6 +48,7 @@ interface RawMaterialEffectiveDatesModalViewProps {
   activeHsnCodes?: any[]
   activeSacCodes?: any[]
   ledgerOptions?: any[]
+  activeDepots?: any[]
   onBack: () => void
   onRawMaterialUpdated?: (data: any) => void
 }
@@ -56,6 +65,7 @@ export function RawMaterialEffectiveDatesModalView({
   activeHsnCodes = [],
   activeSacCodes = [],
   ledgerOptions = [],
+  activeDepots = [],
   onBack,
   onRawMaterialUpdated,
 }: RawMaterialEffectiveDatesModalViewProps) {
@@ -92,6 +102,8 @@ export function RawMaterialEffectiveDatesModalView({
     main_uom_id: rawMaterialForm.main_uom_id ? String(rawMaterialForm.main_uom_id) : "",
     stock_group_id: rawMaterialForm.stock_group_id ? String(rawMaterialForm.stock_group_id) : "",
     additional_uoms: Array.isArray(rawMaterialForm.additional_uoms) ? JSON.parse(JSON.stringify(rawMaterialForm.additional_uoms)) : [],
+    opening_stocks: Array.isArray(rawMaterialForm.opening_stocks) ? JSON.parse(JSON.stringify(rawMaterialForm.opening_stocks)) : [],
+    opening_stock_wef_date: rawMaterialForm.opening_stock_wef_date ? String(rawMaterialForm.opening_stock_wef_date).slice(0, 10) : "",
     type_of_supply: rawMaterialForm.type_of_supply || "",
     gst_rate_id: rawMaterialForm.gst_rate_id ? String(rawMaterialForm.gst_rate_id) : "",
     hsn_code_id: rawMaterialForm.hsn_code_id ? String(rawMaterialForm.hsn_code_id) : "",
@@ -141,12 +153,14 @@ export function RawMaterialEffectiveDatesModalView({
     basic: "Basic Details History Table",
     tax_compliance: "Tax & Compliance History Table",
     accounting: "Accounting & Settings History Table",
+    depots: "Opening Stock by Depot History Table",
   }
 
   const DEDICATED_COLUMNS: Record<RawMaterialSectionType, string[]> = {
     basic: ["Name", "UOM", "Stock Group", "Additional UOMs"],
     tax_compliance: ["Type of Supply", "GST Rate", "HSN Code", "SAC Code"],
     accounting: ["Default Accounting Ledger", "Status", "Batch Tracking Enabled"],
+    depots: ["Opening Stock W.E.F.", "Opening Stock by Depot"],
   }
 
   const FIELD_LABEL_TO_KEY: Record<string, string> = {
@@ -161,6 +175,8 @@ export function RawMaterialEffectiveDatesModalView({
     "Default Accounting Ledger": "default_accounting_ledger_id",
     "Status": "status",
     "Batch Tracking Enabled": "batch_tracking_enabled",
+    "Opening Stock W.E.F.": "opening_stock_wef_date",
+    "Opening Stock by Depot": "opening_stocks",
   }
 
   const REFERENCE_KEYS = new Set(["main_uom_id", "stock_group_id", "gst_rate_id", "hsn_code_id", "sac_code_id", "default_accounting_ledger_id"])
@@ -215,8 +231,12 @@ export function RawMaterialEffectiveDatesModalView({
     return match ? match[1] : null
   }
 
+  // Names shown on screen. The stored field names ("UOM", "Additional UOMs") stay as they are so existing history keeps working.
+  const DISPLAY_LABELS: Record<string, string> = { "UOM": "Primary UOM", "Additional UOMs": "Additional UOM" }
+  const displayLabel = (label: string) => DISPLAY_LABELS[label] ?? label
+
   // Additional UOMs mix a uom_id AND its conversion ratio in one array item, so
-  // each entry is logged as "Name (1=ratio) (#uomId:ratio)" - the embedded tag
+  // each entry is logged as "1 Primary UOM = N Name (#uomId:N)" (N = how many of this additional UOM make 1 Primary UOM) - the embedded tag
   // lets a historical version be parsed back into the exact {uom_id,
   // conversion_ratio} pairs, not just guessed.
   const getAdditionalUomsLabel = (items: any[]) => {
@@ -225,7 +245,7 @@ export function RawMaterialEffectiveDatesModalView({
       .map((item: any) => {
         const unit = unitOptions.find((u: any) => String(u.id) === String(item.uom_id))
         const name = unit?.unit_name || `#${item.uom_id}`
-        return `${name} (1=${item.conversion_ratio}) (#${item.uom_id}:${item.conversion_ratio})`
+        return `1 Primary UOM = ${item.conversion_ratio} ${name} (#${item.uom_id}:${item.conversion_ratio})`
       })
       .join(", ")
   }
@@ -237,13 +257,19 @@ export function RawMaterialEffectiveDatesModalView({
   }
 
   const getSnapshotValue = (version: any, fieldName: string): string => {
+    // Goods use HSN only, Services use SAC only: the other one always reads "—", whatever was logged before.
+    const supply = version.snapshot?.["Type of Supply"]
+    if (fieldName === "SAC Code" && supply === "Goods") return "—"
+    if (fieldName === "HSN Code" && supply === "Services") return "—"
     const raw = version.snapshot?.[fieldName] ?? "—"
     if (typeof raw !== "string") return raw
-    if (fieldName === "Additional UOMs") return raw.replace(/\s*\(#[\d.:]+\)/g, "")
+    if (fieldName === "Additional UOMs" || fieldName === "Opening Stock by Depot") return raw.replace(/\s*\(#[\d.:]+\)/g, "")
+    if (fieldName === "Opening Stock W.E.F.") return raw === "—" ? raw : fmtDate(raw)
     return raw.replace(/\s*\(#\d+\)/g, "")
   }
 
-  const rawItems = (historyData || []).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
+  const draftRows = useDraftHistoryRows("raw_materials", activeSection)
+  const rawItems = (rawMaterialId ? (historyData || []) : draftRows).filter((item: any) => DEDICATED_COLUMNS[activeSection].includes(item.fieldName))
 
   const groupedVersions = useMemo(() => {
     if (rawItems.length === 0) return []
@@ -272,7 +298,7 @@ export function RawMaterialEffectiveDatesModalView({
       }
 
       if (!dateMap.has(key)) {
-        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || item.changedBy || "Admin", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
+        dateMap.set(key, { wefDate: key, changedByName: item.changedByName || "—", approvedByName: item.approvedByName || null, approvedAt: item.approvedAt || null, changedAt: null, changes: [], ids: [] })
       }
 
       const entry = dateMap.get(key)
@@ -300,11 +326,12 @@ export function RawMaterialEffectiveDatesModalView({
     if (!groupedVersions || groupedVersions.length === 0) return null
     const todayStr = getTodayStr()
     const activeItem = groupedVersions.find((item: any) => item.wefDate <= todayStr)
-    return activeItem ? activeItem.wefDate : groupedVersions[groupedVersions.length - 1]?.wefDate
+    return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
+  const { lockState, isLocked } = useHistoryLockStatus("raw_materials", rawMaterialId)
+
   const handleSaveNewVersion = async () => {
-    if (!rawMaterialId) return
     if (!newVersionForm.wefDate) {
       toast({ title: "Validation Error", description: "Applicable From Date (W.E.F.) is required", variant: "destructive" })
       return
@@ -315,74 +342,101 @@ export function RawMaterialEffectiveDatesModalView({
 
       const logEntries = DEDICATED_COLUMNS[activeSection].map((label) => {
         const key = FIELD_LABEL_TO_KEY[label]
+        if (key === "opening_stocks") {
+          return { fieldName: label, oldValue: getOpeningStocksLabel(rawMaterialForm[key] || [], activeDepots), newValue: getOpeningStocksLabel(newVersionForm[key] || [], activeDepots) }
+        }
+        if (key === "opening_stock_wef_date") {
+          return { fieldName: label, oldValue: rawMaterialForm[key] ? String(rawMaterialForm[key]).slice(0, 10) : "—", newValue: newVersionForm[key] || "—" }
+        }
         if (key === "additional_uoms") {
-          return { fieldName: label, oldValue: getAdditionalUomsLabel(rawMaterialForm[key] || []), newValue: getAdditionalUomsLabel(newVersionForm[key] || []) }
+          return { fieldName: label, oldValue: String(getAdditionalUomsLabel(rawMaterialForm[key] || [])), newValue: String(getAdditionalUomsLabel(newVersionForm[key] || [])) }
         }
         if (key === "batch_tracking_enabled") {
           return { fieldName: label, oldValue: rawMaterialForm[key] ? "Yes" : "No", newValue: newVersionForm[key] ? "Yes" : "No" }
         }
+        // Goods use HSN only, Services use SAC only: log "—" for the one that does not apply.
+        if (label === "SAC Code" || label === "HSN Code") {
+          const oldSupply = rawMaterialForm.type_of_supply
+          const newSupply = newVersionForm.type_of_supply
+          const notApplicable = (supply: any) => (label === "SAC Code" ? supply === "Goods" : supply === "Services")
+          return {
+            fieldName: label,
+            oldValue: notApplicable(oldSupply) ? "—" : String(getRefLabel(key, rawMaterialForm[key])),
+            newValue: notApplicable(newSupply) ? "—" : String(getRefLabel(key, newVersionForm[key])),
+          }
+        }
         const isRef = REFERENCE_KEYS.has(key)
         const oldValue = isRef ? getRefLabel(key, rawMaterialForm[key]) : (rawMaterialForm[key] ?? "—")
         const newValue = isRef ? getRefLabel(key, newVersionForm[key]) : (newVersionForm[key] || "—")
-        return { fieldName: label, oldValue, newValue }
+        return { fieldName: label, oldValue: String(oldValue), newValue: String(newValue) }
       })
 
-      for (const entry of logEntries) {
-        await masterHistoryApi.logHistory({
-          masterType: "raw_materials",
-          recordId: rawMaterialId,
-          fieldName: entry.fieldName,
-          oldValue: String(entry.oldValue),
-          newValue: String(entry.newValue),
-          applicableFrom: newVersionForm.wefDate,
+      const todayStr = getTodayStr()
+      let masterUpdatePayload: Record<string, any> | undefined
+      if (Boolean(newVersionForm.wefDate)) {
+        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
+        masterUpdatePayload = {}
+        for (const key of sectionKeys) {
+          if (key === "opening_stocks") {
+            masterUpdatePayload[key] = cleanOpeningStocks(newVersionForm[key])
+          } else if (key === "opening_stock_wef_date") {
+            masterUpdatePayload[key] = newVersionForm[key] || null
+          } else if (key === "additional_uoms") {
+            masterUpdatePayload[key] = newVersionForm[key]
+          } else if (REFERENCE_KEYS.has(key)) {
+            masterUpdatePayload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
+          } else if (key === "batch_tracking_enabled") {
+            masterUpdatePayload[key] = !!newVersionForm[key]
+          } else {
+            masterUpdatePayload[key] = newVersionForm[key]
+          }
+        }
+      }
+
+      const deleteOldIds =
+        editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0
+          ? editingVersion.ids
+          : undefined
+
+      const saveRes = await submitHistoryVersion({
+        masterType: "raw_materials",
+        recordId: rawMaterialId,
+        section: activeSection,
+        applicableFrom: newVersionForm.wefDate,
+        entries: logEntries,
+        deleteOldIds,
+        masterUpdatePayload,
+        syncToMaster: Boolean(masterUpdatePayload),
+      })
+
+      if (!saveRes?.pending) {
+        if (rawMaterialId && masterUpdatePayload) {
+          const updated = await rawMaterialApi.getById(String(rawMaterialId))
+          if (updated?.success && updated.data && onRawMaterialUpdated) {
+            onRawMaterialUpdated(updated.data)
+          }
+        }
+        if (!rawMaterialId && onRawMaterialUpdated) {
+          onRawMaterialUpdated(computeMergedDraftMasterData("raw_materials", rawMaterialForm))
+        }
+        toast({
+          title: saveRes?.draft ? "Draft Version Added" : "Effective Version Saved",
+          description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
         })
       }
 
-      const todayStr = getTodayStr()
-      if (newVersionForm.wefDate <= todayStr) {
-        const sectionKeys = DEDICATED_COLUMNS[activeSection].map((label) => FIELD_LABEL_TO_KEY[label])
-        const payload: Record<string, any> = {}
-        for (const key of sectionKeys) {
-          if (key === "additional_uoms") {
-            payload[key] = newVersionForm[key]
-          } else if (REFERENCE_KEYS.has(key)) {
-            payload[key] = newVersionForm[key] ? parseInt(newVersionForm[key], 10) : null
-          } else if (key === "batch_tracking_enabled") {
-            payload[key] = !!newVersionForm[key]
-          } else {
-            payload[key] = newVersionForm[key]
-          }
-        }
-        await rawMaterialApi.update(rawMaterialId, payload)
-
-        const updated = await rawMaterialApi.getById(String(rawMaterialId))
-        if (updated?.success && updated.data && onRawMaterialUpdated) {
-          onRawMaterialUpdated(updated.data)
-        }
-        await queryClient.invalidateQueries({ queryKey: ["master-raw-materials"] })
-      }
-
-      toast({
-        title: "Effective Version Saved",
-        description: `New ${sectionTitles[activeSection]} version logged with W.E.F. date ${newVersionForm.wefDate}`,
-      })
-
-      // If this save was editing an existing version (via "Edit") and its
-      // W.E.F date was changed, the fields were just re-logged under the NEW
-      // date above - delete the original rows at the OLD date so the version
-      // "moves" instead of leaving a stale duplicate behind at the old date.
-      if (editingVersion && editingVersion.wefDate !== newVersionForm.wefDate && editingVersion.ids.length > 0) {
-        for (const oldId of editingVersion.ids) {
-          await masterHistoryApi.deleteHistory(oldId)
-        }
-      }
       setEditingVersion(null)
-
       setIsAdding(false)
-      await queryClient.invalidateQueries({ queryKey: ["raw-material-history-modal", rawMaterialId] })
-      await queryClient.invalidateQueries({ queryKey: ["raw-material-sectional-history"] })
-      await refetch()
+      if (rawMaterialId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "raw_materials", rawMaterialId, [
+        ["master-raw-materials"],
+        ["raw-material-history-modal", rawMaterialId],
+        ["raw-material-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "raw_materials", rawMaterialId)
       toast({ title: "Failed to Save Version", description: err.message || "Something went wrong", variant: "destructive" })
     } finally {
       setIsSaving(false)
@@ -399,7 +453,11 @@ export function RawMaterialEffectiveDatesModalView({
       const loggedValue = snap[label]
       if (loggedValue === undefined || loggedValue === "—") return
 
-      if (key === "additional_uoms") {
+      if (key === "opening_stocks") {
+        overrides[key] = parseOpeningStocksFromLabel(loggedValue)
+      } else if (key === "opening_stock_wef_date") {
+        overrides[key] = loggedValue
+      } else if (key === "additional_uoms") {
         overrides[key] = parseAdditionalUomsFromLabel(loggedValue)
       } else if (key === "batch_tracking_enabled") {
         overrides[key] = loggedValue === "Yes"
@@ -417,7 +475,7 @@ export function RawMaterialEffectiveDatesModalView({
     toast({ title: "Editing Version", description: `Loaded the ${version.wefDate} version into the form.` })
   }
 
-  const handleDeleteVersion = async (ids: number[]) => {
+  const handleDeleteVersion = async (ids: number[], wefDate?: string) => {
     if (!confirm("Delete this version? This action cannot be undone.")) return
     if (ids.length === 0) {
       toast({ title: "Removed", description: "Version removed." })
@@ -425,12 +483,29 @@ export function RawMaterialEffectiveDatesModalView({
       return
     }
     try {
-      for (const id of ids) await masterHistoryApi.deleteHistory(id)
-      toast({ title: "Success", description: "Version deleted successfully." })
-      await queryClient.invalidateQueries({ queryKey: ["raw-material-history-modal", rawMaterialId] })
-      await queryClient.invalidateQueries({ queryKey: ["raw-material-sectional-history"] })
-      await refetch()
+      const res = await submitHistoryVersionDelete({
+        masterType: "raw_materials",
+        recordId: rawMaterialId,
+        section: activeSection,
+        ids,
+        applicableFrom: wefDate,
+      })
+      if (!res?.pending) {
+        if (!rawMaterialId && onRawMaterialUpdated) {
+          onRawMaterialUpdated(computeMergedDraftMasterData("raw_materials", rawMaterialForm))
+        }
+        toast({ title: "Success", description: "Version deleted successfully." })
+      }
+      if (rawMaterialId) {
+        await invalidateMasterHistoryAndLocks(queryClient, "raw_materials", rawMaterialId, [
+        ["master-raw-materials"],
+        ["raw-material-history-modal", rawMaterialId],
+        ["raw-material-sectional-history"],
+      ])
+        await refetch()
+      }
     } catch (err: any) {
+      await invalidateMasterHistoryAndLocks(queryClient, "raw_materials", rawMaterialId)
       toast({ title: "Error", description: err.message || "Failed to delete version.", variant: "destructive" })
     }
   }
@@ -458,7 +533,7 @@ export function RawMaterialEffectiveDatesModalView({
             <SelectValue placeholder="Select UOM" />
           </SelectTrigger>
           <SelectContent>
-            {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{u.unit_name}</SelectItem>)}
+            {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>)}
           </SelectContent>
         </Select>
       )
@@ -470,9 +545,29 @@ export function RawMaterialEffectiveDatesModalView({
             <SelectValue placeholder="Select stock group" />
           </SelectTrigger>
           <SelectContent>
-            {stockGroupOptions.map((g: any) => <SelectItem key={g.id} value={String(g.id)}>{g.group_name}</SelectItem>)}
+            {stockGroupOptions.map((g: any) => <SelectItem key={g.id} value={String(g.id)}><GroupNameLabel name={g.group_name} /></SelectItem>)}
           </SelectContent>
         </Select>
+      )
+    }
+    if (key === "opening_stock_wef_date") {
+      return (
+        <Input
+          type="date"
+          className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+          value={newVersionForm.opening_stock_wef_date || ""}
+          onChange={(e) => setNewVersionForm(prev => ({ ...prev, opening_stock_wef_date: e.target.value }))}
+        />
+      )
+    }
+    if (key === "opening_stocks") {
+      return (
+        <OpeningStockQtyGrid
+          rows={newVersionForm.opening_stocks || []}
+          setRows={(next) => setNewVersionForm(prev => ({ ...prev, opening_stocks: next }))}
+          activeDepots={activeDepots}
+          inputClassName="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+        />
       )
     }
     if (key === "additional_uoms") {
@@ -487,7 +582,7 @@ export function RawMaterialEffectiveDatesModalView({
                 const unit = unitOptions.find((u: any) => String(u.id) === String(row.uom_id))
                 return (
                   <div key={idx} className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs">
-                    <span className="text-slate-700 font-medium">1 {unit?.unit_name || `UOM #${row.uom_id}`} = {row.conversion_ratio} {baseUomName}</span>
+                    <span className="text-slate-700 font-medium">1 {baseUomName} = {row.conversion_ratio} {unit?.unit_name || `UOM #${row.uom_id}`}</span>
                     <Button type="button" variant="ghost" size="icon" className="h-6 w-6 text-slate-500 hover:text-rose-600 hover:bg-rose-50" onClick={() => removeUomRow(idx)}>
                       <X className="h-3.5 w-3.5" />
                     </Button>
@@ -497,28 +592,27 @@ export function RawMaterialEffectiveDatesModalView({
             </div>
           )}
           <p className="text-[11px] text-slate-500">
-            Add another unit this raw material can be measured in, and how many <span className="font-semibold text-slate-700">{baseUomName}</span> (the main UOM) equal 1 of it.
+            Pick an Additional UOM and enter how much of it equals 1 <span className="font-semibold text-slate-700">{baseUomName}</span> (the Primary UOM). Example: 1 {baseUomName} = 1000 Kilograms.
           </p>
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-slate-500 shrink-0">1</span>
-            <Select value={uomDraft.uom_id} onValueChange={(val) => setUomDraft(prev => ({ ...prev, uom_id: val }))}>
-              <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors w-44 shrink-0">
-                <SelectValue placeholder="Select UOM" />
-              </SelectTrigger>
-              <SelectContent>
-                {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{u.unit_name}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <span className="text-xs font-semibold text-slate-700 shrink-0 whitespace-nowrap">1 {baseUomName}</span>
             <span className="text-xs font-semibold text-slate-400 shrink-0">=</span>
             <Input
               type="number"
               min={0}
-              className="h-9 w-20 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors shrink-0"
+              className="h-9 w-24 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors shrink-0"
               value={uomDraft.conversion_ratio}
               onChange={(e) => setUomDraft(prev => ({ ...prev, conversion_ratio: e.target.value }))}
-              placeholder="10"
+              placeholder="1000"
             />
-            <span className="text-xs font-semibold text-slate-700 shrink-0 whitespace-nowrap">{baseUomName}</span>
+            <Select value={uomDraft.uom_id} onValueChange={(val) => setUomDraft(prev => ({ ...prev, uom_id: val }))}>
+              <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors w-44 shrink-0">
+                <SelectValue placeholder="Additional UOM" />
+              </SelectTrigger>
+              <SelectContent>
+                {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>)}
+              </SelectContent>
+            </Select>
             <Button type="button" size="icon" className="h-8 w-8 shrink-0 bg-emerald-600 hover:bg-emerald-700" onClick={addUomRow}>
               <Plus className="h-3.5 w-3.5" />
             </Button>
@@ -589,7 +683,7 @@ export function RawMaterialEffectiveDatesModalView({
     }
     if (key === "status") {
       return (
-        <Select value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
+        <Select clearable={false} value={newVersionForm.status || "Active"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, status: val }))}>
           <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
             <SelectValue placeholder="Select Status" />
           </SelectTrigger>
@@ -602,7 +696,7 @@ export function RawMaterialEffectiveDatesModalView({
     }
     if (key === "batch_tracking_enabled") {
       return (
-        <Select value={newVersionForm.batch_tracking_enabled ? "Yes" : "No"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, batch_tracking_enabled: val === "Yes" }))}>
+        <Select clearable={false} value={newVersionForm.batch_tracking_enabled ? "Yes" : "No"} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, batch_tracking_enabled: val === "Yes" }))}>
           <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
             <SelectValue placeholder="Select" />
           </SelectTrigger>
@@ -636,50 +730,50 @@ export function RawMaterialEffectiveDatesModalView({
     { key: "basic", label: "Basic Details History", icon: Boxes, activeClass: "bg-slate-900" },
     { key: "tax_compliance", label: "Tax & Compliance History", icon: Receipt, activeClass: "bg-blue-600" },
     { key: "accounting", label: "Accounting & Settings History", icon: Landmark, activeClass: "bg-emerald-600" },
+    { key: "depots", label: "Opening Stock by Depot History", icon: Warehouse, activeClass: "bg-amber-600" },
   ]
 
   return (
     <div className="w-full min-w-0 max-w-full pb-8 space-y-4 text-slate-800">
       <div className="sticky -top-6 z-10 -mx-6 -mt-6 space-y-4 border-b border-slate-200 bg-background px-6 pb-4 pt-2">
-      <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onBack}
-          className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to Raw Material Form
-        </Button>
-      </div>
-
-      <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-          <Clock className="h-4 w-4 text-blue-600" />
-          Raw Material Effective-Dated Versions & History
-        </h2>
-        <p className="text-xs text-slate-500 font-medium mt-0.5">
-          Raw Material: <span className="font-bold text-slate-800">{rawMaterialName || `#${rawMaterialId}`}</span>
-        </p>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        {SECTION_TABS.map((tab) => (
-          <button
-            key={tab.key}
+        <div className="flex items-center justify-between [&>button]:bg-white [&>button]:shadow-sm">
+          <Button
             type="button"
-            onClick={() => { setActiveSection(tab.key); setIsAdding(false) }}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-              activeSection === tab.key
+            variant="outline"
+            size="sm"
+            onClick={onBack}
+            className="h-8 px-2.5 text-xs font-semibold bg-white border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center gap-1.5 shadow-2xs rounded-md"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to Raw Material Form
+          </Button>
+        </div>
+
+        <div className="border-b pb-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <Clock className="h-4 w-4 text-blue-600" />
+            Raw Material Effective-Dated Versions & History
+          </h2>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            Raw Material: <span className="font-bold text-slate-800">{rawMaterialName || `#${rawMaterialId}`}</span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {SECTION_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => { setActiveSection(tab.key); setIsAdding(false) }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${activeSection === tab.key
                 ? `${tab.activeClass} text-white shadow-xs`
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200"
-            }`}
-          >
-            <tab.icon className="h-3.5 w-3.5" />
-            {tab.label}
-          </button>
-        ))}
-      </div>
+                }`}
+            >
+              <tab.icon className="h-3.5 w-3.5" />
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="mb-4 flex items-center justify-between bg-slate-50 p-2.5 rounded-lg border border-slate-200">
@@ -694,9 +788,9 @@ export function RawMaterialEffectiveDatesModalView({
           <Button
             type="button"
             size="sm"
-            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${
-              isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
-            }`}
+            disabled={Boolean(rawMaterialId) && isLocked && !isAdding}
+            className={`h-7 px-2.5 text-xs font-semibold shadow-xs flex items-center gap-1 border-none ${isAdding ? "bg-slate-600 hover:bg-slate-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white"
+              }`}
             onClick={() => {
               if (!isAdding) {
                 // Opening a fresh blank form (not via Edit) - clear any stale edit-tracking state.
@@ -711,6 +805,13 @@ export function RawMaterialEffectiveDatesModalView({
           </Button>
         </div>
       </div>
+
+      <HistoryPendingBanner
+        masterType="raw_materials"
+        recordId={rawMaterialId}
+        lockState={lockState}
+        extraInvalidateKeys={[["master-raw-materials"], ["raw-material-history-modal", rawMaterialId], ["raw-material-sectional-history"]]}
+      />
 
       {isAdding && (
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-white rounded-2xl border border-emerald-200 shadow-sm space-y-4 animate-in fade-in-50">
@@ -737,8 +838,8 @@ export function RawMaterialEffectiveDatesModalView({
             </div>
 
             {visibleColumnsForSection(activeSection).map((label) => (
-              <div key={label} className={`space-y-1.5 ${label === "Additional UOMs" ? "sm:col-span-2 lg:col-span-3" : ""}`}>
-                <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">{label}</Label>
+              <div key={label} className={`space-y-1.5 ${(label === "Additional UOMs" || label === "Opening Stock by Depot") ? "sm:col-span-2 lg:col-span-3" : ""}`}>
+                <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">{displayLabel(label)}</Label>
                 {renderField(label)}
               </div>
             ))}
@@ -757,7 +858,7 @@ export function RawMaterialEffectiveDatesModalView({
             <Button
               type="button"
               size="sm"
-              disabled={isSaving}
+              disabled={isSaving || isLocked}
               className="h-8 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 shadow-sm transition-colors"
               onClick={handleSaveNewVersion}
             >
@@ -789,7 +890,7 @@ export function RawMaterialEffectiveDatesModalView({
                   Applicable From (W.E.F)
                 </th>
                 {DEDICATED_COLUMNS[activeSection].map((label) => (
-                  <th key={label} className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">{label}</th>
+                  <th key={label} className="py-2.5 px-3 border-r border-slate-300 whitespace-nowrap">{displayLabel(label)}</th>
                 ))}
                 <th className="py-2.5 px-3 text-left whitespace-nowrap border-r border-slate-300 w-36">Updated By</th>
                 <th className="py-2.5 px-3 text-left whitespace-nowrap border-r border-slate-300 w-36">Approved By</th>
@@ -808,16 +909,15 @@ export function RawMaterialEffectiveDatesModalView({
                 return (
                   <tr
                     key={version.wefDate}
-                    className={`transition-colors ${
-                      isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
-                    } hover:bg-slate-100/80`}
+                    className={`transition-colors ${isActive ? "bg-emerald-50/40 font-medium" : isFuture ? "bg-amber-50/30" : vIdx % 2 === 0 ? "bg-white" : "bg-slate-50/50"
+                      } hover:bg-slate-100/80`}
                   >
                     <td className="py-2 px-3 font-bold text-slate-900 bg-amber-50/50 border-r border-slate-300 whitespace-nowrap text-right">
                       <div className="flex items-center justify-end gap-1">
                         <Calendar className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                         <span className="font-mono text-[11px]">{formattedWef}</span>
-                        
-                        
+
+
                       </div>
                     </td>
 
@@ -860,6 +960,7 @@ export function RawMaterialEffectiveDatesModalView({
                         <Button
                           variant="ghost"
                           size="icon"
+                          disabled={isLocked}
                           className="h-7 w-7 text-slate-600 hover:text-blue-600 hover:bg-blue-50"
                           onClick={() => handleEditVersion(version)}
                           title="Edit this version"
@@ -870,8 +971,9 @@ export function RawMaterialEffectiveDatesModalView({
                           <Button
                             variant="ghost"
                             size="icon"
+                            disabled={isLocked}
                             className="h-7 w-7 text-slate-600 hover:text-rose-600 hover:bg-rose-50"
-                            onClick={() => handleDeleteVersion(version.ids)}
+                            onClick={() => handleDeleteVersion(version.ids, version.wefDate)}
                             title="Delete this version"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

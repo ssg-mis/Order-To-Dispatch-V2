@@ -8,6 +8,7 @@ import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
 import { StageListHeader, StageToolbar, StageSegmented, StageFilterSelect, StageColumnsMenu, StageDivider, StageActiveChips, StageHeadCell, StageTotalsRow, StageSortIcon, StageActionBar, StagePagination, StageDecisionFooter } from "@/components/stage-list"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
 import { cn } from "@/lib/utils"
+import { matchesAccept } from "@/lib/file-accept"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -32,6 +33,7 @@ import { WORKFLOW_STAGE_COLUMNS as ALL_COLUMNS } from "@/lib/workflow-columns"
 import { ColumnToggleContent } from "@/components/ui/column-toggle-content"
 import { securityGuardApprovalApi, orderApi } from "@/lib/api-service"
 import { isStaleWriteError } from "@/lib/stale-write"
+import { extractErrorMessage, formatBatchFailureMessage } from "@/lib/error-message"
 import { useAuth } from "@/hooks/use-auth"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { StageHistoryTab } from "@/components/workflow/stage-history-tab"
@@ -42,6 +44,7 @@ import { SortableTableHead } from "@/components/ui/sortable-table-head"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
 import { fmtNum, fmtDate, fmtAmount, isAmountCol } from "@/lib/table-format"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 const MAX_COMPRESSED_IMAGE_BYTES = 850 * 1024
 const MAX_COMPRESSED_IMAGE_DIMENSION = 1600
@@ -264,6 +267,11 @@ export default function SecurityApprovalPage() {
   const handleFileUpload = (file: File, type: 'bilty' | 'front' | 'back' | 'loaded') => {
     if (!file) return;
 
+    if (!matchesAccept(file, "image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf")) {
+      toast({ title: "Unsupported file type", description: "Please choose an image or PDF.", variant: "destructive" });
+      return;
+    }
+
     if (file.size > MAX_UPLOAD_FILE_BYTES) {
       toast({
         title: "File too large",
@@ -373,7 +381,7 @@ export default function SecurityApprovalPage() {
             if (response.success) {
               successfulSubmissions.push({ product, response });
             } else {
-              failedSubmissions.push({ product, error: response.message || 'Unknown error' });
+              failedSubmissions.push({ product, error: extractErrorMessage(response, 'Approval failed') });
             }
           } else {
             console.warn('[SECURITY] Skipping - no record ID found for:', product);
@@ -381,7 +389,7 @@ export default function SecurityApprovalPage() {
           }
         } catch (error: any) {
           console.error('[SECURITY] Failed to submit approval:', error);
-          failedSubmissions.push({ product, error: error?.message || error?.toString() || 'Unknown error', code: error?.code });
+          failedSubmissions.push({ product, error: extractErrorMessage(error, 'Approval failed'), code: error?.code });
         }
       }
 
@@ -449,7 +457,7 @@ export default function SecurityApprovalPage() {
         console.error('[SECURITY] Failed submissions:', otherFailures);
         toast({
           title: "Some Approvals Failed",
-          description: `${otherFailures.length} approval(s) failed. Check console for details.`,
+          description: formatBatchFailureMessage(otherFailures.length, "approval(s)", otherFailures.map((f: any) => f.error)),
           variant: "destructive",
         })
       }
@@ -457,7 +465,7 @@ export default function SecurityApprovalPage() {
       console.error('[SECURITY] Unexpected error:', error);
       toast({
         title: "Error",
-        description: error?.message || "An unexpected error occurred",
+        description: extractErrorMessage(error, "An unexpected error occurred"),
         variant: "destructive",
       });
     } finally {
@@ -1152,6 +1160,7 @@ export default function SecurityApprovalPage() {
               Reviewing {selectedGroups.length} Batch(es) for final gatepass authorization
             </DialogDescription>
           </DialogHeader>
+          <div className="px-4 sm:px-6 pt-3"><StageTimestampBar label="Security Approval" /></div>
 
           {selectedGroups.length > 0 && (
             <div className="space-y-8 lg:space-y-12 mt-4 sm:mt-6">
@@ -1566,7 +1575,6 @@ export default function SecurityApprovalPage() {
                       <label className="flex h-11 w-full items-center gap-3 rounded-xl border border-dashed border-slate-300 bg-white px-4 cursor-pointer hover:border-blue-400 hover:bg-blue-50/20 transition-colors">
                         <input
                           type="file"
-                          accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf"
                           className="sr-only"
                           onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFileUpload(f, 'bilty'); e.target.value = ''; }}
                           disabled={isUploading === 'bilty'}

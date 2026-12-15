@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import { Card, CardContent } from "@/components/ui/card"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
@@ -25,6 +26,7 @@ import {
 import { WORKFLOW_STAGE_COLUMNS as ALL_COLUMNS } from "@/lib/workflow-columns"
 import { unloadingApi, orderApi } from "@/lib/api-service"
 import { isStaleWriteError } from "@/lib/stale-write"
+import { extractErrorMessage, formatBatchFailureMessage } from "@/lib/error-message"
 import { useAuth } from "@/hooks/use-auth"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronLeft, ChevronRight, CheckCircle, ShieldCheck } from "lucide-react"
@@ -36,6 +38,8 @@ import { useColumnOrder } from "@/hooks/use-column-order"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
 import { UnloadingForm, UnloadingFormData } from "@/components/unloading-form"
 import { LossApprovalsDialog } from "@/components/loss-approvals-dialog"
+import { ViewOnlyNotice } from "@/components/view-only-notice"
+import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 const PAGE_COLUMNS = [
   { id: "partySoDate",       label: "DO Date" },
@@ -250,7 +254,7 @@ export default function UnloadingPage() {
     if (statusFilter === "REJECTED" && !r.rejectionNote) return false
     if (statusFilter === "TRANSIT" && r.rejectionNote) return false
     const q = quickSearch.trim().toLowerCase()
-    if (q && !stageColumns.some((c) => String(c.accessor?.(r) ?? "").toLowerCase().includes(q))) return false
+    if (q && !stageColumns.some((c) => matchesSearch(String(c.accessor?.(r) ?? ""), q))) return false
     return true
   }, [customerFilter, statusFilter, quickSearch, stageColumns])
   const table = useStageTable({ rows: displayRows, columns: stageColumns, baseFilter, persistKey: "unloading" })
@@ -359,7 +363,7 @@ export default function UnloadingPage() {
       let succeeded = 0
       let needsApproval = 0
       let stale = 0
-      let failed = 0
+      const failedReasons: string[] = []
       for (const line of lines) {
         const report = formData.lines[String(line.id)]
         const damagedContainers = report?.damagedContainers ?? []
@@ -383,10 +387,10 @@ export default function UnloadingPage() {
         try {
           const response = await unloadingApi.submit(line.id, payload)
           if (response.success) { succeeded++; if (response.data?.needsApproval) needsApproval++ }
-          else failed++
+          else failedReasons.push(extractErrorMessage(response, "Unloading submit failed"))
         } catch (err: any) {
           if (isStaleWriteError(err)) stale++
-          else failed++
+          else failedReasons.push(extractErrorMessage(err, "Unloading submit failed"))
         }
       }
 
@@ -398,8 +402,12 @@ export default function UnloadingPage() {
       if (stale > 0) {
         toast({ title: "Already processed", description: `${stale} item(s) were already processed by another user. Refreshing the list…`, variant: "destructive" })
       }
-      if (failed > 0) {
-        toast({ title: "Partial Failure", description: `Failed to process ${failed} item(s).`, variant: "destructive" })
+      if (failedReasons.length > 0) {
+        toast({
+          title: succeeded > 0 ? "Partial Failure" : "Unloading Failed",
+          description: formatBatchFailureMessage(failedReasons.length, "item(s)", failedReasons),
+          variant: "destructive"
+        })
       }
       if (succeeded > 0 || stale > 0) {
         await refetchPending()
@@ -409,7 +417,7 @@ export default function UnloadingPage() {
         setSelectedItems([])
       }
     } catch (error: any) {
-      toast({ title: "Error", description: error.message || "Submit failed", variant: "destructive" })
+      toast({ title: "Error", description: extractErrorMessage(error, "Submit failed"), variant: "destructive" })
     } finally {
       setIsProcessing(false)
     }
@@ -683,6 +691,9 @@ export default function UnloadingPage() {
                 </DialogTitle>
                 <DialogDescription className="hidden" />
               </DialogHeader>
+              <StageTimestampBar label="Unloading" />
+
+              {isReadOnly && <ViewOnlyNotice className="mb-4" />}
 
               {selectedGroup && (
                 <div className="space-y-6">
