@@ -79,8 +79,12 @@ function base(row: any): Record<string, any> {
   r.order_category = o.orderCategory ?? null;
   r.customer_type = o.customerType ?? null;
   r.order_type_delivery_purpose = o.deliveryPurpose ?? null;
+  r.order_through = o.orderThrough ?? null;
   r.is_order_through = o.orderThrough ?? null;
   r.is_order_through_broker = o.orderThrough === 'Broker' || o.orderThrough === 'Salesperson';
+  r.customer_id = o.customerId ?? c.id ?? r.customer_id ?? null;
+  r.broker_id = o.brokerId ?? b.id ?? r.broker_id ?? null;
+  r.salesperson_id = o.salespersonId ?? sp.id ?? r.salesperson_id ?? null;
   r.party_so_date = o.partySoDate ?? null;
   r.start_date = o.startDate ?? null;
   r.end_date = o.endDate ?? null;
@@ -295,6 +299,8 @@ export function flattenDispatchStage(row: any): Record<string, any> {
   // starting values to pre-fill that editable field with.
   r.plan_vehicle_freight_rate_type = vp?.freightRateType ?? null;
   r.plan_vehicle_freight_amount = vp?.freightAmount ?? null;
+  r.plan_vehicle_cd_amount = vp?.cdAmount ?? null;
+  r.plan_vehicle_final_rate = vp?.finalRate ?? null;
   r.plan_vehicle_advance_bank = vp?.advanceBhadaBank ?? null;
   r.plan_vehicle_advance_diesel = vp?.advanceBhadaDieselAdvance ?? null;
   r.plan_vehicle_advance_cash = vp?.advanceBhadaCash ?? null;

@@ -4,9 +4,9 @@ export function normalizeSearch(str: string): string {
 }
 
 /** Returns true if `text` contains `query`, ignoring spaces and case on both sides */
-export function matchesSearch(text: string, query: string): boolean {
+export function matchesSearch(text: unknown, query: unknown): boolean {
   if (!query) return true
   const t = normalizeSearch(String(text ?? ''))
-  const q = normalizeSearch(query)
-  return t.includes(q) || String(text ?? '').toLowerCase().includes(query.toLowerCase().trim())
+  const q = normalizeSearch(String(query ?? ''))
+  return t.includes(q) || String(text ?? '').toLowerCase().includes(String(query ?? '').toLowerCase().trim())
 }

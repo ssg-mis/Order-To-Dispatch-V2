@@ -6,6 +6,7 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FileDown, Download, Loader2, ChevronDown, ChevronRight, Trash2, Eye } from "lucide-react"
 import { reportsApi, userApi } from "@/lib/api-service"
 import { useAuth } from "@/hooks/use-auth"
@@ -468,16 +469,16 @@ export function ExportPdfModal({ triggerClassName, open: openProp, onOpenChange,
               <div className="text-[11px] font-black uppercase tracking-widest text-slate-400 mb-2">Export Format</div>
               <div className="flex flex-col gap-2">
                 <div className="flex items-center gap-2">
-                  <select
-                    value={activeFormat}
-                    onChange={e => handleSelectFormat(e.target.value)}
-                    className="h-8 text-xs rounded-lg border border-slate-200 bg-slate-50 px-2 flex-1 min-w-0 text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-400"
-                  >
-                    <option value="">— None (custom selection) —</option>
-                    {Object.keys(formats).map(name => (
-                      <option key={name} value={name}>{name}</option>
-                    ))}
-                  </select>
+                  <Select value={activeFormat} onValueChange={(v) => handleSelectFormat(v)}>
+                    <SelectTrigger size="sm" className="h-8 flex-1 min-w-0 rounded-lg border-slate-200 bg-slate-50 px-2 text-xs text-slate-700">
+                      <SelectValue placeholder="— None (custom selection) —" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.keys(formats).map(name => (
+                        <SelectItem key={name} value={name}>{name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   {activeFormat && (
                     <>
                       <Button

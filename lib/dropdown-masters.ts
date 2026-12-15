@@ -39,6 +39,11 @@ export const DEFAULT_MASTER_RECORDS: Record<LookupType, any[]> = {
     { id: '2', name: 'Small', description: 'Investment ≤ ₹10 Cr & Turnover ≤ ₹50 Cr', status: 'Active' },
     { id: '3', name: 'Medium', description: 'Investment ≤ ₹50 Cr & Turnover ≤ ₹250 Cr', status: 'Active' },
   ],
+  msme_activity_type: [
+    { id: '1', name: 'Manufacturing', description: 'Manufacturing enterprise activity', status: 'Active' },
+    { id: '2', name: 'Services', description: 'Service sector enterprise activity', status: 'Active' },
+    { id: '3', name: 'Traders', description: 'Trading enterprise activity', status: 'Active' },
+  ],
   fssai_licence_type: [
     { id: '1', name: 'Registration', description: 'Basic FSSAI registration for turnover up to ₹12 Lakhs/annum', status: 'Active' },
     { id: '2', name: 'State Licence', description: 'State licence for turnover between ₹12 Lakhs and ₹20 Cr/annum', status: 'Active' },
@@ -159,12 +164,14 @@ export const DEFAULT_MASTER_RECORDS: Record<LookupType, any[]> = {
     { id: '7', name: 'SEZ Supply without Payment of Tax', status: 'Active' },
   ],
   vehicle_type: [
-    { id: '1', name: 'Tanker (Oil / Bulk Liquid)', status: 'Active' },
-    { id: '2', name: 'Heavy Goods Truck (Multi-Axle)', status: 'Active' },
-    { id: '3', name: 'Open Body Truck', status: 'Active' },
-    { id: '4', name: 'Container / Closed Body', status: 'Active' },
-    { id: '5', name: 'LCV (Light Commercial Vehicle)', status: 'Active' },
-    { id: '6', name: 'Trailer', status: 'Active' },
+    { id: '1', name: 'Truck', driver_valid_upto_field: 'trans_valid_upto', status: 'Active' },
+    { id: '2', name: 'Pickup', driver_valid_upto_field: 'trans_valid_upto', status: 'Active' },
+    { id: '3', name: 'eRickshaw', driver_valid_upto_field: 'lmv_valid_upto', status: 'Active' },
+    { id: '4', name: 'eCart', driver_valid_upto_field: 'lmv_valid_upto', status: 'Active' },
+    { id: '5', name: 'Tanker', driver_valid_upto_field: 'trans_valid_upto', status: 'Active' },
+    { id: '6', name: 'Hiva', driver_valid_upto_field: 'trans_valid_upto', status: 'Active' },
+    { id: '7', name: 'Trailer', driver_valid_upto_field: 'trans_valid_upto', status: 'Active' },
+    { id: '8', name: 'Tractor', driver_valid_upto_field: 'lmv_valid_upto', status: 'Active' },
   ],
   fuel_type: [
     { id: '1', name: 'Diesel', pucc_applicable: 'Applicable', status: 'Active' },
@@ -191,6 +198,9 @@ export const DEFAULT_MASTER_RECORDS: Record<LookupType, any[]> = {
     { id: '2', name: 'Soya Bean Refined Oil', status: 'Active' },
     { id: '3', name: 'Palm Olein Refined Oil', status: 'Active' },
   ],
+  gps_company: [],
+  gps_type: [],
+  gps_installed_by: [],
 };
 
 /**
@@ -275,6 +285,7 @@ export function bankSearchKeywords(item: any): string {
 /** Masters whose natural order is NOT alphabetical (lower number = listed first; unknown names go last). */
 const FIXED_ORDER: Partial<Record<LookupType, string[]>> = {
   msme_registration_type: ['not applicable', 'micro', 'small', 'medium'],
+  msme_activity_type: ['manufacturing', 'services', 'traders'],
   fssai_licence_type: ['registration', 'state licence', 'national licence'],
 };
 
@@ -297,6 +308,40 @@ export function compareMasterRecords(type: LookupType, a: any, b: any): number {
     return i === -1 ? order.length : i;
   };
   return rank(a) - rank(b);
+}
+
+/** Which Driver Master licence expiry date applies for a Vehicle Type (`trans_valid_upto` or `lmv_valid_upto`). */
+export type DriverValidUptoField = 'trans_valid_upto' | 'lmv_valid_upto';
+
+export const DRIVER_VALID_UPTO_OPTIONS: ReadonlyArray<{ value: DriverValidUptoField; label: string }> = [
+  { value: 'trans_valid_upto', label: 'Trans Valid Upto' },
+  { value: 'lmv_valid_upto', label: 'LMV Valid Upto' },
+];
+
+const LEGACY_TRANS_VEHICLE_TYPES = new Set(['truck', 'tanker', 'pickup', 'hiva', 'trailer']);
+
+export function normalizeDriverValidUptoField(val?: string | null, fallbackName?: string | null): DriverValidUptoField {
+  const norm = String(val || '').trim().toLowerCase().replace(/\s+/g, '_');
+  if (norm === 'lmv_valid_upto') return 'lmv_valid_upto';
+  if (norm === 'trans_valid_upto') return 'trans_valid_upto';
+  const nameNorm = String(fallbackName || '').trim().toLowerCase();
+  return LEGACY_TRANS_VEHICLE_TYPES.has(nameNorm) ? 'trans_valid_upto' : 'lmv_valid_upto';
+}
+
+export function driverValidUptoLabel(val?: string | null, fallbackName?: string | null): string {
+  return normalizeDriverValidUptoField(val, fallbackName) === 'lmv_valid_upto' ? 'LMV Valid Upto' : 'Trans Valid Upto';
+}
+
+/**
+ * Resolves whether `trans_valid_upto` or `lmv_valid_upto` applies to a vehicle's `vehicle_type`
+ * using the `vehicle_type` Reference Data list, falling back to legacy defaults if unmatched.
+ */
+export function resolveDriverValidUptoField(vehicleTypeName?: string | null, vehicleTypes: any[] = []): DriverValidUptoField {
+  const target = String(vehicleTypeName || '').trim().toLowerCase();
+  if (!target) return 'lmv_valid_upto';
+  const match = (vehicleTypes || []).find((vt: any) => String(vt?.name || '').trim().toLowerCase() === target);
+  const configured = match?.driver_valid_upto_field ?? match?.driverValidUptoField;
+  return normalizeDriverValidUptoField(configured, target);
 }
 
 /**

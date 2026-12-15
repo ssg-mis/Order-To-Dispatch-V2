@@ -4,6 +4,7 @@
  */
 
 import { sortDepotsBanariFirst } from "./depot-sort"
+import { notifyDataChanged, CLIENT_ID } from './data-refresh';
 import { API_CONFIG, API_ENDPOINTS } from './api-config';
 import { toast as showToast } from '@/hooks/use-toast';
 import {
@@ -23,6 +24,7 @@ export interface ApiResponse<T = any> {
   success: boolean;
   message: string;
   data: T;
+  pending?: boolean;
   timestamp: string;
 }
 
@@ -79,6 +81,8 @@ export interface CreateOrderRequest {
   orderCategory?: 'Sales' | 'Stock Transfer' | 'Sales Return';
   deliveryPurpose?: 'week-on-week' | 'future-period';
   orderThrough?: 'Direct' | 'Broker' | 'Salesperson';
+  isSaved?: boolean;
+  confirm?: boolean;
   items: OrderItem[];
   [key: string]: any;
 }
@@ -99,6 +103,56 @@ export function setMasterTabContext(tab: string | null): void {
 }
 
 /**
+ * ISO time the open stage dialog was opened & user-selected calendar date (YYYY-MM-DD) — set by StageTimestampBar.
+ * Sent as X-Form-Opened-At and X-Stage-Date on writes so the backend records "Time Taken" and chosen business date
+ * while keeping actual_at / confirmed_at as the exact server timestamp for TAT & delay calculation.
+ */
+let _stageOpenedAt: string | null = null;
+let _stageSelectedDate: string | null = null;
+
+export function setStageOpenedAt(iso: string | null): void {
+  _stageOpenedAt = iso;
+}
+
+export function setStageSelectedDate(date: string | null): void {
+  _stageSelectedDate = date;
+}
+
+// View-only safety net. A view-only user may open every form and fill it in to look around, but nothing may be
+// saved: while this is on, every write request (POST / PUT / PATCH / DELETE) is refused here, before it leaves the
+// browser. The pages also disable their own Save / Confirm buttons; this catches anything they miss (a save button
+// on a dialog, a customer / vehicle add-edit popup, an upload...). It is switched on by <ViewOnlyApiGuard />.
+let _viewOnlyApi = false;
+const VIEW_ONLY_ALLOWED_WRITES = ['/users/login', '/users/logout'];
+
+export function setViewOnlyApiGuard(on: boolean): void {
+  _viewOnlyApi = on;
+}
+
+// A save that fires many requests at once (e.g. one history row per field) would otherwise show the
+// "Submitted for approval" toast once per request. Wrap such a save in batchPendingToast() and the
+// toast is shown a single time when the whole batch finishes.
+let _pendingToastDepth = 0;
+let _pendingToastMessage: string | null = null;
+
+export async function batchPendingToast<T>(fn: () => Promise<T>): Promise<T> {
+  _pendingToastDepth++;
+  try {
+    return await fn();
+  } finally {
+    _pendingToastDepth--;
+    if (_pendingToastDepth === 0 && _pendingToastMessage !== null) {
+      const description = _pendingToastMessage;
+      _pendingToastMessage = null;
+      showToast({ title: 'Submitted for approval', description });
+    }
+  }
+}
+
+// Writes that do not change shown data (login/logout, UI preferences) - no refresh after them.
+const NO_REFRESH_WRITES = ['/users/login', '/users/logout', '/column-prefs', '/drafts'];
+
+/**
  * Make HTTP request
  */
 async function request<T = any>(
@@ -108,6 +162,13 @@ async function request<T = any>(
 ): Promise<T> {
   const url = `${baseUrl}${endpoint}`;
 
+  const method = String(options.method || 'GET').toUpperCase();
+  if (_viewOnlyApi && method !== 'GET' && method !== 'HEAD' && !VIEW_ONLY_ALLOWED_WRITES.some((p) => endpoint.startsWith(p))) {
+    const message = 'View only access: changes cannot be saved.';
+    showToast({ title: 'View only', description: message, variant: 'destructive' });
+    throw { success: false, code: 'VIEW_ONLY', message };
+  }
+
   const headers: any = {
     ...options.headers,
   };
@@ -116,6 +177,18 @@ async function request<T = any>(
   // Only present for master-page requests; workflow pages never set this.
   if (_masterTabContext) {
     headers['X-Master-Tab'] = _masterTabContext;
+  }
+
+  if (method !== 'GET' && method !== 'HEAD') {
+    headers['X-Client-Id'] = CLIENT_ID;
+  }
+
+  if (_stageOpenedAt && method !== 'GET' && method !== 'HEAD') {
+    headers['X-Form-Opened-At'] = _stageOpenedAt;
+  }
+
+  if (_stageSelectedDate && method !== 'GET' && method !== 'HEAD') {
+    headers['X-Stage-Date'] = _stageSelectedDate;
   }
 
   // Only set Content-Type to application/json if not FormData
@@ -162,7 +235,13 @@ async function request<T = any>(
     // A non-admin's history add / edit / delete is queued for admin approval instead of being applied -
     // tell the user once, here, for every screen that triggers one.
     if (data && data.pending === true && typeof window !== 'undefined') {
-      showToast({ title: 'Submitted for approval', description: data.message || 'An admin must approve this change before it is applied.' });
+      const description = data.message || 'An admin must approve this change before it is applied.';
+      if (_pendingToastDepth > 0) _pendingToastMessage = description;
+      else showToast({ title: 'Submitted for approval', description });
+    }
+
+    if (method !== 'GET' && method !== 'HEAD' && !NO_REFRESH_WRITES.some((p) => endpoint.includes(p))) {
+      notifyDataChanged();
     }
 
     return data;
@@ -185,6 +264,13 @@ export const orderApi = {
   create: async (orderData: CreateOrderRequest): Promise<ApiResponse<CreateOrderResponse>> => {
     return request(API_ENDPOINTS.orders.create, {
       method: 'POST',
+      body: JSON.stringify(orderData),
+    });
+  },
+
+  updateSaved: async (id: number, orderData: CreateOrderRequest): Promise<ApiResponse<CreateOrderResponse>> => {
+    return request(`/orders/saved/${id}`, {
+      method: 'PUT',
       body: JSON.stringify(orderData),
     });
   },
@@ -899,6 +985,22 @@ export const collectionApi = {
       body: JSON.stringify(data),
     });
   },
+
+  // CD eligibility exceptions (CD given beyond the payment-condition days)
+  getCdExceptions: async (params?: { status?: string; from?: string; to?: string }): Promise<ApiResponse> => {
+    return request(`/collections/cd-exceptions${buildQuery(params)}`);
+  },
+
+  reviewCdException: async (id: number, data: { action: "approve" | "reject"; remarks?: string }): Promise<ApiResponse> => {
+    return request(`/collections/cd-exceptions/${id}/review`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+
+  getCdExceptionReport: async (params?: { from?: string; to?: string }): Promise<ApiResponse> => {
+    return request(`/collections/cd-exceptions/report${buildQuery(params)}`);
+  },
 };
 
 export const finalInvoiceApi = {
@@ -1456,6 +1558,7 @@ export type LookupType =
   | 'district'
   | 'state'
   | 'msme_registration_type'
+  | 'msme_activity_type'
   | 'fssai_licence_type'
   | 'bank_name'
   | 'transaction_type'
@@ -1468,7 +1571,10 @@ export type LookupType =
   | 'fuel_type'
   | 'rto_code'
   | 'stock_category'
-  | 'oil_type';
+  | 'oil_type'
+  | 'gps_company'
+  | 'gps_type'
+  | 'gps_installed_by';
 
 export const lookupApi = {
   getAll: async (type: LookupType, params?: any): Promise<ApiResponse> => {
@@ -1654,6 +1760,17 @@ export const skuSellingPriceApi = {
     return request('/skus/sku-selling-price/bulk-import', {
       method: 'POST',
       body: JSON.stringify({ rows }),
+    });
+  },
+
+  getPending: async (): Promise<ApiResponse> => {
+    return request('/skus/sku-selling-price/pending');
+  },
+
+  review: async (id: string | number, data: { action: string; reason?: string; [key: string]: any }): Promise<ApiResponse> => {
+    return request(`/skus/sku-selling-price/${id}/approval`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
     });
   },
 };
@@ -2201,6 +2318,19 @@ export const inventoryApi = {
   },
 };
 
+export const preApprovalSettingsApi = {
+  get: async (): Promise<ApiResponse> => request('/pre-approval-settings'),
+  update: async (defaultToleranceRate: number | null): Promise<ApiResponse> =>
+    request('/pre-approval-settings', { method: 'PUT', body: JSON.stringify({ default_tolerance_rate: defaultToleranceRate }) }),
+};
+
+export const depotPriceApi = {
+  getGrid: async (date: string): Promise<ApiResponse> => request(`/depot-prices?date=${date}`),
+  lookup: async (depotId: number | string, date: string): Promise<ApiResponse> => request(`/depot-prices/lookup?depot_id=${depotId}&date=${date}`),
+  saveGrid: async (data: { date: string; rows: { sku_id: number; depot_id: number; for_price: string | number | null; ex_price: string | number | null }[] }): Promise<ApiResponse> =>
+    request('/depot-prices', { method: 'PUT', body: JSON.stringify(data) }),
+};
+
 export const productionApi = {
   getByDate: async (date: string): Promise<ApiResponse> => {
     return request(`/production?date=${date}`);
@@ -2216,6 +2346,13 @@ export const productionApi = {
   },
 };
 
+/** Pending master edits: while an edit waits for approval the record is locked; withdrawing it unlocks the record. */
+export const masterPendingApi = {
+  withdraw: async (master: string, id: number | string): Promise<ApiResponse> => {
+    return request(`/master-pending/${master}/${id}/withdraw`, { method: 'POST' });
+  },
+};
+
 export const masterHistoryApi = {
   getHistory: async (masterType: string, recordId: number | string): Promise<ApiResponse> => {
     return request(`/master-history/${masterType}/${recordId}`);
@@ -2226,15 +2363,67 @@ export const masterHistoryApi = {
       body: JSON.stringify(data),
     });
   },
+  saveVersion: async (data: {
+    masterType: string;
+    recordId: number | string;
+    applicableFrom?: string;
+    entries: Array<{ fieldName: string; oldValue?: string; newValue?: string }>;
+    deleteOldIds?: Array<number | string>;
+    masterUpdatePayload?: Record<string, any>;
+    depotStocks?: Array<{ depotName: string; openingQty: number }>;
+    skuName?: string;
+    syncToMaster?: boolean;
+    summary?: string;
+  }): Promise<ApiResponse> => {
+    return request(`/master-history/version`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+  deleteVersion: async (data: {
+    masterType: string;
+    recordId: number | string;
+    ids: Array<number | string>;
+    section?: string;
+    applicableFrom?: string;
+  }): Promise<ApiResponse> => {
+    return request(`/master-history/version/delete`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+  getLockStatus: async (masterType: string, recordId: number | string): Promise<ApiResponse> => {
+    return request(`/master-history/lock-status/${masterType}/${recordId}`);
+  },
   deleteHistory: async (id: number | string): Promise<ApiResponse> => {
     return request(`/master-history/${id}`, { method: 'DELETE' });
   },
-  // Admin only: history changes waiting for approval, and approve / reject one group of them
+  // Admin only: history changes waiting for approval, and approve / reject / withdraw one group
   getPendingRequests: async (): Promise<ApiResponse> => request('/master-history/requests/pending'),
   reviewRequest: async (groupKey: string, action: 'approve' | 'reject', reason?: string): Promise<ApiResponse> =>
     request('/master-history/requests/review', { method: 'PATCH', body: JSON.stringify({ groupKey, action, reason }) }),
+  withdrawRequest: async (groupKey: string): Promise<ApiResponse> =>
+    request('/master-history/requests/withdraw', { method: 'POST', body: JSON.stringify({ groupKey }) }),
   deleteSectionHistory: async (section: string, id: number | string): Promise<ApiResponse> => {
     return request(`/master-history/section/${section}/${id}`, { method: 'DELETE' });
+  },
+  seedDrafts: async (data: {
+    masterType: string;
+    recordId: number | string;
+    versions: Array<{
+      section: string;
+      applicableFrom: string;
+      entries: Array<{ fieldName: string; oldValue?: string; newValue?: string }>;
+      structuredData?: Record<string, any>;
+      masterUpdatePayload?: Record<string, any>;
+      depotStocks?: Array<{ depotName: string; openingQty: number }>;
+      skuName?: string;
+    }>;
+  }): Promise<ApiResponse> => {
+    return request('/master-history/seed-drafts', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
   },
 };
 

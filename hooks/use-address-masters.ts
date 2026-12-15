@@ -35,7 +35,7 @@ async function fetchList(type: "district" | "sub_district" | "city" | "post" | "
 const q = (type: "district" | "sub_district" | "city" | "post" | "thana") => ({
   queryKey: ["small-masters", type],
   queryFn: () => fetchList(type),
-  staleTime: 60 * 1000,
+  staleTime: 0,
 })
 
 export function useAddressMasters() {

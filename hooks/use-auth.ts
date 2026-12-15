@@ -8,6 +8,7 @@ type PageAccessMap = Record<string, 'view_only' | 'modify'>
 // URL path → page name mapping (matches PAGE_ACCESS_OPTIONS in settings)
 const URL_TO_PAGE: Record<string, string> = {
   '/': 'Dashboard',
+  '/commitment-punch': 'Commitment Punch',
   '/order-punch': 'Order Punch',
   '/order-punch/create': 'Order Punch',
   '/pre-approval': 'Pre Approval',
@@ -18,6 +19,7 @@ const URL_TO_PAGE: Record<string, string> = {
   '/security-approval': 'Security Guard Approval',
   '/make-invoice': 'Make Invoice',
   '/check-invoice': 'Check Invoice',
+  '/final-invoice': 'Check Invoice', // Make Final Invoice is governed by the Check Invoice permission (see app-sidebar)
   '/gate-out': 'Gate Out',
   '/reach-vehicle': 'Reach Vehicle',
   '/unloading': 'Unloading',
@@ -28,10 +30,17 @@ const URL_TO_PAGE: Record<string, string> = {
   '/issue-return-documents': 'Issue Documents Against Returned Stock',
   '/transport-bills': 'Transport Bills',
   '/diesel-bills': 'Diesel Bills',
+  '/collection': 'Collection',
+  '/cd-exceptions': 'Collection',
+  '/production': 'Production',
+  '/inventory': 'Inventory',
+  '/owner-dashboard': 'Owner Dashboard',
+  '/system-flow': 'System Flow',
   '/gate-in': 'Gate In',
   '/variable-parameters': 'Variable Parameters',
   '/settings': 'Settings',
   '/set-turn-around-time': 'Set Turn Around Time',
+  '/price-level': 'Price Level',
   '/master': 'Master',
   '/reports': 'Reports',
 }
@@ -54,7 +63,13 @@ export function useAuth() {
     return (pa as PageAccessMap)[pageName] || 'none'
   }
 
-  const currentPageName = URL_TO_PAGE[pathname] || ''
+  // exact route first, otherwise the longest parent route (so /order-punch/123 counts as "Order Punch")
+  const currentPageName =
+    URL_TO_PAGE[pathname] ||
+    Object.entries(URL_TO_PAGE)
+      .filter(([url]) => url !== '/' && url !== '/master' && pathname.startsWith(url + '/'))
+      .sort((a, b) => b[0].length - a[0].length)[0]?.[1] ||
+    ''
 
   const isReadOnly = user?.role === 'pc' || getPageAccess(currentPageName) === 'view_only'
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin'

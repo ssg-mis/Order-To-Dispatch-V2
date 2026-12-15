@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useState } from "react"
 import { Search } from "lucide-react"
 import { Input } from "@/components/ui/input"
@@ -25,7 +26,7 @@ export function ColumnToggleContent({ columns, visibleColumns, setVisibleColumns
 
   const filtered = [...columns]
     .sort((a, b) => a.label.localeCompare(b.label))
-    .filter((col) => col.label.toLowerCase().includes(search.toLowerCase()))
+    .filter((col) => matchesSearch(col.label, search.toLowerCase()))
 
   return (
     <>

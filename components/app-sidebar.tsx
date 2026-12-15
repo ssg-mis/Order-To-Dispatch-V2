@@ -34,6 +34,7 @@ import {
   Warehouse,
   MapPin,
   Fuel,
+  Tag,
 } from "lucide-react"
 import { usePathname } from "next/navigation"
 import { useMemo } from "react"
@@ -77,6 +78,7 @@ const modules = [
   { title: "Unloading", icon: FileSignature, url: "/unloading" },
   { title: "Damage Adjustment", icon: AlertCircle, url: "/damage-adjustment" },
   { title: "Collection", icon: Receipt, url: "/collection" },
+  { title: "CD Exceptions", icon: AlertCircle, url: "/cd-exceptions" },
   { title: "Return", icon: Undo2, url: "/return" },
   { title: "Unload Returned Stock", icon: PackageOpen, url: "/unload-returned-stock" },
   { title: "Issue Documents Against Returned Stock", icon: FileCheck, url: "/issue-return-documents" },
@@ -85,6 +87,7 @@ const modules = [
   { title: "Variable Parameters", icon: Calculator, url: "/variable-parameters" },
   { title: "Set Turn Around Time", icon: Clock, url: "/set-turn-around-time" },
   { title: "Production", icon: Factory, url: "/production" },
+  { title: "Price Level", icon: Tag, url: "/price-level" },
   { title: "Master", icon: BookMarked, url: "/master" },
   { title: "Inventory", icon: Warehouse, url: "/inventory" },
   { title: "Reports", icon: BarChart2, url: "/reports" },
@@ -106,6 +109,7 @@ export function AppSidebar() {
     const permissionMapping: Record<string, string> = {
       "Make Invoice (Proforma)": "Make Invoice",
       "Make Final Invoice": "Check Invoice",
+      "CD Exceptions": "Collection", // governed by the Collection permission
       "Confirm Material Receipt": "Confirm Material Receipt",
       "Damage Adjustment": "Damage Adjustment",
       "Owner Dashboard": "Owner Dashboard",
@@ -118,6 +122,8 @@ export function AppSidebar() {
 
     return modules.filter(module => {
       const permissionName = permissionMapping[module.title] || module.title
+      // Price Level falls back to the Master permission until it is granted explicitly
+      if (module.title === "Price Level") return hasAccess("Price Level") || hasAccess("Master")
       return hasAccess(permissionName)
     })
   }, [user])

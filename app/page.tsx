@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { useEffect, useState, useMemo, useRef } from "react"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import {
@@ -178,8 +179,8 @@ export default function Dashboard() {
     const fNo = filterOrderNo.toLowerCase().trim()
     const fCo = filterCompany.toLowerCase().trim()
     return groupedOrders.filter(g => {
-      const baseMatch = !fNo || g.baseNo.toLowerCase().includes(fNo)
-      const companyMatch = !fCo || g.subOrders.some(o => (o.customerName || "").toLowerCase().includes(fCo))
+      const baseMatch = !fNo || matchesSearch(g.baseNo, fNo)
+      const companyMatch = !fCo || g.subOrders.some(o => matchesSearch((o.customerName || ""), fCo))
       return baseMatch && companyMatch
     })
   }, [groupedOrders, filterOrderNo, filterCompany])
