@@ -1,5 +1,6 @@
 "use client"
 
+import { matchesSearch } from "@/lib/search-utils"
 import { Card, CardContent } from "@/components/ui/card"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
 import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table"
@@ -208,7 +209,7 @@ export default function ApprovalOfOrderPage() {
       if (activeTab === "history" && statusSel !== "ALL" && r.status !== statusSel) return false
       if (quickSearch.trim()) {
         const q = quickSearch.toLowerCase().trim()
-        const hit = [r.order_no, r.manual_sauda_no, r.customer_name, r.broker_name].some((v) => v && String(v).toLowerCase().includes(q))
+        const hit = [r.order_no, r.manual_sauda_no, r.customer_name, r.broker_name].some((v) => v && matchesSearch(String(v), q))
         if (!hit) return false
       }
       return true
