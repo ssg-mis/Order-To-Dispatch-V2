@@ -919,7 +919,8 @@ export default function MakeInvoicePage() {
     if (selectedGroups.length === 0) validationErrors.push("No order selected for invoice generation");
     if (!invoiceData.invoiceNo) validationErrors.push("Invoice Number is missing");
     if (!invoiceData.invoiceFile) validationErrors.push("Invoice Copy is not uploaded");
-    if (!invoiceData.dieselParchiFile) validationErrors.push("Diesel Parchi is not uploaded");
+    // Diesel parchi is compulsory only when a petrol pump is selected.
+    if (invoiceData.petrolPumpName && !invoiceData.dieselParchiFile) validationErrors.push("Diesel Parchi is not uploaded (required when a Petrol Pump is selected)");
 
     if (validationErrors.length > 0) {
       toast({
@@ -2162,7 +2163,7 @@ export default function MakeInvoicePage() {
                     </div>
                     <div className="space-y-2">
                       <FileUploadField
-                        label={<Label>Upload Diesel Parchi <span className="text-red-500">*</span></Label>}
+                        label={<Label>Upload Diesel Parchi {invoiceData.petrolPumpName && <span className="text-red-500">*</span>}</Label>}
                         accept="image/*,.jpg,.jpeg,.png,.webp,.pdf"
                         helperText="Supported: PDF, JPG, PNG, WEBP · Max size: 20 MB"
                         value={invoiceData.dieselParchiFile}
