@@ -242,6 +242,7 @@ export interface SkuSellingPrice {
   packing_material: string
   sku_weight: number | string
   sku_unit: string
+  oil_type?: string
   conversion_formula: number | string
   sku_weight_in_gm: number | string
   packing_material_weight_in_gm: number | string

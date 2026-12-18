@@ -52,6 +52,7 @@ export const SINGLE_SECTION_HISTORY_COLUMNS = {
   sku_selling_price: [
     "Packing Material",
     "SKU Unit",
+    "Oil Type",
     "SKU Weight",
     "Conversion Formula",
     "SKU Weight (gm)",
