@@ -202,11 +202,12 @@ export default function UnloadReturnedStockPage() {
   const netWt = round3(grossWt - tareWt)
   const expectedWt = round3(skuGross * received)
   const diffWt = round3(netWt - expectedWt)
-  const diffTolerance = Math.max(0.5, expectedWt * 0.01)
-  const needsDiffReason = received > 0 && expectedWt > 0 && grossWt > 0 && Math.abs(diffWt) > diffTolerance
+  const diffTolerance = 20 // kg, same rule as Actual Dispatch (+/- 20 kg)
+  const needsDiffReason = received > 0 && expectedWt > 0 && grossWt > 0 && Math.abs(diffWt) >= diffTolerance
+  const batchTracked = !!selected?.sku?.batchTrackingEnabled
   const error = !form.receivedDate
     ? "Received date is required"
-    : received > 0 && !form.batchNo.trim()
+    : batchTracked && received > 0 && !form.batchNo.trim()
       ? "Batch number of the returned goods is required"
     : received > 0 && !form.rstNo.trim()
       ? "RST No. is required"
@@ -227,7 +228,7 @@ export default function UnloadReturnedStockPage() {
           : needsDisposition && !form.damagedDisposition
             ? "Choose what happens to the damaged qty"
             : needsDepot && !form.restockDepotId
-              ? "Select the restock depot"
+              ? "The Sales Return order has no depot - cannot restock"
               : ""
   const canSave = !isProcessing && !isReadOnly && !error
 
@@ -261,7 +262,7 @@ export default function UnloadReturnedStockPage() {
         damagedQty: damaged,
         damagedDisposition: damaged > 0 ? form.damagedDisposition : null,
         restockDepotId: good > 0 ? Number(form.restockDepotId) : null,
-        batchNo: form.batchNo.trim() || null,
+        batchNo: batchTracked ? form.batchNo.trim() || null : null,
         expiryDate: form.expiryDate || null,
         remarks: form.remarks || null,
         receivedProof: form.receivedProof || null,
@@ -449,6 +450,7 @@ export default function UnloadReturnedStockPage() {
                   </div>
                 </div>
 
+
                 <div className="space-y-6 rounded-lg border bg-white p-4 shadow-sm sm:p-6">
                   <h3 className="flex items-center gap-2 border-b pb-2 text-sm font-bold text-slate-800">
                     <PackageOpen className="h-4 w-4 text-blue-600" />
@@ -473,10 +475,12 @@ export default function UnloadReturnedStockPage() {
                     </div>
                   </div>
                   <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-4">
-                    <div className="space-y-2">
-                      <Label>Batch No. {received > 0 && <span className="text-red-500">*</span>}</Label>
-                      <Input className="h-10" placeholder="Batch of the returned goods" value={form.batchNo} onChange={(e) => setForm((f) => ({ ...f, batchNo: e.target.value }))} />
-                    </div>
+                    {batchTracked && (
+                      <div className="space-y-2">
+                        <Label>Batch No. {received > 0 && <span className="text-red-500">*</span>}</Label>
+                        <Input className="h-10" placeholder="Batch of the returned goods" value={form.batchNo} onChange={(e) => setForm((f) => ({ ...f, batchNo: e.target.value }))} />
+                      </div>
+                    )}
                     <div className="space-y-2">
                       <Label>Expiry / Best Before</Label>
                       <Input type="date" className="h-10" value={form.expiryDate} onChange={(e) => setForm((f) => ({ ...f, expiryDate: e.target.value }))} />
@@ -556,16 +560,20 @@ export default function UnloadReturnedStockPage() {
                   </h3>
                   <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-3">
                     <div className="space-y-2">
-                      <Label>Restock Depot {needsDepot && <span className="text-red-500">*</span>}</Label>
-                      <Select value={form.restockDepotId} onValueChange={(v) => setForm((f) => ({ ...f, restockDepotId: v }))} disabled={!needsDepot}>
-                        <SelectTrigger className="h-10 w-full"><SelectValue placeholder="Select depot" /></SelectTrigger>
-                        <SelectContent>
-                          {depots.map((d: any) => (
-                            <SelectItem key={d.id} value={String(d.id)}>{d.depot_name}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <p className="text-[11px] text-slate-500">Good quantity is added to this depot&apos;s stock.</p>
+                      <Label>Restock Depot</Label>
+                      <Input
+                        className="h-10 bg-muted"
+                        readOnly
+                        disabled
+                        value={
+                          depots.find((d: any) => String(d.id) === form.restockDepotId)?.depot_name ||
+                          selected?.depot?.depotName ||
+                          selected?.restockDepotName ||
+                          ""
+                        }
+                        placeholder="Depot from the Sales Return order"
+                      />
+                      <p className="text-[11px] text-slate-500">Auto-taken from the Sales Return order (Order Punch). Good quantity is added to this depot&apos;s stock.</p>
                     </div>
                     <div className="space-y-2">
                       <Label>Damaged Qty Goes To {needsDisposition && <span className="text-red-500">*</span>}</Label>
