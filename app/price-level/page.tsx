@@ -9,6 +9,7 @@ import { useAuth } from "@/hooks/use-auth"
 import { useToast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { PageHeader } from "@/components/page-header"
 
 type Cell = { for_price: string; ex_price: string }
@@ -39,6 +40,11 @@ export default function PriceLevelPage() {
   const [dirtyFields, setDirtyFields] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  // Horizontal scrollbar pinned to the bottom of the viewport, kept in sync with the grid.
+  const gridRef = useRef<HTMLDivElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+  const syncing = useRef(false)
+  const [gridScrollWidth, setGridScrollWidth] = useState(0)
 
   const { data, isLoading, isFetching, isError, error } = useQuery({
     queryKey: ["depot-price-grid", date],
@@ -223,6 +229,24 @@ export default function PriceLevelPage() {
     target?.select()
   }
 
+  useEffect(() => {
+    const el = gridRef.current
+    if (!el) return
+    const measure = () => setGridScrollWidth(el.scrollWidth > el.clientWidth + 1 ? el.scrollWidth : 0)
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    if (el.firstElementChild) ro.observe(el.firstElementChild)
+    return () => ro.disconnect()
+  }, [isLoading, isError, depots.length, skus.length])
+
+  const syncScroll = (from: HTMLDivElement | null, to: HTMLDivElement | null) => {
+    if (!from || !to || syncing.current) return
+    syncing.current = true
+    to.scrollLeft = from.scrollLeft
+    requestAnimationFrame(() => { syncing.current = false })
+  }
+
   const filledCount = useMemo(
     () => Object.values(cells).filter((c) => c.for_price !== "" || c.ex_price !== "").length,
     [cells]
@@ -230,8 +254,7 @@ export default function PriceLevelPage() {
 
   const inputBaseCls =
     "h-9 w-full rounded-none border-0 bg-transparent px-2.5 text-[12.5px] font-medium tabular-nums shadow-none outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 disabled:opacity-100 disabled:cursor-default"
-  const selectCls =
-    "h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 shadow-2xs outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+
 
   return (
     <div className="p-4 md:p-6 w-full min-h-screen space-y-4 animate-in fade-in duration-500">
@@ -247,13 +270,15 @@ export default function PriceLevelPage() {
             <div className="flex items-center gap-1.5">
               <Input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className="h-9 w-40 rounded-lg text-xs font-semibold" />
               {data && data.dates.length > 0 && (
-                <div className="relative">
-                  <History className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                  <select className={`${selectCls} pl-8`} value="" onChange={(e) => e.target.value && setDate(e.target.value)}>
-                    <option value="">Saved dates</option>
-                    {data.dates.map((d) => <option key={d} value={d}>{fmtDisplayDate(d)}</option>)}
-                  </select>
-                </div>
+                <Select value="" onValueChange={(v) => v && setDate(v)}>
+                  <SelectTrigger className="h-9 w-[150px] gap-1.5 rounded-lg border-slate-200 bg-white text-xs font-medium text-slate-700">
+                    <History className="h-3.5 w-3.5 text-slate-400" />
+                    <SelectValue placeholder="Saved dates" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {data.dates.map((d) => <SelectItem key={d} value={d} textValue={fmtDisplayDate(d)}>{fmtDisplayDate(d)}</SelectItem>)}
+                  </SelectContent>
+                </Select>
               )}
             </div>
           </div>
@@ -270,21 +295,29 @@ export default function PriceLevelPage() {
             <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
               <Building2 className="h-3 w-3" /> Depot
             </label>
-            <select className={selectCls} value={depotFilter} onChange={(e) => setDepotFilter(e.target.value)}>
-              <option value="all">All Depots ({allDepots.length})</option>
-              {allDepots.map((d) => (
-                <option key={d.id} value={String(d.id)}>{d.depot_name}</option>
-              ))}
-            </select>
+            <Select value={depotFilter} onValueChange={(v) => setDepotFilter(v || "all")} clearable={false}>
+              <SelectTrigger className="h-9 w-[170px] rounded-lg border-slate-200 bg-white text-xs font-medium text-slate-700">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Depots ({allDepots.length})</SelectItem>
+                {allDepots.map((d) => <SelectItem key={d.id} value={String(d.id)}>{d.depot_name}</SelectItem>)}
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="space-y-1">
             <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Status</label>
-            <select className={selectCls} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as any)}>
-              <option value="All">All</option>
-              <option value="Active">Active</option>
-              <option value="Inactive">Inactive</option>
-            </select>
+            <Select value={statusFilter} onValueChange={(v) => setStatusFilter((v || "Active") as any)} clearable={false}>
+              <SelectTrigger className="h-9 w-[120px] rounded-lg border-slate-200 bg-white text-xs font-medium text-slate-700">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All">All</SelectItem>
+                <SelectItem value="Active">Active</SelectItem>
+                <SelectItem value="Inactive">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -322,7 +355,16 @@ export default function PriceLevelPage() {
 
       {/* Grid card */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-        <div className="overflow-auto max-h-[calc(100vh-270px)] [scrollbar-gutter:stable]">
+        <div
+          ref={gridRef}
+          onScroll={() => syncScroll(gridRef.current, barRef.current)}
+          className="price-grid-nobar overflow-x-auto overflow-y-hidden"
+          onWheelCapture={(e) => {
+            // A focused number input swallows the wheel (changes its value) instead of scrolling the grid.
+            const a = document.activeElement
+            if (a instanceof HTMLInputElement && a.type === "number") a.blur()
+          }}
+        >
           {isLoading ? (
             <div className="flex items-center justify-center gap-2 p-20 text-xs text-slate-500">
               <Loader2 className="h-4 w-4 animate-spin" />Loading prices…
@@ -489,6 +531,17 @@ export default function PriceLevelPage() {
           )}
         </div>
       </div>
+
+      {/* Pinned horizontal scrollbar (always visible at the bottom of the screen) */}
+      {gridScrollWidth > 0 && (
+        <div
+          ref={barRef}
+          onScroll={() => syncScroll(barRef.current, gridRef.current)}
+          className="price-grid-scroll sticky bottom-0 z-40 overflow-x-scroll overflow-y-hidden rounded-lg border border-slate-200 bg-white shadow-md"
+        >
+          <div style={{ width: gridScrollWidth, height: 1 }} />
+        </div>
+      )}
     </div>
   )
 }

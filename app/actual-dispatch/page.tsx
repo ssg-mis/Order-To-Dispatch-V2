@@ -2937,9 +2937,8 @@ export default function ActualDispatchPage() {
                               <div className="flex flex-col gap-2 w-full min-w-0">
                                 <span className="text-[10px] font-black text-slate-500 uppercase break-words">
                                   {doc.label}{" "}
-                                  {doc.note
-                                    ? <span className="text-slate-400 normal-case font-medium">{doc.note}</span>
-                                    : selectedDepoTab?.toUpperCase() === 'BANARI' && doc.enabled && <span className="text-red-500">*</span>}
+                                  {/* These uploads are always disabled (read-only from Vehicle Master), so no compulsory star. */}
+                                  {doc.note && <span className="text-slate-400 normal-case font-medium">{doc.note}</span>}
                                 </span>
                                 <FileUploadField className="w-full min-w-0"
                                   accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf"

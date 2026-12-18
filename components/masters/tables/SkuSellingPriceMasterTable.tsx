@@ -205,6 +205,12 @@ export const SkuSellingPriceMasterTable: React.FC<SkuSellingPriceMasterTableProp
                 </TableHead>
                 <TableHead
                   className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
+                  onClick={() => toggleSort("oil_type", sortState, setSortState)}
+                >
+                  Oil Type <SortIcon col="oil_type" sort={sortState} />
+                </TableHead>
+                <TableHead
+                  className="cursor-pointer select-none hover:bg-slate-100 transition-colors"
                   onClick={() => toggleSort("conversion_formula", sortState, setSortState)}
                 >
                   Conv. Form <SortIcon col="conversion_formula" sort={sortState} />
@@ -322,7 +328,7 @@ export const SkuSellingPriceMasterTable: React.FC<SkuSellingPriceMasterTableProp
                 ))
               ) : items.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={14} className="text-center py-20 text-slate-400">
+                  <TableCell colSpan={15} className="text-center py-20 text-slate-400">
                     No SKU Prices found
                   </TableCell>
                 </TableRow>
@@ -333,6 +339,7 @@ export const SkuSellingPriceMasterTable: React.FC<SkuSellingPriceMasterTableProp
                       <TableCell className="font-semibold text-slate-900 pl-6">{item.packing_material}</TableCell>
                       <TableCell className="text-slate-600 font-medium">{fmtWeight(item.sku_weight, wd)}</TableCell>
                       <TableCell className="text-slate-500">{item.sku_unit}</TableCell>
+                      <TableCell className="text-slate-500">{item.oil_type || "—"}</TableCell>
                       <TableCell className="text-slate-500">{item.conversion_formula}</TableCell>
                       <TableCell className="text-slate-500">{item.sku_weight_in_gm}</TableCell>
                       <TableCell className="text-slate-500">{item.packing_material_weight_in_gm}</TableCell>
@@ -388,7 +395,7 @@ export const SkuSellingPriceMasterTable: React.FC<SkuSellingPriceMasterTableProp
                   ))}
                   {/* Infinite Scroll Sentinel */}
                   <TableRow ref={endRef}>
-                    <TableCell colSpan={14} className="p-0 h-12 border-none">
+                    <TableCell colSpan={15} className="p-0 h-12 border-none">
                       {isFetchingNext && (
                         <div className="flex items-center justify-center py-4 text-slate-400 bg-slate-50/20">
                           <div className="flex gap-1.5 items-center bg-white px-4 py-1.5 rounded-full shadow-sm border border-slate-100">

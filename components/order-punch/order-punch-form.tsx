@@ -324,7 +324,13 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   // Sales Return: the ORIGINAL invoice being returned against, why, and its returnable lines
   const [refInvoiceNo, setRefInvoiceNo] = useState<string>("")
   const [returnReason, setReturnReason] = useState<string>("")
+  // Free-text reason when "Other" is chosen; stored in return_reason as "Other: <comment>" (column is 100 chars)
+  const [returnOtherComment, setReturnOtherComment] = useState<string>("")
+  const OTHER_PREFIX = "Other: "
+  const RETURN_COMMENT_MAX = 100 - OTHER_PREFIX.length
   const [returnLines, setReturnLines] = useState<any[]>([])
+  // Sales Return with an original invoice picked: through / transport type come from the original order and are read-only
+  const salesReturnLocked = orderCategory === "Sales Return" && !!refInvoiceNo
   const [isLoadingReturnLines, setIsLoadingReturnLines] = useState(false)
   // Stock Return (Cases I / II): a Stock Transfer sent BACK against the original transfer it came from
   const [isStockReturn, setIsStockReturn] = useState(false)
@@ -426,7 +432,16 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     setAdvanceAmount(initialOrder.advance_amount != null ? String(initialOrder.advance_amount) : "")
     setOrderPunchRemarks(initialOrder.order_punch_remarks || "")
     setRefInvoiceNo(initialOrder.ref_invoice_no || "")
-    setReturnReason(initialOrder.return_reason || "")
+    {
+      const rr: string = initialOrder.return_reason || ""
+      if (rr.startsWith(OTHER_PREFIX)) {
+        setReturnReason("Other")
+        setReturnOtherComment(rr.slice(OTHER_PREFIX.length))
+      } else {
+        setReturnReason(rr)
+        setReturnOtherComment("")
+      }
+    }
     setExistingSoUrl(initialOrder.upload_so || null)
 
     if (Array.isArray(initialOrder.charges)) {
@@ -784,6 +799,14 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
       const res = await returnApi.getInvoiceLines(selectedCustomerRecord.id, invoiceNo)
       const lines: any[] = res.success ? (res.data?.lines || []) : []
       setReturnLines(lines)
+      // Copy "Is this order through" + Transport Type from the original order (both fields are locked below)
+      const origin = res.success ? res.data?.origin : null
+      if (origin) {
+        if (origin.order_through) setOrderThrough(origin.order_through as OrderThroughType)
+        if (origin.type_of_transporting) setTransportType(origin.type_of_transporting)
+        if (origin.order_through === "Broker" && origin.broker_name) setBrokerName(origin.broker_name)
+        if (origin.order_through === "Salesperson" && origin.salesperson_name) setSalespersonName(origin.salesperson_name)
+      }
       const rows = lines.filter((l) => l.returnable_qty > 0).map((l) => ({
         id: Math.random().toString(36).substr(2, 9),
         skuId: l.sku_id,
@@ -972,6 +995,10 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
         toast({ title: "Return Reason Required", description: "Select why the stock is being returned.", variant: "destructive" })
         return
       }
+      if (returnReason === "Other" && !returnOtherComment.trim()) {
+        toast({ title: "Reason Comment Required", description: "You chose Other - add a comment explaining the reason.", variant: "destructive" })
+        return
+      }
       for (const p of products) {
         const line = returnLines.find((l) => l.sku_id === p.skuId)
         if (!line) {
@@ -993,6 +1020,10 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
       }
       if (!returnReason) {
         toast({ title: "Return Reason Required", description: "Select why the stock is being returned.", variant: "destructive" })
+        return
+      }
+      if (returnReason === "Other" && !returnOtherComment.trim()) {
+        toast({ title: "Reason Comment Required", description: "You chose Other - add a comment explaining the reason.", variant: "destructive" })
         return
       }
       for (const p of products) {
@@ -1123,7 +1154,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
         orderCategory: orderCategory,
         gst: gst || null,
         charges: validCharges(chargeRows).map((r) => ({ ledgerId: r.ledgerId as number, amount: parseFloat(r.amount) })),
-        ...(orderCategory === "Sales Return" || stockReturnActive ? { refInvoiceNo, returnReason } : {}),
+        ...(orderCategory === "Sales Return" || stockReturnActive ? { refInvoiceNo, returnReason: returnReason === "Other" ? `${OTHER_PREFIX}${returnOtherComment.trim()}`.slice(0, 100) : returnReason } : {}),
       }
 
       // Add items array for backend (for regular and pre-approval order types)
@@ -2121,6 +2152,15 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                           ))}
                         </SelectContent>
                       </Select>
+                      {returnReason === "Other" && (
+                        <Input
+                          className="mt-2 h-10"
+                          placeholder="Add the reason (comment)"
+                          maxLength={RETURN_COMMENT_MAX}
+                          value={returnOtherComment}
+                          onChange={(e) => setReturnOtherComment(e.target.value)}
+                        />
+                      )}
                     </div>
                   </div>
                 )
@@ -2196,6 +2236,15 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                         ))}
                       </SelectContent>
                     </Select>
+                    {returnReason === "Other" && (
+                      <Input
+                        className="mt-2 h-10"
+                        placeholder="Add the reason (comment)"
+                        maxLength={RETURN_COMMENT_MAX}
+                        value={returnOtherComment}
+                        onChange={(e) => setReturnOtherComment(e.target.value)}
+                      />
+                    )}
                   </div>
                 </div>
               )}
@@ -2239,7 +2288,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
           {allowedOrderThroughTypes.length > 0 && (
             <div className="space-y-2">
               <Label htmlFor="isBroker"> Is This Order Through</Label>
-              <Select value={orderThrough} onValueChange={(value: OrderThroughType) => setOrderThrough(value)}>
+              <Select value={orderThrough} disabled={salesReturnLocked} onValueChange={(value: OrderThroughType) => setOrderThrough(value)}>
                 <SelectTrigger id="isBroker">
                   <SelectValue placeholder="Select type" />
                 </SelectTrigger>
@@ -2366,7 +2415,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
 
           <div className="space-y-2">
             <Label htmlFor="transportType">Transport Type</Label>
-            <Select value={transportType} onValueChange={setTransportType}>
+            <Select value={transportType} disabled={salesReturnLocked} onValueChange={setTransportType}>
               <SelectTrigger id="transportType">
                 <SelectValue placeholder="Select transport" />
               </SelectTrigger>
@@ -2423,6 +2472,15 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                     <div className="grid grid-cols-2 gap-4 flex-1 md:grid-cols-13">
                       <div className={`space-y-1.5 col-span-2 md:col-span-5`}>
                         <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Product Name</Label>
+                        {salesReturnLocked ? (
+                          <Input
+                            value={product.productName}
+                            readOnly
+                            disabled
+                            title="Taken from the original invoice"
+                            className="h-10 bg-muted"
+                          />
+                        ) : (
                         <AsyncCombobox
                           placeholder={isLoadingSkus ? "Loading..." : "Select product"}
                           searchPlaceholder="Search products..."
@@ -2479,6 +2537,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                           }}
                           className="h-10"
                         />
+                        )}
                       </div>
 
                       <div className="space-y-1.5 col-span-1 md:col-span-2">
@@ -2498,7 +2557,18 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                           type="number"
                           name={`qty-${Math.random().toString(36).substring(7)}`}
                           value={product.orderQty}
-                          onChange={(e) => updateProduct(product.id, "orderQty", e.target.value)}
+                          max={salesReturnLocked ? returnLines.find((l) => l.sku_id === product.skuId)?.returnable_qty : undefined}
+                          onChange={(e) => {
+                            let val = e.target.value
+                            if (salesReturnLocked) {
+                              const max = returnLines.find((l) => l.sku_id === product.skuId)?.returnable_qty
+                              if (max !== undefined && parseFloat(val) > max) {
+                                val = String(max)
+                                toast({ title: "Return Quantity Too High", description: `Only ${max} is returnable on this invoice.`, variant: "destructive" })
+                              }
+                            }
+                            updateProduct(product.id, "orderQty", val)
+                          }}
                           placeholder="0"
                           autoComplete="new-password"
                           className="bg-background h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400"
@@ -2513,9 +2583,11 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                           name={`rate-${Math.random().toString(36).substring(7)}`}
                           value={product.rate}
                           onChange={(e) => updateProduct(product.id, "rate", e.target.value)}
+                          readOnly={salesReturnLocked}
+                          title={salesReturnLocked ? "Taken from the original invoice" : undefined}
                           placeholder="0.00"
                           autoComplete="new-password"
-                          className="bg-background h-11 min-w-[120px] border-slate-200 focus:border-blue-400 focus:ring-blue-400 font-semibold text-blue-600 text-base px-3"
+                          className={`h-11 min-w-[120px] border-slate-200 focus:border-blue-400 focus:ring-blue-400 font-semibold text-blue-600 text-base px-3 ${salesReturnLocked ? "bg-muted cursor-not-allowed" : "bg-background"}`}
                         />
                         {product.skuId && depoName && soDate && (() => {
                           const rp = refPrices[String(product.skuId)]
@@ -2556,6 +2628,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                         variant="ghost"
                         size="icon"
                         onClick={() => removeProduct(product.id)}
+                        disabled={salesReturnLocked && products.length <= 1}
                         className="text-destructive hover:text-destructive hover:bg-destructive/10 h-8 w-8 cursor-pointer"
                         title={products.length > 1 ? "Remove this product" : "Reset / clear product details"}
                       >
@@ -2570,9 +2643,9 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                     variant="outline"
                     size="sm"
                     onClick={addProduct}
-                    disabled={isReadOnly}
+                    disabled={isReadOnly || salesReturnLocked}
                     className="gap-2 bg-white hover:bg-blue-50 text-blue-600 border-blue-200 shadow-sm"
-                    title={isReadOnly ? "View Only Access" : "Add Product"}
+                    title={isReadOnly ? "View Only Access" : salesReturnLocked ? "Not available for a return against an invoice" : "Add Product"}
                   >
                     <Plus className="h-4 w-4" /> Add Product
                   </Button>

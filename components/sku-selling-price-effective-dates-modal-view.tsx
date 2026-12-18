@@ -31,6 +31,7 @@ import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVer
 import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
 import { useToast } from "@/hooks/use-toast"
 import { calculateSkuSellingPriceDerived } from "@/lib/utils"
+import { useOilTypes } from "@/hooks/use-oil-types"
 
 // Every user-editable field on the form gets its own dedicated table column -
 // mirrors Customer/SKU/Price Level Master's per-field history columns. This
@@ -39,6 +40,7 @@ import { calculateSkuSellingPriceDerived } from "@/lib/utils"
 const DEDICATED_COLUMNS = [
   "Packing Material",
   "SKU Unit",
+  "Oil Type",
   "SKU Weight",
   "Conversion Formula",
   "SKU Weight (gm)",
@@ -55,6 +57,7 @@ const DEDICATED_COLUMNS = [
 const FIELD_LABEL_TO_KEY: Record<string, string> = {
   "Packing Material": "packing_material",
   "SKU Unit": "sku_unit",
+  "Oil Type": "oil_type",
   "SKU Weight": "sku_weight",
   "Conversion Formula": "conversion_formula",
   "SKU Weight (gm)": "sku_weight_in_gm",
@@ -105,6 +108,7 @@ export function SkuSellingPriceEffectiveDatesModalView({
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
   }
 
+  const { oilTypes } = useOilTypes()
   const [isAdding, setIsAdding] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   // Tracks the version currently loaded via "Edit" (its row ids + original
@@ -117,6 +121,7 @@ export function SkuSellingPriceEffectiveDatesModalView({
     wefDate: getTodayStr(),
     packing_material: skuSellingPriceForm.packing_material || "",
     sku_unit: skuSellingPriceForm.sku_unit || "",
+    oil_type: skuSellingPriceForm.oil_type || "",
     sku_weight: skuSellingPriceForm.sku_weight ?? "",
     conversion_formula: skuSellingPriceForm.conversion_formula ?? "",
     sku_weight_in_gm: skuSellingPriceForm.sku_weight_in_gm ?? "",
@@ -487,6 +492,26 @@ export function SkuSellingPriceEffectiveDatesModalView({
                       <SelectContent>
                         <SelectItem value="Active">Active</SelectItem>
                         <SelectItem value="Inactive">Inactive</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )
+              }
+              if (key === "oil_type") {
+                return (
+                  <div key={key} className="space-y-1.5">
+                    <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">
+                      {label}
+                    </Label>
+                    <Select
+                      value={newVersionForm.oil_type || ""}
+                      onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, oil_type: val }))}
+                    >
+                      <SelectTrigger className="h-9 text-xs rounded-lg border-slate-200 shadow-xs bg-white">
+                        <SelectValue placeholder="Select Oil Type" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {oilTypes.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   </div>

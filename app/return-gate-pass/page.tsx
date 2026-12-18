@@ -55,7 +55,7 @@ function printGatePass(p: any) {
   .sign div { flex: 1; border-top: 1px solid #111; padding-top: 6px; text-align: center; font-size: 12px; }
   .foot { margin-top: 24px; font-size: 11px; color: #555; text-align: center; }
 </style></head><body>
-  <div class="head"><h1>${esc(COMPANY)}</h1><h2>Stock Return Gate Pass</h2></div>
+  <div class="head"><h1>${esc(COMPANY)}</h1><h2>Incoming Gate Pass</h2></div>
   <table class="two">
     <tr><th>Pass No.</th><td><b>${esc(p.pass_no)}</b></td><th>Date &amp; Time</th><td>${esc(fmtDateTime(p.issued_at))}</td></tr>
     <tr><th>Return Type</th><td>${esc(p.return_type)}</td><th>Vehicle No.</th><td><b>${esc(p.vehicle_no)}</b></td></tr>
@@ -197,7 +197,7 @@ export default function ReturnGatePassPage() {
       <div className="flex items-center gap-3">
         <SidebarTrigger className="-ml-1" />
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Stock Return Gate Pass</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Incoming Gate Pass</h1>
           <p className="text-xs sm:text-sm text-muted-foreground">Main Gate: issue a fill-in-the-blank pass for a vehicle bringing returned stock.</p>
         </div>
         <Button variant="outline" className="ml-auto" onClick={() => router.push("/return")}>

@@ -17,7 +17,7 @@ import { useAuth } from "@/hooks/use-auth"
 import { isStaleWriteError } from "@/lib/stale-write"
 import { orderApi, returnApi } from "@/lib/api-service"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeftRight, FileText, Loader2, Printer, Receipt, Undo2 } from "lucide-react"
+import { ArrowLeftRight, Loader2, Printer, Receipt, Undo2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { fmtDate, fmtNum, fmtAmount } from "@/lib/table-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
@@ -34,14 +34,19 @@ const dash = (v: any) => (v === null || v === undefined || v === "" ? "—" : St
 const fmtQty = (n: number) => n.toFixed(4)
 const NUM = "font-mono tabular-nums min-w-[110px]"
 
+// One table row per DO number: r.lines holds every pending product line of that DO.
+const uniq = (xs: any[]) => Array.from(new Set(xs.filter((x) => x !== null && x !== undefined && x !== "")))
+const joinUniq = (r: any, pick: (l: any) => any) => uniq((r.lines || [r]).map(pick)).join(", ")
+const sumLines = (r: any, pick: (l: any) => any) => (r.lines || [r]).reduce((a: number, l: any) => a + num(pick(l)), 0)
+
 const PENDING_COLUMNS: StageDataCol<any>[] = [
   { id: "order_no", label: "DO Number", align: "left", accessor: (r) => r.order.orderNo, render: (r) => <span className="font-bold text-slate-700">{r.order.orderNo}</span> },
-  { id: "dsr", label: "DSR", align: "left", accessor: (r) => r.dispatch?.dsrNumber, render: (r) => dash(r.dispatch?.dsrNumber) },
+  { id: "dsr", label: "DSR", align: "left", accessor: (r) => joinUniq(r, (l) => l.dispatch?.dsrNumber), render: (r) => dash(joinUniq(r, (l) => l.dispatch?.dsrNumber)) },
   { id: "customer", label: "Customer", align: "left", accessor: (r) => r.customer?.customerName, cellClassName: "font-medium", render: (r) => dash(r.customer?.customerName) },
   { id: "invoice", label: "Original Invoice", align: "left", accessor: (r) => r.order.refInvoiceNo, render: (r) => <span className="font-bold text-slate-700">{dash(r.order.refInvoiceNo)}</span> },
-  { id: "product", label: "Product", align: "left", accessor: (r) => r.sku?.skuName, render: (r) => dash(r.sku?.skuName) },
-  { id: "received_qty", label: "Received Qty", type: "number", align: "right", accessor: (r) => num(r.allocation?.received_qty), tone: "purple", cellClassName: NUM, render: (r) => fmtNum(r.allocation?.received_qty, 4) },
-  { id: "qty", label: "Qty to Credit", type: "number", align: "right", accessor: (r) => num(r.suggested?.qty), tone: "blue", cellClassName: NUM, render: (r) => fmtNum(r.suggested?.qty, 4) },
+  { id: "product", label: "Product", align: "left", accessor: (r) => joinUniq(r, (l) => l.sku?.skuName), render: (r) => dash(joinUniq(r, (l) => l.sku?.skuName)) },
+  { id: "received_qty", label: "Received Qty", type: "number", align: "right", accessor: (r) => sumLines(r, (l) => l.allocation?.received_qty), tone: "purple", cellClassName: NUM, render: (r) => fmtNum(sumLines(r, (l) => l.allocation?.received_qty), 4) },
+  { id: "qty", label: "Qty to Credit", type: "number", align: "right", accessor: (r) => sumLines(r, (l) => l.suggested?.qty), tone: "blue", cellClassName: NUM, render: (r) => fmtNum(sumLines(r, (l) => l.suggested?.qty), 4) },
   { id: "reason", label: "Reason", align: "left", accessor: (r) => r.order.returnReason, render: (r) => dash(r.order.returnReason) },
   { id: "vehicle", label: "Vehicle", align: "left", accessor: (r) => r.vehicle?.registrationNo, render: (r) => dash(r.vehicle?.registrationNo) },
   { id: "dispatched", label: "Dispatched On", type: "date", align: "right", accessor: (r) => r.dispatch?.actualAt, cellClassName: NUM, render: (r) => fmtDate(r.dispatch?.actualAt) },
@@ -49,29 +54,78 @@ const PENDING_COLUMNS: StageDataCol<any>[] = [
 ]
 
 const HISTORY_COLUMNS: StageDataCol<any>[] = [
+  { id: "order_no", label: "DO Number", align: "left", accessor: (r) => r.order?.orderNo, render: (r) => <span className="font-bold text-slate-700">{dash(r.order?.orderNo)}</span> },
   { id: "cn_date", label: "CN Date", type: "date", align: "right", accessor: (r) => r.gate.cnDate, cellClassName: NUM, render: (r) => fmtDate(r.gate.cnDate) },
   { id: "cn_no", label: "CN No", align: "left", accessor: (r) => r.gate.cnNo, render: (r) => <span className="font-bold text-slate-700">{r.gate.cnNo}</span> },
   { id: "customer", label: "Customer", align: "left", accessor: (r) => r.customer?.customerName, cellClassName: "font-medium", render: (r) => dash(r.customer?.customerName) },
   { id: "invoice", label: "Original Invoice", align: "left", accessor: (r) => r.gate.refInvoiceNo || r.order.refInvoiceNo, render: (r) => r.gate.refInvoiceNo || r.order.refInvoiceNo },
-  { id: "dn", label: "Customer DN", align: "left", accessor: (r) => r.gate.customerDnNo, render: (r) => r.gate.customerDnNo },
   { id: "product", label: "Product", align: "left", accessor: (r) => r.sku?.skuName, render: (r) => dash(r.sku?.skuName) },
   { id: "qty", label: "Qty", type: "number", align: "right", accessor: (r) => num(r.gate.qty), tone: "blue", cellClassName: NUM, render: (r) => fmtNum(num(r.gate.qty), 4) },
   { id: "cn_amount", label: "CN Amount (₹)", type: "number", align: "right", accessor: (r) => num(r.gate.cnAmount), total: true, tone: "purple", cellClassName: cn(NUM, "font-semibold text-violet-600"), render: (r) => fmtAmount(r.gate.cnAmount, 2) },
   { id: "remarks", label: "Remarks", accessor: (r) => r.gate.remarks, align: "left", render: (r) => <span className="block max-w-[200px] truncate" title={r.gate.remarks || ""}>{dash(r.gate.remarks)}</span> },
 ]
 
+/** Invoice-style table + tax summary (items, rate w/o GST, CGST+SGST or IGST, rounding off, value). */
+function Breakup({ detail, valueLabel }: { detail: any; valueLabel: string }) {
+  if (!detail) return null
+  const sm = detail.summary
+  const row = (label: string, v: any, bold = false, key: string = label) => (
+    <div key={key} className={cn("flex justify-between gap-8 py-0.5 text-sm", bold && "border-t pt-1.5 font-bold text-slate-900")}>
+      <span className={bold ? "" : "text-slate-600"}>{label}</span>
+      <span className="font-mono tabular-nums">{v}</span>
+    </div>
+  )
+  return (
+    <div className="space-y-3">
+      <div className="overflow-x-auto rounded-lg border">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            <tr>
+              <th className="px-3 py-2 text-left">#</th>
+              <th className="px-3 py-2 text-left">Product</th>
+              <th className="px-3 py-2 text-right">Qty</th>
+              <th className="px-3 py-2 text-right">Rate (incl. GST)</th>
+              <th className="px-3 py-2 text-right">Rate w/o GST</th>
+              <th className="px-3 py-2 text-right">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {detail.lines.map((l: any, i: number) => (
+              <tr key={i} className="border-t">
+                <td className="px-3 py-2">{i + 1}</td>
+                <td className="px-3 py-2 font-medium">{dash(l.sku_name)}</td>
+                <td className="px-3 py-2 text-right font-mono tabular-nums">{fmtNum(l.qty, 4)}</td>
+                <td className="px-3 py-2 text-right font-mono tabular-nums">{fmtAmount(l.rate, 2)}</td>
+                <td className="px-3 py-2 text-right font-mono tabular-nums">{fmtAmount(l.rate_wo_gst, 2)}</td>
+                <td className="px-3 py-2 text-right font-mono tabular-nums">{fmtAmount(l.amount, 2)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="ml-auto w-full max-w-sm">
+        {row("Taxable value", fmtAmount(sm.taxable, 2), true)}
+        {sm.is_igst
+          ? sm.groups.map((g: any) => row(`IGST (${g.gst_percent}%)`, fmtAmount(g.tax, 2), false, `igst-${g.gst_percent}`))
+          : sm.groups.flatMap((g: any) => [
+              row(`CGST (${+(g.gst_percent / 2).toFixed(2)}%)`, fmtAmount(g.half, 2), false, `cgst-${g.gst_percent}`),
+              row(`SGST (${+(g.gst_percent / 2).toFixed(2)}%)`, fmtAmount(g.half, 2), false, `sgst-${g.gst_percent}`),
+            ])}
+        {row("Rounding off", fmtAmount(sm.rounding, 2))}
+        {row(valueLabel, fmtAmount(sm.total, 2), true)}
+        {!detail.state_known && <p className="pt-1 text-[11px] text-amber-600">State not set in master - shown as CGST + SGST.</p>}
+      </div>
+    </div>
+  )
+}
+
 const emptyForm = () => ({
   invoiceNo: "",
   qty: "",
-  customerDnNo: "",
-  customerDnDate: today(),
-  customerDnCopy: "",
-  customerDnCopyName: "",
   cnNo: "",
   cnDate: today(),
   cnCopy: "",
   cnCopyName: "",
-  cnAmount: "",
   remarks: "",
 })
 
@@ -88,7 +142,8 @@ export default function IssueReturnDocumentsPage() {
   })
   const [pendingPage, setPendingPage] = useState(1)
   const [historyPage, setHistoryPage] = useState(1)
-  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [selectedId, setSelectedId] = useState<number | null>(null) // active line (credit_notes row) inside the open DO
+  const [activeOrderId, setActiveOrderId] = useState<number | null>(null) // DO whose lines are being worked on
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [form, setForm] = useState(emptyForm())
   const [uploading, setUploading] = useState<Record<string, boolean>>({})
@@ -127,28 +182,49 @@ export default function IssueReturnDocumentsPage() {
 
   const selected = useMemo(() => pending.find((r) => r.gate.id === selectedId), [pending, selectedId])
 
-  // Which invoices this return can be credited against (each shows what is still available on it).
-  const { data: optionsData, isLoading: isOptionsLoading } = useQuery({
-    queryKey: ["return-cn-invoice-options", selectedId],
-    enabled: isDialogOpen && !!selectedId,
-    queryFn: async () => {
-      const res = await returnApi.getCreditNoteInvoiceOptions(selectedId as number)
-      return res.success ? res.data : null
-    },
-  })
-  const invoiceOptions: any[] = optionsData?.options || []
+  // Segregation by DO number: all pending lines of one DO are shown together as ONE row; different DOs are different rows.
+  const groups = useMemo(() => {
+    const m = new Map<number, any>()
+    for (const r of pending) {
+      const g = m.get(r.order.id)
+      if (g) g.lines.push(r)
+      else m.set(r.order.id, { ...r, lines: [r] })
+    }
+    return Array.from(m.values())
+  }, [pending])
+  const activeLines = useMemo(() => pending.filter((r) => r.order.id === activeOrderId), [pending, activeOrderId])
 
-  const openDialog = () => {
-    if (!selected) return
-    setForm({
-      ...emptyForm(),
-      invoiceNo: selected.order.refInvoiceNo || "",
-      qty: selected.suggested?.qty ? String(selected.suggested.qty) : "",
-    })
+  // Row click opens the Issue Documents dialog for that row.
+  // Switch to one product line of the DO; the document fields (DN / CN no, dates, copies, remarks) carry over between lines.
+  const loadLine = (row: any, keepDocs = false) => {
+    setSelectedId(row.gate.id)
+    setForm((f) => ({
+      ...(keepDocs ? f : emptyForm()),
+      invoiceNo: row.order.refInvoiceNo || "",
+      qty: row.suggested?.qty ? String(row.suggested.qty) : "",
+    }))
+  }
+  const openDialog = (group: any) => {
+    if (!group?.lines?.length) return
+    setActiveOrderId(group.order.id)
+    loadLine(group.lines[0])
     setIsDialogOpen(true)
   }
 
-  const upload = async (file: File, key: "customerDnCopy" | "cnCopy") => {
+  // After a line is issued it leaves the pending list: move to the next line of the same DO, or close when the DO is done.
+  useEffect(() => {
+    if (!isDialogOpen || activeOrderId === null || isPendingLoading) return
+    if (selectedId !== null && activeLines.some((r) => r.gate.id === selectedId)) return
+    if (activeLines.length === 0) {
+      setIsDialogOpen(false)
+      setSelectedId(null)
+      setActiveOrderId(null)
+    } else {
+      loadLine(activeLines[0], true)
+    }
+  }, [isDialogOpen, activeOrderId, selectedId, activeLines, isPendingLoading])
+
+  const upload = async (file: File, key: "cnCopy") => {
     setUploading((u) => ({ ...u, [key]: true }))
     try {
       const res = await orderApi.uploadFile(file)
@@ -162,26 +238,15 @@ export default function IssueReturnDocumentsPage() {
     }
   }
 
-  // The chosen invoice drives the rate, the quantity limit and the amount cap.
-  const chosen = invoiceOptions.find((o) => o.invoice_no === form.invoiceNo)
+  // Everything below comes from the original invoice: invoice no, quantity left to credit, rate, tax split and CN amount.
   const remainingQty = num(selected?.suggested?.qty)
   const qty = num(form.qty)
-  const maxQty = chosen ? Math.min(remainingQty, num(chosen.available_qty)) : remainingQty
-  const overQty = qty <= 0 || qty > maxQty + 0.0001
-  const rate = chosen?.rate ?? selected?.suggested?.rate ?? 0
-  const suggestedAmount = round2(qty * num(rate))
-  const amountValue = form.cnAmount !== "" ? form.cnAmount : suggestedAmount ? String(suggestedAmount) : ""
-  const leftAfter = Math.max(0, round2(remainingQty - qty))
-
-  // Live CN breakdown
-  const gstPercent = selected?.suggested?.gst_percent ?? 5
-  const cnAmount = num(amountValue)
-  const taxable = round2(cnAmount / (1 + gstPercent / 100))
-  const gstAmt = round2(cnAmount - taxable)
-  const maxCn = chosen?.max_credit_note ?? selected?.originalBill?.max_credit_note ?? null
+  const rate = selected?.suggested?.rate ?? 0
+  const cnSummary = selected?.cnDetail?.summary
+  const cnAmount = num(cnSummary?.total) // auto-calculated: taxable + GST, rounded to the rupee
+  const maxCn = selected?.originalBill?.max_credit_note ?? null
   const overCap = maxCn !== null && cnAmount > maxCn + 0.01
-  const canSave =
-    !isProcessing && !isReadOnly && form.customerDnNo.trim() && form.cnNo.trim() && form.cnDate && cnAmount > 0 && !overCap && form.invoiceNo && !overQty && !isOptionsLoading
+  const canSave = !isProcessing && !isReadOnly && !selected?.gstMissing && form.cnNo.trim() && form.cnDate && cnAmount > 0 && !overCap && form.invoiceNo && qty > 0
 
   const handleSubmit = async () => {
     if (!selected || !canSave) return
@@ -190,13 +255,9 @@ export default function IssueReturnDocumentsPage() {
       const res = await returnApi.submitCreditNote(selected.gate.id, {
         invoiceNo: form.invoiceNo,
         qty,
-        customerDnNo: form.customerDnNo,
-        customerDnDate: form.customerDnDate || null,
-        customerDnCopy: form.customerDnCopy || null,
         cnNo: form.cnNo,
         cnDate: form.cnDate,
         cnCopy: form.cnCopy || null,
-        cnAmount: amountValue,
         remarks: form.remarks || null,
       })
       if (res.success) {
@@ -204,11 +265,9 @@ export default function IssueReturnDocumentsPage() {
         toast({
           title: "Credit Note Recorded",
           description: left > 0
-            ? `${form.cnNo} · invoice ${form.invoiceNo} updated · ${left} still to credit against another invoice`
+            ? `${form.cnNo} · invoice ${form.invoiceNo} updated · ${left} still to credit`
             : `${form.cnNo} · invoice ${form.invoiceNo} updated`,
         })
-        setIsDialogOpen(false)
-        setSelectedId(null)
         queryClient.invalidateQueries({ queryKey: ["return-credit-notes-pending"] })
         queryClient.invalidateQueries({ queryKey: ["return-credit-notes-history"] })
         queryClient.invalidateQueries({ queryKey: ["return-unloading-pending"] })
@@ -234,7 +293,7 @@ export default function IssueReturnDocumentsPage() {
       persistKey="issue-return-documents"
       partyNames={[]}
       title="Stage 19: Issue Documents Against Returned Stock"
-      description="Customer debit note and our credit note against the original invoice."
+      description="Our credit note against the original invoice."
       pendingCount={pendingData?.pagination?.total ?? pending.length}
       historyData={[]}
       onFilterChange={setFilterValues}
@@ -274,29 +333,18 @@ export default function IssueReturnDocumentsPage() {
       }
     >
       <div className="space-y-4">
-        <StageActionBar>
-          <Button onClick={openDialog} disabled={!selected} className="bg-blue-600 hover:bg-blue-700">
-            <Receipt className="mr-2 h-4 w-4" />
-            Issue Documents
-          </Button>
-        </StageActionBar>
-
         <StageDataCard
           storageKey="issue-return-documents"
           title="Returns Awaiting Documents"
-          description="Returned stock waiting for the customer DN and our credit note."
-          rows={pending}
+          description="Returned stock waiting for our credit note."
+          rows={groups}
           columns={PENDING_COLUMNS}
-          rowKey={(r: any) => r.gate.id}
+          rowKey={(r: any) => r.order.id}
           loading={isPendingLoading}
           emptyText="No returns waiting for documents."
           selects={[{ id: "vehicle", allLabel: "All Vehicles", getValue: (r: any) => r.vehicle?.registrationNo }]}
-          leading={{
-            cell: (r: any) => (
-              <Checkbox checked={selectedId === r.gate.id} onCheckedChange={() => setSelectedId(selectedId === r.gate.id ? null : r.gate.id)} />
-            ),
-          }}
-          rowClassName={(r: any) => (selectedId === r.gate.id ? "bg-blue-50/50" : undefined)}
+          onRowClick={isReadOnly ? undefined : openDialog}
+          rowClassName={(r: any) => (isDialogOpen && activeOrderId === r.order.id ? "bg-blue-50/50" : undefined)}
           format={fmtQty}
         />
 
@@ -314,16 +362,39 @@ export default function IssueReturnDocumentsPage() {
       </div>
 
       {/* Credit Note dialog */}
-      <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+      <Dialog open={isDialogOpen} onOpenChange={(o) => { setIsDialogOpen(o); if (!o) { setSelectedId(null); setActiveOrderId(null) } }}>
         <DialogContent className="max-h-[95vh] w-[calc(100vw-0.75rem)] max-w-[calc(100vw-0.75rem)] overflow-x-hidden overflow-y-auto p-0 [overflow-wrap:anywhere] sm:!max-w-[95vw]">
           <div className="p-3 sm:p-6">
             <DialogHeader className="min-w-0">
               <DialogTitle className="break-words text-lg font-bold text-slate-900 sm:text-xl">
-                Issue Documents - {form.invoiceNo || selected?.order.refInvoiceNo}
+                Issue Documents - {selected?.order.orderNo}
               </DialogTitle>
-              <DialogDescription className="sr-only">Record the customer's debit note and issue a credit note against the original invoice</DialogDescription>
+              <DialogDescription className="sr-only">Issue a credit note against the original invoice</DialogDescription>
             </DialogHeader>
             <StageTimestampBar label="Issue Return Documents" />
+
+            {activeLines.length > 1 && (
+              <div className="mt-4 rounded-xl border bg-slate-50 p-3">
+                <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                  {activeLines.length} products pending on {activeLines[0]?.order.orderNo} - pick one to issue its documents
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {activeLines.map((l) => (
+                    <button
+                      key={l.gate.id}
+                      type="button"
+                      onClick={() => loadLine(l, true)}
+                      className={cn(
+                        "rounded-full border px-3 py-1.5 text-xs font-semibold",
+                        l.gate.id === selectedId ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-blue-50",
+                      )}
+                    >
+                      {l.sku?.skuName || "—"} · {fmtNum(l.suggested?.qty, 4)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {selected && (
               <div className="mt-6 min-w-0 space-y-6">
@@ -345,10 +416,10 @@ export default function IssueReturnDocumentsPage() {
                     <div className="grid grid-cols-2 gap-4 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm sm:grid-cols-3 sm:gap-6 sm:p-6 md:grid-cols-4">
                       {[
                         ["Original Invoice", form.invoiceNo || selected.order.refInvoiceNo, ""],
-                        ["Invoice Date", fmtDate(chosen?.invoice_date ?? selected.originalBill?.invoice_date), ""],
-                        ["Invoice Amount (₹)", fmtAmount(chosen?.bill_amount ?? selected.originalBill?.bill_amount, 2), ""],
-                        ["Credit Notes So Far (₹)", fmtAmount(chosen?.credit_notes_so_far ?? selected.originalBill?.credit_notes_so_far, 2), "text-violet-600"],
-                        ["Max This CN (₹)", fmtAmount(maxCn, 2), "text-red-600"],
+                        ["Invoice Date", fmtDate(selected.originalBill?.invoice_date), ""],
+                        ["Invoice Amount (₹)", selected.originalBill?.bill_amount > 0 ? fmtAmount(selected.originalBill.bill_amount, 2) : fmtAmount(selected.invoiceDetail?.summary?.total, 2), ""],
+                        ["Credit Notes So Far (₹)", fmtAmount(selected.originalBill?.credit_notes_so_far, 2), "text-violet-600"],
+                        ["Max This CN (₹)", maxCn === null ? "No cap" : fmtAmount(maxCn, 2), "text-red-600"],
                         ["Qty × Invoice Rate (₹)", `${fmtNum(qty, 4)} × ${fmtAmount(rate, 2)}`, ""],
                         ["Sent / Received", selected.receipt ? `${fmtNum(selected.receipt.expected_qty, 4)} / ${fmtNum(selected.receipt.received_qty, 4)}` : "—", ""],
                         ["Good / Damaged", selected.receipt ? `${fmtNum(selected.receipt.good_qty, 4)} / ${fmtNum(selected.receipt.damaged_qty, 4)}${selected.receipt.damaged_disposition ? ` (${selected.receipt.damaged_disposition})` : ""}` : "—", ""],
@@ -365,84 +436,40 @@ export default function IssueReturnDocumentsPage() {
                   </div>
                 </div>
 
-                <div className="space-y-6 rounded-lg border bg-white p-4 shadow-sm sm:p-6">
+
+                <div className="space-y-5 rounded-lg border bg-white p-4 shadow-sm sm:p-6">
                   <h3 className="flex items-center gap-2 border-b pb-2 text-sm font-bold text-slate-800">
                     <Undo2 className="h-4 w-4 text-blue-600" />
-                    Invoice &amp; Quantity
+                    Original Invoice Details
                   </h3>
-                  <p className="-mt-3 text-xs text-slate-500">
-                    A credit note is raised against one invoice. If this return belongs to more than one invoice, issue it for part of the quantity here; the rest stays open for another invoice.
-                  </p>
-                  <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-4">
                     <div className="space-y-2">
-                      <Label>Original Invoice No. <span className="text-red-500">*</span></Label>
-                      <Select
-                        value={form.invoiceNo ?? ""}
-                        onValueChange={(v) => setForm((f) => ({ ...f, invoiceNo: v, cnAmount: "" }))}
-                      >
-                        <SelectTrigger className="h-10 w-full">
-                          <SelectValue
-                            placeholder={isOptionsLoading ? "Loading invoices…" : invoiceOptions.length === 0 ? "No invoice has this product available" : "Select invoice"}
-                          />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {invoiceOptions.map((o) => (
-                            <SelectItem key={o.invoice_no} value={o.invoice_no}>
-                              {o.invoice_no} · {fmtDate(o.invoice_date)} · {fmtNum(o.available_qty, 4)} available @ {fmtAmount(o.rate, 2)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <Label>Original Invoice No.</Label>
+                      <Input className="h-10 bg-slate-50" value={form.invoiceNo || selected.order.refInvoiceNo || ""} readOnly disabled />
                     </div>
                     <div className="space-y-2">
-                      <Label>Quantity against this invoice <span className="text-red-500">*</span></Label>
-                      <Input
-                        type="number" min={0} className="h-10" value={form.qty}
-                        onChange={(e) => setForm((f) => ({ ...f, qty: e.target.value, cnAmount: "" }))}
-                      />
-                      <p className={cn("text-[11px]", overQty && form.qty !== "" ? "text-red-600" : "text-slate-500")}>
-                        {overQty && form.qty !== ""
-                          ? `Maximum ${maxQty} (${remainingQty} left on this return, ${chosen?.available_qty ?? "—"} available on the invoice)`
-                          : `${remainingQty} left on this return · ${chosen?.available_qty ?? "—"} available on the invoice`}
-                      </p>
+                      <Label>Original Invoice Date</Label>
+                      <Input className="h-10 bg-slate-50" value={fmtDate(selected.invoiceDetail?.invoice_date ?? selected.originalBill?.invoice_date)} readOnly disabled />
                     </div>
                     <div className="space-y-2">
-                      <Label>Rate (from this invoice) (₹)</Label>
-                      <Input className="h-10 bg-slate-50" value={fmtAmount(rate, 2)} readOnly />
-                      {leftAfter > 0 && !overQty && (
-                        <p className="text-[11px] font-semibold text-amber-600">{leftAfter} will stay open for a credit note against another invoice</p>
+                      <Label>Original Invoice PDF</Label>
+                      {selected.invoiceDetail?.invoice_copy ? (
+                        <a href={selected.invoiceDetail.invoice_copy} target="_blank" rel="noreferrer" className="flex h-10 items-center rounded-md border bg-slate-50 px-3 text-sm font-semibold text-blue-600 hover:underline">
+                          Open invoice
+                        </a>
+                      ) : (
+                        <Input className="h-10 bg-slate-50" value="—" readOnly disabled />
                       )}
                     </div>
                   </div>
-                </div>
-
-                <div className="space-y-6 rounded-lg border bg-white p-4 shadow-sm sm:p-6">
-                  <h3 className="flex items-center gap-2 border-b pb-2 text-sm font-bold text-slate-800">
-                    <FileText className="h-4 w-4 text-amber-600" />
-                    Customer&apos;s Debit Note
-                  </h3>
-                  <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-3">
-                    <div className="space-y-2">
-                      <Label>Debit Note No. <span className="text-red-500">*</span></Label>
-                      <Input className="h-10" value={form.customerDnNo} onChange={(e) => setForm((f) => ({ ...f, customerDnNo: e.target.value }))} placeholder="Customer's DN number" />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Debit Note Date</Label>
-                      <Input type="date" className="h-10" value={form.customerDnDate} onChange={(e) => setForm((f) => ({ ...f, customerDnDate: e.target.value }))} />
-                    </div>
-                    <div className="space-y-2">
-                      <FileUploadField
-                        label={<Label>Debit Note Copy</Label>}
-                        accept="image/*,.pdf"
-                        value={form.customerDnCopy}
-                        fileName={form.customerDnCopyName}
-                        uploading={uploading.customerDnCopy || false}
-                        buttonText={form.customerDnCopyName ? "REPLACE" : "UPLOAD"}
-                        onFilesSelected={(files) => files[0] && upload(files[0], "customerDnCopy")}
-                        onRemove={() => setForm((f) => ({ ...f, customerDnCopy: "", customerDnCopyName: "" }))}
-                      />
-                    </div>
-                  </div>
+                  <h4 className="text-xs font-bold uppercase tracking-widest text-slate-500">Item Details of Original Invoice</h4>
+                  {selected.invoiceDetail ? (
+                    <Breakup detail={selected.invoiceDetail} valueLabel="Invoice Value" />
+                  ) : (
+                    <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-700">
+                      Invoice breakup cannot be shown - GST rate is not set in the SKU master for {(selected.invoiceMissingProducts || []).join(", ") || "a product on this invoice"}.
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-6 rounded-lg border bg-white p-4 shadow-sm sm:p-6">
@@ -450,7 +477,17 @@ export default function IssueReturnDocumentsPage() {
                     <Receipt className="h-4 w-4 text-violet-600" />
                     Credit Note
                   </h3>
-                  <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-3">
+                  <p className="-mt-3 text-xs text-slate-500">
+                    Product list, rate and tax are auto-taken from the original invoice for the quantity received back - they cannot be edited.
+                  </p>
+                  <h4 className="text-xs font-bold uppercase tracking-widest text-slate-500">Item Details for issue CN</h4>
+                  {selected.gstMissing && (
+                    <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                      GST rate not set for {(selected.gstMissingProducts || []).join(", ") || "this product"} in the SKU master. Set it there first - the credit note amount cannot be calculated without it.
+                    </p>
+                  )}
+                  <Breakup detail={selected.cnDetail} valueLabel="Credit Note Value" />
+                  <div className="grid grid-cols-1 gap-4 border-t pt-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-3">
                     <div className="space-y-2">
                       <Label>Credit Note No. <span className="text-red-500">*</span></Label>
                       <Input className="h-10" value={form.cnNo} onChange={(e) => setForm((f) => ({ ...f, cnNo: e.target.value }))} placeholder="Enter CN number" />
@@ -460,13 +497,9 @@ export default function IssueReturnDocumentsPage() {
                       <Input type="date" className="h-10" value={form.cnDate} onChange={(e) => setForm((f) => ({ ...f, cnDate: e.target.value }))} />
                     </div>
                     <div className="space-y-2">
-                      <Label>CN Amount incl. GST (₹) <span className="text-red-500">*</span></Label>
-                      <Input type="number" min={0} className="h-10" value={amountValue} onChange={(e) => setForm((f) => ({ ...f, cnAmount: e.target.value }))} placeholder="0.00" />
-                      <p className="text-[11px] text-slate-500">
-                        Suggested ₹ {fmtAmount(suggestedAmount, 2)} (qty × invoice rate)
-                        {" · "}
-                        <button type="button" className="font-semibold text-blue-600 hover:text-blue-800" onClick={() => setForm((f) => ({ ...f, cnAmount: "" }))}>Use</button>
-                      </p>
+                      <Label>CN Amount incl. GST (₹)</Label>
+                      <Input className="h-10 bg-slate-50 font-mono font-semibold" value={fmtAmount(cnAmount, 2)} readOnly disabled />
+                      <p className="text-[11px] text-slate-500">Auto-calculated from the invoice ({fmtNum(qty, 4)} × rate)</p>
                     </div>
                     <div className="space-y-2 md:col-span-2 lg:col-span-1">
                       <FileUploadField
@@ -486,16 +519,11 @@ export default function IssueReturnDocumentsPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 border-t pt-4 text-sm sm:grid-cols-4">
-                    <div><p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Taxable Value (₹)</p><p className="font-mono font-semibold tabular-nums">{fmtAmount(taxable, 2)}</p></div>
-                    <div><p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">GST @ {gstPercent}% (₹)</p><p className="font-mono font-semibold tabular-nums">{fmtAmount(gstAmt, 2)}</p></div>
-                    <div><p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">CN Total (₹)</p><p className="font-mono font-bold tabular-nums text-violet-600">{fmtAmount(cnAmount, 2)}</p></div>
-                    <div>
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Receivable After</p>
-                      <p className={cn("font-semibold tabular-nums", overCap && "text-red-600")}>
-                        {overCap ? `Exceeds invoice by ₹ ${fmtAmount(cnAmount - (maxCn ?? 0), 2)}` : "Invoice balance reduces by this CN"}
-                      </p>
-                    </div>
+                  <div className="border-t pt-4 text-sm">
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Receivable After</p>
+                    <p className={cn("font-semibold tabular-nums", overCap && "text-red-600")}>
+                      {overCap ? `Exceeds invoice by ₹ ${fmtAmount(cnAmount - (maxCn ?? 0), 2)}` : "Invoice balance reduces by this CN"}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -503,7 +531,7 @@ export default function IssueReturnDocumentsPage() {
 
             <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 -mx-3 sm:-mx-6 -mb-3 sm:-mb-6 px-3 sm:px-6 py-4 sm:flex-col sm:justify-start">
               <StageActionFooter
-                onCancel={() => setIsDialogOpen(false)}
+                onCancel={() => { setIsDialogOpen(false); setSelectedId(null); setActiveOrderId(null) }}
                 cancelDisabled={isProcessing}
                 actions={[{
                   label: (

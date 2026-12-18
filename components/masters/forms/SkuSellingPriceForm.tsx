@@ -5,6 +5,7 @@ import React from "react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Lock, Tag } from "lucide-react"
+import { useOilTypes } from "@/hooks/use-oil-types"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SkuSellingPriceSectionalHistoryTable } from "@/components/sku-selling-price-sectional-history-table"
 
@@ -36,6 +37,7 @@ export function SkuSellingPriceForm({
   onOpenSkuSellingPriceHistory,
 }: SkuSellingPriceFormProps) {
   const handleOpenEffectiveDatesView = useScrollRestoration();
+  const { oilTypes } = useOilTypes()
 
   const attemptChange = (fieldName: string, applyChange: () => void) => {
     if (handleSkuSellingPriceFieldChangeAttempt) {
@@ -98,6 +100,22 @@ export function SkuSellingPriceForm({
             }}
             placeholder="e.g. Ltr"
           />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="oil_type">Oil Type</Label>
+          <Select
+            value={skuSellingPriceForm.oil_type || ""}
+            onValueChange={(val: string) => {
+              attemptChange("Oil Type", () => setSkuSellingPrice({ ...skuSellingPriceForm, oil_type: val }))
+            }}
+          >
+            <SelectTrigger id="oil_type" className="w-full">
+              <SelectValue placeholder="Select Oil Type" />
+            </SelectTrigger>
+            <SelectContent>
+              {oilTypes.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </div>
         <div className="space-y-2">
           <Label htmlFor="status">Status</Label>

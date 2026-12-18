@@ -72,6 +72,11 @@ export interface GstSummary {
   groups: GstRateGroup[]
   /** At least one product has no GST rate in the master. */
   missingRate: boolean
+  /** Names of the products that have no GST rate in the master. */
+  missingProducts: string[]
+  /** Which side's GST state code is not set in the master (the CGST+SGST / IGST split needs both). */
+  depotStateMissing: boolean
+  customerStateMissing: boolean
   /** null when any product has no GST rate. */
   totalTaxable: number | null
   /** True only when every rate and the state split are known; tax figures below are valid only then. */
@@ -93,6 +98,14 @@ export function summarizeGst(
   const stateKnown = !!depotCode && !!customerCode
   const isIgst = stateKnown && depotCode !== customerCode
   const missingRate = lines.some((l) => !hasMasterGst(l.product))
+  const missingProducts = Array.from(
+    new Set(
+      lines
+        .filter((l) => !hasMasterGst(l.product))
+        .map((l) => String(l.product?.productName ?? l.product?.product_name ?? l.product?.sku_name ?? "").trim())
+        .filter(Boolean),
+    ),
+  )
 
   const byRate = new Map<number, number>()
   for (const l of lines) {
@@ -111,5 +124,5 @@ export function summarizeGst(
   const complete = lines.length > 0 && !missingRate && stateKnown
   const cgst = complete && !isIgst ? groups.reduce((n, g) => n + g.half, 0) : 0
   const igst = complete && isIgst ? groups.reduce((n, g) => n + g.tax, 0) : 0
-  return { stateKnown, isIgst, groups, missingRate, totalTaxable, complete, cgst, sgst: cgst, igst }
+  return { stateKnown, isIgst, groups, missingRate, missingProducts, depotStateMissing: !depotCode, customerStateMissing: !customerCode, totalTaxable, complete, cgst, sgst: cgst, igst }
 }

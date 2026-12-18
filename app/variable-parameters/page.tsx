@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/hooks/use-toast"
 import { varCalcApi } from "@/lib/api-service"
+import { useOilTypes } from "@/hooks/use-oil-types"
 import {
     Calculator,
     Save,
@@ -41,13 +42,27 @@ import { Loader2 } from "lucide-react"
 import { fmtAmount } from "@/lib/table-format"
 import { PreApprovalToleranceCard } from "@/components/pre-approval-tolerance-card"
 
-const OIL_TYPES = ["Palm Oil", "Soya Oil", "Rice Oil"] as const;
-type OilType = typeof OIL_TYPES[number];
+type OilType = string;
 
-const OIL_TYPE_COLORS: Record<OilType, { bg: string; border: string; text: string; activeBg: string; activeText: string; icon: string }> = {
-    "Palm Oil":  { bg: "bg-orange-50",  border: "border-orange-200", text: "text-orange-700",  activeBg: "bg-orange-600",  activeText: "text-white", icon: "text-orange-500" },
-    "Soya Oil":  { bg: "bg-amber-50",   border: "border-amber-200",  text: "text-amber-700",   activeBg: "bg-amber-600",   activeText: "text-white", icon: "text-amber-500"  },
-    "Rice Oil":  { bg: "bg-lime-50",    border: "border-lime-200",   text: "text-lime-700",    activeBg: "bg-lime-600",    activeText: "text-white", icon: "text-lime-500"   },
+type OilColors = { bg: string; border: string; text: string; activeBg: string; activeText: string; icon: string };
+const PALM: OilColors = { bg: "bg-orange-50", border: "border-orange-200", text: "text-orange-700", activeBg: "bg-orange-600", activeText: "text-white", icon: "text-orange-500" };
+const SOYA: OilColors = { bg: "bg-amber-50", border: "border-amber-200", text: "text-amber-700", activeBg: "bg-amber-600", activeText: "text-white", icon: "text-amber-500" };
+const RICE: OilColors = { bg: "bg-lime-50", border: "border-lime-200", text: "text-lime-700", activeBg: "bg-lime-600", activeText: "text-white", icon: "text-lime-500" };
+const OTHER: OilColors = { bg: "bg-slate-50", border: "border-slate-200", text: "text-slate-700", activeBg: "bg-slate-700", activeText: "text-white", icon: "text-slate-500" };
+// Oil types come from Reference Data; colour is picked from the name's keyword.
+const oilColors = (name: string): OilColors => {
+    const n = (name || "").toLowerCase();
+    if (n.includes("palm")) return PALM;
+    if (n.includes("soya")) return SOYA;
+    if (n.includes("rice")) return RICE;
+    return OTHER;
+};
+const oilBadgeCls = (name: string) => {
+    const c = oilColors(name);
+    return c === PALM ? 'bg-orange-100 text-orange-700 hover:bg-orange-100'
+        : c === SOYA ? 'bg-amber-100 text-amber-700 hover:bg-amber-100'
+        : c === RICE ? 'bg-lime-100 text-lime-700 hover:bg-lime-100'
+        : 'bg-slate-100 text-slate-700 hover:bg-slate-100';
 };
 
 export default function VariableParametersPage() {
@@ -55,7 +70,9 @@ export default function VariableParametersPage() {
     const [isSaving, setIsSaving] = useState(false)
     const [activeTab, setActiveTab] = useState<string>("configure")
     const { ref: historyEndRef, inView: historyInView } = useInView()
-    const [selectedOilType, setSelectedOilType] = useState<OilType>("Palm Oil")
+    const { oilTypes: OIL_TYPES } = useOilTypes()
+    const [pickedOilType, setSelectedOilType] = useState<OilType>("")
+    const selectedOilType: OilType = pickedOilType || OIL_TYPES[0] || ""
     const getLocalISODate = (dateInput?: string | Date) => {
         const d = dateInput ? new Date(dateInput) : new Date();
         const year = d.getFullYear();
@@ -150,6 +167,10 @@ export default function VariableParametersPage() {
     }, [varCalc.oil_rate, varCalc.freight_rate])
 
     const handleSave = async () => {
+        if (!selectedOilType) {
+            toast({ title: "Validation Error", description: "Select an oil type first", variant: "destructive" })
+            return
+        }
         if (!varCalc.oil_rate || !varCalc.freight_rate) {
             toast({
                 title: "Validation Error",
@@ -224,7 +245,7 @@ export default function VariableParametersPage() {
                                 <span className="text-sm font-bold text-slate-600 uppercase tracking-wider">Oil Type</span>
                             </div>
                             {OIL_TYPES.map((oilType) => {
-                                const colors = OIL_TYPE_COLORS[oilType];
+                                const colors = oilColors(oilType);
                                 const isActive = selectedOilType === oilType;
                                 return (
                                     <button
@@ -453,12 +474,7 @@ export default function VariableParametersPage() {
                                                                 </TableCell>
                                                                 <TableCell>
                                                                     {row.oil_type ? (
-                                                                        <Badge className={`font-bold text-xs px-3 py-1 rounded-full ${
-                                                                            row.oil_type === 'Palm Oil' ? 'bg-orange-100 text-orange-700 hover:bg-orange-100' :
-                                                                            row.oil_type === 'Soya Oil' ? 'bg-amber-100 text-amber-700 hover:bg-amber-100' :
-                                                                            row.oil_type === 'Rice Oil' ? 'bg-lime-100 text-lime-700 hover:bg-lime-100' :
-                                                                            'bg-slate-100 text-slate-700 hover:bg-slate-100'
-                                                                        }`}>
+                                                                        <Badge className={`font-bold text-xs px-3 py-1 rounded-full ${oilBadgeCls(row.oil_type)}`}>
                                                                             {row.oil_type}
                                                                         </Badge>
                                                                     ) : (

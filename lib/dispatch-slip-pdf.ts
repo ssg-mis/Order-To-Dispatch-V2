@@ -36,6 +36,8 @@ export interface SlipPartyData {
   inTime?: string
   outTime?: string
   // Outgoing Gate Pass only (lib/gate-pass-pdf.ts)
+  /** Stock is coming IN (return / transfer to a depot): the pass is titled INCOMING instead of OUT GOING. */
+  incoming?: boolean
   serialNo?: string
   outDate?: string
   driverMobile?: string
@@ -321,4 +323,13 @@ export function generateDispatchSlipPdf(parties: SlipPartyData[], filename = "di
   } else {
     doc.save(filename)
   }
+}
+
+/**
+ * True when the gate pass is for stock coming back / into a depot, so it is titled "INCOMING GATE PASS":
+ * a customer Sales Return, or a Stock Transfer (its "customer" is the destination depot, e.g. Banari).
+ */
+export const isIncomingGatePassCategory = (category: any): boolean => {
+  const c = String(category ?? "").toLowerCase().trim()
+  return c === "sales return" || c === "stock transfer"
 }

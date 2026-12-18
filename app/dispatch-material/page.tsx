@@ -2007,7 +2007,7 @@ export default function DispatchMaterialPage() {
                               const qty = dispatchDetails[p._rowKey]?.qty !== undefined ? dispatchDetails[p._rowKey].qty : maxLimit;
                               const taxable = getProductTaxableAmt(p, qty);
                               const pct = getGstRatePercent(p);
-                              return { taxable, pct };
+                              return { taxable, pct, name: p.productName };
                             });
                             const itemsTaxable = lines.reduce((n: number, l: any) => n + l.taxable, 0);
                             // Ledger charges come from the order (counted once) and carry no GST of their own.
@@ -2043,7 +2043,9 @@ export default function DispatchMaterialPage() {
                                         {stateKnown ? (isIgstSelected ? "Other state · IGST" : "Same state · CGST + SGST") : "State not set in master · CGST + SGST shown"}
                                       </span>
                                       {missingRate && (
-                                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-700">GST rate missing in SKU master</span>
+                                        <span className="w-full rounded-md border border-red-200 bg-red-50 px-3 py-2 text-left text-xs font-semibold text-red-700">
+                                          GST rate not set for {Array.from(new Set(lines.filter((l: any) => l.pct == null).map((l: any) => l.name).filter(Boolean))).join(", ") || "a product"} in the SKU master. Set it there first - the tax summary and the amount cannot be calculated without it.
+                                        </span>
                                       )}
                                       <Popover>
                                         <PopoverTrigger asChild>
