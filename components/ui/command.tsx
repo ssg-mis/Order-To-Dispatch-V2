@@ -64,6 +64,13 @@ function CommandInput({
   className,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
+  // Every dropdown / combobox mounts its search box when it opens, so focusing on mount puts the cursor in the
+  // search bar by default. Deferred a frame so it wins over the popover's own "focus first element" step.
+  const inputRef = React.useRef<HTMLInputElement>(null)
+  React.useEffect(() => {
+    const id = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }))
+    return () => cancelAnimationFrame(id)
+  }, [])
   return (
     <div
       data-slot="command-input-wrapper"
@@ -71,6 +78,7 @@ function CommandInput({
     >
       <SearchIcon className="size-4 shrink-0 opacity-50" />
       <CommandPrimitive.Input
+        ref={inputRef}
         data-slot="command-input"
         className={cn(
           'placeholder:text-muted-foreground flex h-10 w-full rounded-md bg-transparent py-3 text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50',

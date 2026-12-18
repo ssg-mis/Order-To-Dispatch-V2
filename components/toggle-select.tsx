@@ -24,6 +24,13 @@ export function ToggleSelect({
   className?: string
 }) {
   const [open, setOpen] = React.useState(false)
+  const [query, setQuery] = React.useState("")
+  const searchRef = React.useRef<HTMLInputElement>(null)
+  React.useEffect(() => {
+    if (!open) { setQuery(""); return }
+    const id = requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }))
+    return () => cancelAnimationFrame(id)
+  }, [open])
   const selected = options.find(o => o.value === value)
   const clearSelection = () => {
     onChange("")
@@ -56,8 +63,15 @@ export function ToggleSelect({
         className="w-(--radix-popover-trigger-width) p-1"
         onKeyDown={(e) => handleDropdownClearKeyDown(e, Boolean(selected), clearSelection)}
       >
+        <input
+          ref={searchRef}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search..."
+          className="mb-1 h-8 w-full rounded-sm border-b bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground"
+        />
         <ul role="listbox" className="max-h-64 overflow-y-auto">
-          {options.map(o => {
+          {options.filter(o => o.label.toLowerCase().includes(query.trim().toLowerCase())).map(o => {
             const isSelected = o.value === value
             return (
               <li key={o.value} role="option" aria-selected={isSelected}>
