@@ -74,8 +74,6 @@ export interface GstSummary {
   missingRate: boolean
   /** Names of the products that have no GST rate in the master. */
   missingProducts: string[]
-  /** Products whose HSN code is not set in the master (only judged on rows that carry the HSN). Does not affect the amounts. */
-  missingHsnProducts: string[]
   /** Which side's GST state code is not set in the master (the CGST+SGST / IGST split needs both). */
   depotStateMissing: boolean
   customerStateMissing: boolean
@@ -100,10 +98,6 @@ export function summarizeGst(
   const stateKnown = !!depotCode && !!customerCode
   const isIgst = stateKnown && depotCode !== customerCode
   const missingRate = lines.some((l) => !hasMasterGst(l.product))
-  const nameOf = (p: any) => String(p?.productName ?? p?.product_name ?? p?.sku_name ?? "").trim()
-  const missingHsnProducts = Array.from(
-    new Set(lines.filter((l) => l.product && "hsn_code" in l.product && !l.product.hsn_code).map((l) => nameOf(l.product)).filter(Boolean)),
-  )
   const missingProducts = Array.from(
     new Set(
       lines
@@ -130,5 +124,5 @@ export function summarizeGst(
   const complete = lines.length > 0 && !missingRate && stateKnown
   const cgst = complete && !isIgst ? groups.reduce((n, g) => n + g.half, 0) : 0
   const igst = complete && isIgst ? groups.reduce((n, g) => n + g.tax, 0) : 0
-  return { stateKnown, isIgst, groups, missingRate, missingProducts, missingHsnProducts, depotStateMissing: !depotCode, customerStateMissing: !customerCode, totalTaxable, complete, cgst, sgst: cgst, igst }
+  return { stateKnown, isIgst, groups, missingRate, missingProducts, depotStateMissing: !depotCode, customerStateMissing: !customerCode, totalTaxable, complete, cgst, sgst: cgst, igst }
 }

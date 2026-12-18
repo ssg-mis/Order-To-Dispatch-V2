@@ -15,7 +15,7 @@ const pctText = (n: number) => `${+n.toFixed(2)}%`
  * lines show "—" with a note saying what is missing.
  */
 export function GstTaxRows({ summary }: { summary: GstSummary }) {
-  const { stateKnown, isIgst, groups, missingRate, missingProducts, missingHsnProducts, depotStateMissing, customerStateMissing, complete } = summary
+  const { stateKnown, isIgst, groups, missingRate, missingProducts, depotStateMissing, customerStateMissing, complete } = summary
 
   const line = (key: string, label: string, amount: number | null) => (
     <div key={key} className="flex justify-between items-center text-xs">
@@ -38,11 +38,6 @@ export function GstTaxRows({ summary }: { summary: GstSummary }) {
 
   return (
     <>
-      {missingHsnProducts.length > 0 && (
-        <p className="mb-1 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold normal-case text-amber-700">
-          HSN code not set for {missingHsnProducts.join(", ")} in the SKU master. It does not change the amount, but it is needed on the invoice - set it there.
-        </p>
-      )}
       {problems.map((m) => (
         <p key={m} className="mb-1 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold normal-case text-red-700">
           {m}
