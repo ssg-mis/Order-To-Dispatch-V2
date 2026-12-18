@@ -15,7 +15,7 @@ const pctText = (n: number) => `${+n.toFixed(2)}%`
  * lines show "—" with a note saying what is missing.
  */
 export function GstTaxRows({ summary }: { summary: GstSummary }) {
-  const { stateKnown, isIgst, groups, missingRate, complete } = summary
+  const { stateKnown, isIgst, groups, missingRate, missingProducts, missingHsnProducts, depotStateMissing, customerStateMissing, complete } = summary
 
   const line = (key: string, label: string, amount: number | null) => (
     <div key={key} className="flex justify-between items-center text-xs">
@@ -24,18 +24,31 @@ export function GstTaxRows({ summary }: { summary: GstSummary }) {
     </div>
   )
 
-  const notes: string[] = []
-  if (missingRate) notes.push("GST rate not set in SKU master")
-  if (!stateKnown) notes.push("State not set in master")
+  // Why the tax summary / amount cannot be calculated - said plainly, with the product / party named.
+  const problems: string[] = []
+  if (missingRate) {
+    problems.push(
+      `GST rate not set for ${missingProducts.length ? missingProducts.join(", ") : "a product"} in the SKU master. Set it there first - the tax summary and the amount cannot be calculated without it.`,
+    )
+  }
+  if (!stateKnown) {
+    const who = [depotStateMissing && "the depot", customerStateMissing && "the customer"].filter(Boolean).join(" and ")
+    problems.push(`GST state is not set in the master for ${who || "the depot / customer"}. Set it there first - CGST + SGST or IGST cannot be decided without it.`)
+  }
 
   return (
     <>
+      {missingHsnProducts.length > 0 && (
+        <p className="mb-1 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold normal-case text-amber-700">
+          HSN code not set for {missingHsnProducts.join(", ")} in the SKU master. It does not change the amount, but it is needed on the invoice - set it there.
+        </p>
+      )}
+      {problems.map((m) => (
+        <p key={m} className="mb-1 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold normal-case text-red-700">
+          {m}
+        </p>
+      ))}
       <div className="flex flex-wrap items-center gap-1.5 pb-1">
-        {notes.map((n) => (
-          <span key={n} className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700">
-            {n}
-          </span>
-        ))}
         {stateKnown && (
           <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
             {isIgst ? "Other state · IGST" : "Same state · CGST + SGST"}
