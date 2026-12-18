@@ -28,6 +28,7 @@ import { getVehicleDocFileErrors } from "@/lib/vehicle-doc-validation"
 import { VehicleEffectiveDatesModalView } from "@/components/vehicle-effective-dates-modal-view"
 import { isStaleWriteError } from "@/lib/stale-write"
 import { generateGatePassPdf } from "@/lib/gate-pass-pdf-lazy"
+import { isIncomingGatePassCategory } from "@/lib/dispatch-slip-pdf"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
 import { useAuth } from "@/hooks/use-auth"
@@ -1484,6 +1485,7 @@ export default function PlanVehiclePage() {
           : "Direct";
       return {
         party,
+        incoming: isIncomingGatePassCategory(firstProd.order_category ?? firstProd.orderCategory),
         commitmentNo: firstProd.orderNo || "—",
         date: new Date().toLocaleDateString('en-GB'),
         referenceLabel,

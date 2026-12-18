@@ -13,6 +13,7 @@ import { useAuth } from "@/hooks/use-auth"
 import { useAuthContext } from "@/contexts/auth-context"
 import { gateInApi, orderApi, vehicleMasterApi, skuDetailsApi, driverMasterApi, draftApi } from "@/lib/api-service"
 import { generateGatePassPdf } from "@/lib/gate-pass-pdf-lazy"
+import { isIncomingGatePassCategory } from "@/lib/dispatch-slip-pdf"
 import { Combobox } from "@/components/ui/combobox"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { StageHistoryTab } from "@/components/workflow/stage-history-tab"
@@ -736,6 +737,7 @@ const buildSlipParties = () => {
 
       return {
         party,
+        incoming: isIncomingGatePassCategory(firstRec.order_category ?? firstRec.orderCategory),
         commitmentNo: firstRec.base_do_no || firstRec.order_key || "—",
         date: new Date().toLocaleDateString('en-GB'),
         referenceLabel,

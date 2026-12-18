@@ -27,6 +27,7 @@ function mergeParties(parties: SlipPartyData[]): SlipPartyData {
   const firstOf = <K extends keyof SlipPartyData>(key: K) => parties.map((x) => x[key]).find((v) => v !== undefined && v !== null && v !== "")
   return {
     ...parties[0],
+    incoming: parties.some((x) => x.incoming),
     party: uniq(parties.map((x) => x.party)).join(", "),
     place: uniq(parties.map((x) => x.place)).join("; "),
     rstNo: uniq(parties.map((x) => x.rstNo)).join(", "),
@@ -90,7 +91,7 @@ export function generateGatePassPdf(allParties: SlipPartyData[], filename = "gat
     doc.setLineWidth(0.9)
     doc.rect(cx - 42, 40, 84, 9)
     doc.setFontSize(15)
-    doc.text("OUT GOING GATE PASS", cx, 46.7, { align: "center" })
+    doc.text(p.incoming ? "INCOMING GATE PASS" : "OUT GOING GATE PASS", cx, 46.7, { align: "center" })
 
     // ---- derived values ----
     // Bags = total quantity of the whole load (the Gate Out grand total, all parties);

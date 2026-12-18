@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input"
 import { FileUploadField } from "@/components/file-upload-field"
 import { Upload, CheckCircle, Settings2, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, CheckSquare, Eye, FileText, ExternalLink, ArrowUpDown, ArrowUp, ArrowDown, Printer, Download } from "lucide-react"
 import { generateGatePassPdf } from "@/lib/gate-pass-pdf-lazy"
+import { isIncomingGatePassCategory } from "@/lib/dispatch-slip-pdf"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { WORKFLOW_STAGE_COLUMNS as ALL_COLUMNS } from "@/lib/workflow-columns"
 import { ColumnToggleContent } from "@/components/ui/column-toggle-content"
@@ -758,6 +759,7 @@ export default function GateOutPage() {
           : "Direct";
       return {
         party,
+        incoming: isIncomingGatePassCategory(firstProd.order_category ?? firstProd.orderCategory),
         commitmentNo: firstProd.so_no || firstProd.soNo || firstProd.specificOrderNo || "—",
         date: new Date().toLocaleDateString('en-GB'),
         referenceLabel,
