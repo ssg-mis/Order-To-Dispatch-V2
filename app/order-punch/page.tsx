@@ -2,6 +2,7 @@
 
 import { matchesSearch } from "@/lib/search-utils"
 import { useState, useEffect, useCallback, useMemo } from "react"
+import Link from "next/link"
 import { useOnDataChanged } from "@/hooks/use-on-data-changed"
 import { useRouter } from "next/navigation"
 import { Card, CardContent } from "@/components/ui/card"
@@ -19,9 +20,8 @@ import {
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { OrderPunchForm } from "@/components/order-punch/order-punch-form"
 import { OrderPunchDetailModal } from "@/components/order-punch/order-punch-detail-modal"
-import { ModifyOrderDialog } from "@/components/order-punch/modify-order-dialog"
 import { WhatsAppOrderPopup, buildOrderWhatsAppMessage } from "@/components/order-punch/whatsapp-order-popup"
-import { Plus, RefreshCw, Pencil, CheckCircle2, MessageSquare, Calendar as CalendarIconLucide } from "lucide-react"
+import { Plus, RefreshCw, Pencil, CheckCircle2, MessageSquare, Calendar as CalendarIconLucide, History } from "lucide-react"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/hooks/use-auth"
@@ -326,8 +326,14 @@ export default function OrderPunchListPage() {
   const setDepotFilter = (v: string) => patchListView({ depotFilter: v })
   const setCustomerFilter = (v: string) => patchListView({ customerFilter: v })
   const [isAddOpen, setIsAddOpen] = useState(false)
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const params = new URLSearchParams(window.location.search)
+    if (params.get("create") === "1" || params.get("orderCategory") === "Sales Return") {
+      setIsAddOpen(true)
+    }
+  }, [])
   const [editingSavedOrder, setEditingSavedOrder] = useState<any>(null)
-  const [modifyOrder, setModifyOrder] = useState<any>(null)
   const [loadingModifyId, setLoadingModifyId] = useState<number | null>(null)
   const [viewOrderId, setViewOrderId] = useState<number | null>(null)
   const [loadingWaId, setLoadingWaId] = useState<number | null>(null)
@@ -504,6 +510,12 @@ export default function OrderPunchListPage() {
           </div>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+          <Button asChild variant="outline" size="sm" className="w-full sm:w-auto gap-1.5" title="View before/after history of modified orders">
+            <Link href="/order-punch/modification-history">
+              <History className="h-4 w-4" />
+              <span>Modification History</span>
+            </Link>
+          </Button>
           <Button variant="outline" size="sm" onClick={loadList} disabled={isLoading} title="Refresh" aria-label="Refresh" className="w-full sm:w-9 sm:px-0">
             <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
             <span className="sm:hidden ml-1">Refresh</span>
@@ -681,11 +693,7 @@ export default function OrderPunchListPage() {
                                   setLoadingModifyId(row.id)
                                   const res = await orderApi.getById(row.id)
                                   if (res.success && res.data) {
-                                    if (res.data.is_saved || res.data.stage3_status === "Saved") {
-                                      setEditingSavedOrder(res.data)
-                                    } else {
-                                      setModifyOrder(res.data)
-                                    }
+                                    setEditingSavedOrder(res.data)
                                   } else {
                                     toast({
                                       title: "Error",
@@ -749,12 +757,20 @@ export default function OrderPunchListPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Edit Saved Order - opens full OrderPunchForm prefilled with the saved draft */}
+      {/* Edit Saved Order / Modify Required Modification Order - unified OrderPunchForm dialog */}
       <Dialog open={!!editingSavedOrder} onOpenChange={(open) => { if (!open) setEditingSavedOrder(null) }}>
         <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:!max-w-[95vw] max-h-[95dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
-            <DialogTitle>Edit Saved Order — {editingSavedOrder?.order_no}</DialogTitle>
-            <DialogDescription>Update saved order details, copy the WhatsApp message, or confirm the order to move it to approval.</DialogDescription>
+            <DialogTitle>
+              {editingSavedOrder?.stage3_status === "Required Modification"
+                ? `Modify Order — ${editingSavedOrder?.order_no}`
+                : `Edit Saved Order — ${editingSavedOrder?.order_no}`}
+            </DialogTitle>
+            <DialogDescription>
+              {editingSavedOrder?.stage3_status === "Required Modification"
+                ? "Update order details, save draft changes, or confirm the order to move it forward to approval."
+                : "Update saved order details, copy the WhatsApp message, or confirm the order to move it to approval."}
+            </DialogDescription>
           </DialogHeader>
           <OrderPunchForm
             initialOrder={editingSavedOrder}
@@ -764,19 +780,6 @@ export default function OrderPunchListPage() {
           />
         </DialogContent>
       </Dialog>
-
-      {/* Modify Order - directly opens dialog on list page */}
-      <ModifyOrderDialog
-        order={modifyOrder}
-        open={!!modifyOrder}
-        onOpenChange={(open) => {
-          if (!open) setModifyOrder(null)
-        }}
-        onSaved={() => {
-          setModifyOrder(null)
-          loadList()
-        }}
-      />
 
       <WhatsAppOrderPopup
         open={waPopup.open}

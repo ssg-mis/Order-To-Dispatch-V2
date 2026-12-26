@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback, useMemo } from "react"
+import Link from "next/link"
 import { useParams, useSearchParams, useRouter } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -14,7 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { ArrowLeft, RefreshCw, Settings2, Pencil } from "lucide-react"
+import { ArrowLeft, RefreshCw, Settings2, Pencil, History } from "lucide-react"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/hooks/use-auth"
@@ -25,8 +26,9 @@ import { useColumnOrder } from "@/hooks/use-column-order"
 import { usePersistedSort } from "@/hooks/use-persisted-sort"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
 import { SortableTableHead } from "@/components/ui/sortable-table-head"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { ColumnToggleContent } from "@/components/ui/column-toggle-content"
-import { ModifyOrderDialog } from "@/components/order-punch/modify-order-dialog"
+import { OrderPunchForm } from "@/components/order-punch/order-punch-form"
 import { cn } from "@/lib/utils"
 import { formatDate, formatDateTime, formatAmount, formatNumber } from "@/lib/order-punch-format"
 
@@ -186,6 +188,11 @@ export default function OrderPunchDetailPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link href={`/order-punch/modification-history?orderNo=${encodeURIComponent(order.order_no || "")}`}>
+              <History className="h-4 w-4 mr-1" /> Modification History
+            </Link>
+          </Button>
           <Button variant="outline" size="sm" onClick={loadDetail}>
             <RefreshCw className="h-4 w-4 mr-1" /> Refresh
           </Button>
@@ -307,7 +314,22 @@ export default function OrderPunchDetailPage() {
         </CardContent>
       </Card>
 
-      <ModifyOrderDialog order={order} open={isModifyOpen} onOpenChange={setIsModifyOpen} onSaved={loadDetail} />
+      <Dialog open={isModifyOpen} onOpenChange={setIsModifyOpen}>
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:!max-w-[95vw] max-h-[95dvh] overflow-y-auto p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle>Modify Order — {order?.order_no}</DialogTitle>
+            <DialogDescription>
+              Update order details, save draft changes, or confirm the order to move it forward to approval.
+            </DialogDescription>
+          </DialogHeader>
+          <OrderPunchForm
+            initialOrder={order}
+            onCancel={() => setIsModifyOpen(false)}
+            onSaved={() => loadDetail()}
+            onSuccess={() => { setIsModifyOpen(false); loadDetail() }}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

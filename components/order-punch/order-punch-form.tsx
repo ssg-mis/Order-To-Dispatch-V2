@@ -18,7 +18,7 @@ import { Save, FileUp, Plus, Trash2, CalendarIcon, Pencil, CheckCircle2 } from "
 import { WhatsAppOrderPopup, buildOrderWhatsAppMessage } from "@/components/order-punch/whatsapp-order-popup"
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/hooks/use-auth"
-import { orderApi, customerApi, depotApi, skuApi, brokerApi, salespersonApi, conversionFormulaApi, returnApi, depotPriceApi } from "@/lib/api-service"
+import { orderApi, customerApi, depotApi, skuApi, brokerApi, salespersonApi, conversionFormulaApi, returnApi } from "@/lib/api-service"
 import { extractErrorMessage } from "@/lib/error-message"
 import { AsyncCombobox } from "@/components/ui/async-combobox"
 import { fetchCustomerDropdownOptions, customerApprovalState } from "@/components/order-punch/customer-dropdown"
@@ -63,6 +63,7 @@ export function extractState(addr: string): string | null {
 
 type ProductItem = {
   id: string
+  itemId?: number
   skuId?: number
   productName: string
   uom: string
@@ -324,13 +325,19 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   // Sales Return: the ORIGINAL invoice being returned against, why, and its returnable lines
   const [refInvoiceNo, setRefInvoiceNo] = useState<string>("")
   const [returnReason, setReturnReason] = useState<string>("")
-  // Free-text reason when "Other" is chosen; stored in return_reason as "Other: <comment>" (column is 100 chars)
-  const [returnOtherComment, setReturnOtherComment] = useState<string>("")
-  const OTHER_PREFIX = "Other: "
-  const RETURN_COMMENT_MAX = 100 - OTHER_PREFIX.length
   const [returnLines, setReturnLines] = useState<any[]>([])
   // Sales Return with an original invoice picked: through / transport type come from the original order and are read-only
   const salesReturnLocked = orderCategory === "Sales Return" && !!refInvoiceNo
+  // Orders that already passed into Stage 2/3 (MODIFICATION REQ., or saved mid-modification) keep category/type immutable
+  // and lock line items when Pre-Approval / Transfer / Return / Split items already exist.
+  const hasGateHistory = Boolean(initialOrder?.id && (initialOrder?.has_gate_history || initialOrder?.stage3_status === "Required Modification"))
+  const isItemsLockedForOrder = hasGateHistory && (
+    orderType === "pre-approval" ||
+    orderCategory === "Stock Transfer" ||
+    orderCategory === "Sales Return" ||
+    (Array.isArray(initialOrder?.items) && initialOrder.items.some((it: any) => (it.origin && it.origin !== "punch") || it.budget_root_id != null))
+  )
+  const effectiveItemsLocked = salesReturnLocked || isItemsLockedForOrder
   const [isLoadingReturnLines, setIsLoadingReturnLines] = useState(false)
   // Stock Return (Cases I / II): a Stock Transfer sent BACK against the original transfer it came from
   const [isStockReturn, setIsStockReturn] = useState(false)
@@ -431,17 +438,12 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     setTransportType(initialOrder.type_of_transporting || "self")
     setAdvanceAmount(initialOrder.advance_amount != null ? String(initialOrder.advance_amount) : "")
     setOrderPunchRemarks(initialOrder.order_punch_remarks || "")
-    setRefInvoiceNo(initialOrder.ref_invoice_no || "")
-    {
-      const rr: string = initialOrder.return_reason || ""
-      if (rr.startsWith(OTHER_PREFIX)) {
-        setReturnReason("Other")
-        setReturnOtherComment(rr.slice(OTHER_PREFIX.length))
-      } else {
-        setReturnReason(rr)
-        setReturnOtherComment("")
-      }
+    setIsStockReturn(initialOrder.order_category === "Stock Transfer" && Boolean(initialOrder.ref_invoice_no))
+    if (initialOrder.order_category === "Sales Return" && initialOrder.ref_invoice_no) {
+      pendingAutoRefInvoiceRef.current = initialOrder.ref_invoice_no
     }
+    setRefInvoiceNo(initialOrder.ref_invoice_no || "")
+    setReturnReason(initialOrder.return_reason || "")
     setExistingSoUrl(initialOrder.upload_so || null)
 
     if (Array.isArray(initialOrder.charges)) {
@@ -457,15 +459,19 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     if (Array.isArray(initialOrder.items) && initialOrder.items.length > 0) {
       const mappedItems: ProductItem[] = initialOrder.items.map((it: any) => {
         const reg = it.sku_name ? skuRegistryRef.current[it.sku_name] : null
+        const effectiveRate = it.rate_of_material != null
+          ? String(it.rate_of_material)
+          : (it.final_rate != null ? String(it.final_rate) : "")
         return {
           id: String(it.id || Math.random().toString(36).slice(2)),
+          itemId: it.id != null ? Number(it.id) : undefined,
           skuId: it.sku_id != null ? Number(it.sku_id) : undefined,
           productName: it.sku_name || "",
           uom: it.uom || it.main_uom || reg?.main_uom || "Ltr",
           orderQty: it.order_quantity != null ? String(it.order_quantity) : "",
           altUom: it.alternate_uom || it.sku_alternate_uom || reg?.alternate_uom || "Kg",
           altQty: it.alternate_qty_kg != null ? String(it.alternate_qty_kg) : "",
-          rate: it.rate_of_material != null ? String(it.rate_of_material) : "",
+          rate: effectiveRate,
           ratePer15Kg: it.rate_per_15kg != null ? String(it.rate_per_15kg) : "",
           ratePerLtr: it.rate_per_ltr != null ? String(it.rate_per_ltr) : "",
           oilType: it.oil_type || "",
@@ -506,7 +512,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
             skipCustomerAutofillRef.current = true
             setCustomerName(`${rec.customer_name}|${rec.gstin || ""}|${rec.id}`)
           }
-        }).catch(() => {})
+        }).catch(() => { })
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -531,7 +537,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     : (user?.features?.order_punch_access?.order_category || [])
 
   useEffect(() => {
-    if (isAdmin || !user) return
+    if (isAdmin || !user || initialOrder?.id) return
     if (allowedOrderThroughTypes.length === 0) {
       setOrderThrough("Direct")
     } else if (!allowedOrderThroughTypes.includes(orderThrough)) {
@@ -541,7 +547,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   }, [user, isAdmin])
 
   useEffect(() => {
-    if (isAdmin || !user || orderThrough !== "Broker" || !allowedBrokerNames) return
+    if (isAdmin || !user || initialOrder?.id || orderThrough !== "Broker" || !allowedBrokerNames) return
     const activeBrokerSet = new Set(
       brokers.filter(b => (b.status || "").toLowerCase() === "active").map(b => (b.salesman_name || "").toLowerCase())
     )
@@ -555,7 +561,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   }, [user, isAdmin, orderThrough, brokers])
 
   useEffect(() => {
-    if (isAdmin || !user || isBrokerOrder !== "Salesperson" || !allowedSalespersonNames) return
+    if (isAdmin || !user || initialOrder?.id || isBrokerOrder !== "Salesperson" || !allowedSalespersonNames) return
     const activeSalespersonSet = new Set(
       salespersons.filter(s => (s.status || "").toLowerCase() === "active").map(s => (s.salesman_name || "").toLowerCase())
     )
@@ -569,7 +575,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   }, [user, isAdmin, isBrokerOrder, salespersons])
 
   useEffect(() => {
-    if (isAdmin || !user) return
+    if (isAdmin || !user || initialOrder?.id) return
     if (allowedOrderTypes.length === 0) {
       setOrderType("")
     } else if (!allowedOrderTypes.includes(orderType)) {
@@ -579,7 +585,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   }, [user, isAdmin])
 
   useEffect(() => {
-    if (isAdmin || !user) return
+    if (isAdmin || !user || initialOrder?.id) return
     if (allowedOrderCategories.length === 0) {
       setOrderCategory("")
     } else if (!allowedOrderCategories.includes(orderCategory)) {
@@ -614,7 +620,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
 
   // Pre-Approval Rate Auto-fill Effect
   useEffect(() => {
-    if (orderType !== "pre-approval" || conversionFormulas.length === 0) return;
+    if (orderType !== "pre-approval" || conversionFormulas.length === 0 || isItemsLockedForOrder) return;
 
     let changed = false;
     const newProducts = products.map(p => {
@@ -698,12 +704,29 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     },
   })
 
-  // A different customer / leaving the category clears the chosen invoice.
+  // A different customer / leaving the category clears the chosen invoice (unless deep-link prefill is active).
   useEffect(() => {
     if (isStockReturn) return // stock return picks its own customer from the original transfer
+    if (isSalesReturn && selectedCustomerRecord?.id && pendingAutoRefInvoiceRef.current) {
+      const inv = pendingAutoRefInvoiceRef.current
+      pendingAutoRefInvoiceRef.current = ""
+      handleReturnInvoiceSelect(inv)
+      return
+    }
     setRefInvoiceNo("")
     setReturnLines([])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCustomerRecord?.id, isSalesReturn, isStockReturn])
+
+  useEffect(() => {
+    if (pendingReturnDepotIdRef.current && depots.length > 0) {
+      const dep = depots.find((d: any) => d.id === pendingReturnDepotIdRef.current)
+      if (dep?.depot_name) {
+        setDepoName(dep.depot_name)
+        pendingReturnDepotIdRef.current = null
+      }
+    }
+  }, [depots])
 
   useEffect(() => {
     if (orderCategory !== "Stock Transfer" && isStockReturn) setIsStockReturn(false)
@@ -714,15 +737,36 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     if (isSalesReturn && orderType !== "regular") setOrderType("regular")
   }, [isSalesReturn, orderType])
 
-  // Allow deep links such as /order-punch/create?category=Stock%20Transfer&remarks=Stock%20return
+  // Deep-link prefill state for Sales Return DO triggered from Stage 13 (Reach Vehicle -> return_to_factory)
+  const [sourceReachVehicleId, setSourceReachVehicleId] = useState<number | null>(null)
+  const pendingAutoRefInvoiceRef = useRef<string>("")
+  const pendingReturnDepotIdRef = useRef<number | null>(null)
+
+  // Allow deep links such as /order-punch?orderCategory=Sales%20Return&refInvoiceNo=...&customerId=...&reachVehicleId=...
   useEffect(() => {
     if (typeof window === "undefined") return
     const params = new URLSearchParams(window.location.search)
-    const cat = params.get("category")
+    const cat = params.get("orderCategory") || params.get("category")
     if (cat && ["Sales", "Stock Transfer", "Sales Return"].includes(cat)) setOrderCategory(cat)
     const rem = params.get("remarks")
     if (rem) setOrderPunchRemarks(rem)
     if (params.get("stockReturn") === "1") setIsStockReturn(true)
+    const rvId = params.get("reachVehicleId")
+    if (rvId && /^\d+$/.test(rvId)) setSourceReachVehicleId(parseInt(rvId, 10))
+    const depId = params.get("returnDepotId")
+    if (depId && /^\d+$/.test(depId)) pendingReturnDepotIdRef.current = parseInt(depId, 10)
+    const refInv = params.get("refInvoiceNo")
+    if (refInv) pendingAutoRefInvoiceRef.current = refInv
+    const custId = params.get("customerId")
+    if (custId && /^\d+$/.test(custId)) {
+      customerApi.getById(parseInt(custId, 10)).then((res: any) => {
+        const rec = res?.data?.customer || res?.data
+        if (rec?.id) {
+          setCustomers((prev) => (prev.find((c) => c.id === rec.id) ? prev : [...prev, rec]))
+          setCustomerName(`${rec.customer_name}|${rec.gstin || ""}|${rec.id}`)
+        }
+      }).catch(() => { })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -799,14 +843,6 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
       const res = await returnApi.getInvoiceLines(selectedCustomerRecord.id, invoiceNo)
       const lines: any[] = res.success ? (res.data?.lines || []) : []
       setReturnLines(lines)
-      // Copy "Is this order through" + Transport Type from the original order (both fields are locked below)
-      const origin = res.success ? res.data?.origin : null
-      if (origin) {
-        if (origin.order_through) setOrderThrough(origin.order_through as OrderThroughType)
-        if (origin.type_of_transporting) setTransportType(origin.type_of_transporting)
-        if (origin.order_through === "Broker" && origin.broker_name) setBrokerName(origin.broker_name)
-        if (origin.order_through === "Salesperson" && origin.salesperson_name) setSalespersonName(origin.salesperson_name)
-      }
       const rows = lines.filter((l) => l.returnable_qty > 0).map((l) => ({
         id: Math.random().toString(36).substr(2, 9),
         skuId: l.sku_id,
@@ -986,17 +1022,13 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     }
 
     // Sales Return: original invoice + reason are mandatory and qty can never exceed what is returnable
-    if (orderCategory === "Sales Return") {
+    if (orderCategory === "Sales Return" && !hasGateHistory) {
       if (!refInvoiceNo) {
         toast({ title: "Original Invoice Required", description: "Select the invoice this return is against.", variant: "destructive" })
         return
       }
       if (!returnReason) {
         toast({ title: "Return Reason Required", description: "Select why the stock is being returned.", variant: "destructive" })
-        return
-      }
-      if (returnReason === "Other" && !returnOtherComment.trim()) {
-        toast({ title: "Reason Comment Required", description: "You chose Other - add a comment explaining the reason.", variant: "destructive" })
         return
       }
       for (const p of products) {
@@ -1013,17 +1045,13 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     }
 
     // Stock Return: original transfer + reason mandatory; qty can never exceed what is returnable
-    if (stockReturnActive) {
+    if (stockReturnActive && !hasGateHistory) {
       if (!refInvoiceNo) {
         toast({ title: "Original Transfer Required", description: "Select the transfer this stock came in on.", variant: "destructive" })
         return
       }
       if (!returnReason) {
         toast({ title: "Return Reason Required", description: "Select why the stock is being returned.", variant: "destructive" })
-        return
-      }
-      if (returnReason === "Other" && !returnOtherComment.trim()) {
-        toast({ title: "Reason Comment Required", description: "You chose Other - add a comment explaining the reason.", variant: "destructive" })
         return
       }
       for (const p of products) {
@@ -1128,7 +1156,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
       // Prepare common order data (v2 schema: real FK ids, not name strings)
       const orderData: any = {
         customerId: selectedCustomerRecord.id,
-        depotId: billingDepot?.id ?? null,
+        depotId: billingDepot?.id ?? initialOrder?.depot_id ?? null,
         brokerId: selectedBrokerRecord?.id ?? null,
         salespersonId: selectedSalespersonRecord?.id ?? null,
         orderType: orderType,
@@ -1154,7 +1182,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
         orderCategory: orderCategory,
         gst: gst || null,
         charges: validCharges(chargeRows).map((r) => ({ ledgerId: r.ledgerId as number, amount: parseFloat(r.amount) })),
-        ...(orderCategory === "Sales Return" || stockReturnActive ? { refInvoiceNo, returnReason: returnReason === "Other" ? `${OTHER_PREFIX}${returnOtherComment.trim()}`.slice(0, 100) : returnReason } : {}),
+        ...(orderCategory === "Sales Return" || stockReturnActive ? { refInvoiceNo, returnReason, ...(sourceReachVehicleId != null ? { sourceReachVehicleId } : {}) } : {}),
       }
 
       // Add items array for backend (for regular and pre-approval order types)
@@ -1194,12 +1222,13 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
             }
           }
 
-          // Pre-approval: flag products whose detected oil type has no matching rate
-          if (orderType === "pre-approval" && (rate15kg == null || rateLtr == null)) {
+          // Pre-approval: flag products whose detected oil type has no matching rate (skip when Stage 2 rates are already locked)
+          if (orderType === "pre-approval" && !isItemsLockedForOrder && (rate15kg == null || rateLtr == null)) {
             missingRateProducts.push(oilTypeVal || p.productName || "Unnamed product")
           }
 
           return {
+            ...(p.itemId ? { id: p.itemId } : {}),
             skuId: p.skuId ?? null,
             uom: p.uom || "Ltr",
             orderQuantity: p.orderQty ? parseFloat(p.orderQty) : null,
@@ -1566,18 +1595,6 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     staleTime: 10 * 60 * 1000,
   })
   const billingDepots: any[] = billingRes?.data?.depots || []
-  // Reference FOR / Ex rates from the Price Level master for the DO date + Dispatch-From depot
-  const refDepotId = (billingRes?.data?.depots || []).find((d: any) =>
-    String(d.depot_name || "").trim().toLowerCase() === depoName.trim().toLowerCase()
-  )?.id
-  const { data: refPriceRes } = useQuery({
-    queryKey: ['depot-price-lookup', refDepotId, soDate],
-    queryFn: () => depotPriceApi.lookup(refDepotId, soDate),
-    enabled: !!refDepotId && !!soDate,
-    staleTime: 60 * 1000,
-  })
-  const refPrices: Record<string, { for_price: any; ex_price: any; effective_date: string }> = {}
-  for (const r of (refPriceRes?.data as any[]) || []) refPrices[String(r.sku_id)] = r
   const billingDepot = billingDepots.find((d: any) =>
     d.depot_name?.toLowerCase() === depoName.toLowerCase()
   ) || billingDepots[0]
@@ -1635,7 +1652,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
 
           <div className="space-y-2">
             <Label htmlFor="orderCategory">ORDER CATEGORY</Label>
-            <Select value={orderCategory} onValueChange={setOrderCategory}>
+            <Select value={orderCategory} onValueChange={setOrderCategory} disabled={hasGateHistory}>
               <SelectTrigger id="orderCategory">
                 <SelectValue placeholder="Select Category" />
               </SelectTrigger>
@@ -1669,7 +1686,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
 
           <div className="space-y-2">
             <Label htmlFor="orderType">ORDER TYPE</Label>
-            <Select value={orderType} onValueChange={setOrderType}>
+            <Select value={orderType} onValueChange={setOrderType} disabled={hasGateHistory}>
               <SelectTrigger id="orderType">
                 <SelectValue placeholder="Select type" />
               </SelectTrigger>
@@ -2152,15 +2169,6 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                           ))}
                         </SelectContent>
                       </Select>
-                      {returnReason === "Other" && (
-                        <Input
-                          className="mt-2 h-10"
-                          placeholder="Add the reason (comment)"
-                          maxLength={RETURN_COMMENT_MAX}
-                          value={returnOtherComment}
-                          onChange={(e) => setReturnOtherComment(e.target.value)}
-                        />
-                      )}
                     </div>
                   </div>
                 )
@@ -2236,15 +2244,6 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                         ))}
                       </SelectContent>
                     </Select>
-                    {returnReason === "Other" && (
-                      <Input
-                        className="mt-2 h-10"
-                        placeholder="Add the reason (comment)"
-                        maxLength={RETURN_COMMENT_MAX}
-                        value={returnOtherComment}
-                        onChange={(e) => setReturnOtherComment(e.target.value)}
-                      />
-                    )}
                   </div>
                 </div>
               )}
@@ -2285,10 +2284,283 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
             </div>
           )}
 
+          {/* Show Product List for both regular and pre-approval */}
+          {(orderType === "regular" || orderType === "pre-approval") && (
+            <div className="md:col-span-2 space-y-4 p-4 bg-muted/50 rounded-lg border">
+              <div className="flex justify-between items-center">
+                <Label className="text-lg font-semibold">Product List</Label>
+              </div>
+              <div className="space-y-4">
+                {products.map((product, idx) => (
+                  <div key={product.id} className="flex gap-4 items-end p-4 border rounded-lg bg-card shadow-sm relative pt-8">
+                    <div className="absolute top-2 left-4 text-[10px] font-bold text-blue-500/80 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 uppercase tracking-widest">
+                      Product {idx + 1}
+                    </div>
+                    <div className="grid grid-cols-2 gap-4 flex-1 md:grid-cols-13">
+                      <div className={`space-y-1.5 col-span-2 md:col-span-5`}>
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Product Name</Label>
+                        {effectiveItemsLocked ? (
+                          <Input
+                            value={product.productName}
+                            readOnly
+                            disabled
+                            title={salesReturnLocked ? "Taken from the original invoice" : "Line items are locked for this order type"}
+                            className="h-10 bg-muted"
+                          />
+                        ) : (
+                          <AsyncCombobox
+                            placeholder={isLoadingSkus ? "Loading..." : "Select product"}
+                            searchPlaceholder="Search products..."
+                            value={product.productName}
+                            onValueChange={(val) => handleProductSelect(product.id, val)}
+                            onSelectOption={(opt: any) => {
+                              if (!opt) {
+                                handleProductSelect(product.id, "")
+                                return
+                              }
+                              if (opt.original) {
+                                if (opt.original.sku_name) skuRegistryRef.current[opt.original.sku_name] = opt.original
+                                setSkus(prev => {
+                                  const exists = prev.find(s => s.sku_id === opt.original.sku_id);
+                                  return exists ? prev : [...prev, opt.original];
+                                });
+                                handleProductSelect(product.id, opt.original.sku_name, opt.original)
+                              }
+                            }}
+                            fetchOptions={async (search: string, page: number) => {
+                              // Fuzzy search needs the whole list, so filter the SKUs we already
+                              // hold locally and page through them; fall back to the server only
+                              // if that list hasn't loaded.
+                              let list: any[] = skus.length > 0
+                                ? skus.filter((s: any) => isActiveSku(s) && fuzzyMatch(search, s.sku_name || ""))
+                                : ((await skuApi.getAll({ all: "true" })).data.skuDetails || [])
+                                  .filter((s: any) => isActiveSku(s) && fuzzyMatch(search, s.sku_name || ""));
+
+                              // Local filter for pre-approval types if needed
+                              if (orderType === "pre-approval" && preApprovalProducts.length > 0) {
+                                list = list.filter((s: any) => {
+                                  const skuNameLower = s.sku_name.toLowerCase();
+                                  return (Array.isArray(preApprovalProducts) ? preApprovalProducts : []).some(pap => {
+                                    const oilType = pap.oilType.toLowerCase();
+                                    if (oilType.includes("palm")) return skuNameLower.includes("palm") || skuNameLower.includes("p.o.");
+                                    if (oilType.includes("rice")) return skuNameLower.includes("rice") || skuNameLower.includes("r.o.") || skuNameLower.includes("rbo");
+                                    if (oilType.includes("soya")) return skuNameLower.includes("soya") || skuNameLower.includes("s.o.") || skuNameLower.includes("sbo");
+                                    return false;
+                                  });
+                                });
+                              }
+
+                              const pageSize = 20;
+                              const slice = list.slice((page - 1) * pageSize, page * pageSize);
+
+                              return {
+                                options: slice.map((sku: any) => ({
+                                  value: sku.sku_name,
+                                  label: sku.sku_name,
+                                  original: sku
+                                })),
+                                hasMore: page * pageSize < list.length
+                              };
+                            }}
+                            className="h-10"
+                          />
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5 col-span-1 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">UOM</Label>
+                        <Input
+                          value={product.uom}
+                          onChange={(e) => updateProduct(product.id, "uom", e.target.value)}
+                          placeholder="UOM"
+                          className="h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400 bg-muted"
+                          readOnly
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 col-span-1 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Order Qty <span className="text-red-500">*</span></Label>
+                        <Input
+                          type="number"
+                          name={`qty-${Math.random().toString(36).substring(7)}`}
+                          value={product.orderQty}
+                          readOnly={isItemsLockedForOrder}
+                          disabled={isItemsLockedForOrder}
+                          onChange={(e) => updateProduct(product.id, "orderQty", e.target.value)}
+                          placeholder="0"
+                          autoComplete="new-password"
+                          className={`h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400 ${isItemsLockedForOrder ? "bg-muted cursor-not-allowed" : "bg-background"}`}
+                        />
+                      </div>
+
+                      {/* Rate field for both types, but auto-filled for Pre-Approval */}
+                      <div className="space-y-1.5 col-span-2 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Rate {orderCategory !== "Stock Transfer" && <span className="text-red-500">*</span>} {orderCategory === "Stock Transfer" && <span className="text-[10px] lowercase">(Optional)</span>}</Label>
+                        <Input
+                          type="number"
+                          name={`rate-${Math.random().toString(36).substring(7)}`}
+                          value={product.rate}
+                          onChange={(e) => updateProduct(product.id, "rate", e.target.value)}
+                          readOnly={effectiveItemsLocked}
+                          disabled={isItemsLockedForOrder}
+                          title={salesReturnLocked ? "Taken from the original invoice" : isItemsLockedForOrder ? "Rate is locked for this order type" : undefined}
+                          placeholder="0.00"
+                          autoComplete="new-password"
+                          className={`h-11 min-w-[120px] border-slate-200 focus:border-blue-400 focus:ring-blue-400 font-semibold text-blue-600 text-base px-3 ${effectiveItemsLocked ? "bg-muted cursor-not-allowed" : "bg-background"}`}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 col-span-2 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Taxable Amount</Label>
+                        <Input
+                          readOnly
+                          value={(() => {
+                            const rate = parseFloat(product.rate) || 0;
+                            const nos = parseFloat(product.nosPerMainUom) || 0;
+                            const qty = parseFloat(product.orderQty) || 0;
+                            const rateWoGst = parseFloat(((rate * nos) / 1.05).toFixed(2));
+                            return `₹${fmtAmount(rateWoGst * qty, 2)}`;
+                          })()}
+                          className="bg-background h-11 min-w-[120px] border-slate-200 font-semibold text-blue-600 text-base px-3"
+                        />
+                      </div>
+
+
+                    </div>
+
+                    <div className="flex-none mb-1 pt-6">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => removeProduct(product.id)}
+                        disabled={isItemsLockedForOrder || (salesReturnLocked && products.length <= 1)}
+                        className="text-destructive hover:text-destructive hover:bg-destructive/10 h-8 w-8 cursor-pointer"
+                        title={isItemsLockedForOrder ? "Line items are locked for this order type" : products.length > 1 ? "Remove this product" : "Reset / clear product details"}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex justify-end pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addProduct}
+                    disabled={isReadOnly || effectiveItemsLocked}
+                    className="gap-2 bg-white hover:bg-blue-50 text-blue-600 border-blue-200 shadow-sm"
+                    title={isReadOnly ? "View Only Access" : effectiveItemsLocked ? "Line items are locked for this order" : "Add Product"}
+                  >
+                    <Plus className="h-4 w-4" /> Add Product
+                  </Button>
+                </div>
+                <LedgerChargesEditor rows={chargeRows} onChange={setChargeRows} disabled={isReadOnly} />
+                {products.length > 0 && (
+                  <div className="flex items-center justify-between px-4 py-3 bg-blue-50 border border-blue-100 rounded-lg">
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Weight (KG)</p>
+                      <p className="text-sm font-bold text-blue-700">
+                        {fmtWeight(products.reduce((sum, p) => sum + (parseFloat(p.skuWeight) || 0) * (parseFloat(p.orderQty) || 0), 0), wd)}
+                      </p>
+                    </div>
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Qty</p>
+                      <p className="text-sm font-bold text-blue-700">
+                        {fmtNum(products.reduce((sum, p) => sum + (parseFloat(p.orderQty) || 0), 0), 3)}
+                      </p>
+                    </div>
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Taxable Amount (₹)</p>
+                      <p className="text-sm font-bold text-blue-700">
+                        {fmtAmount(taxableWithCharges, 2)}
+                      </p>
+                    </div>
+                  </div>
+                )}
+                {products.length > 0 && (
+                  <div className="border border-slate-200 rounded-xl bg-white overflow-hidden shadow-xs">
+                    <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">GST Breakdown (Indicative)</p>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-bold text-slate-500">GST Rate:</span>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="100"
+                          value={gstRatePercent}
+                          onChange={(e) => setGstRatePercent(e.target.value)}
+                          placeholder="5"
+                          className="w-14 h-5 px-1 text-[11px] font-mono font-bold text-blue-700 bg-white border border-slate-300 rounded text-right focus:outline-none focus:border-blue-500"
+                        />
+                        <span className="text-[10px] font-bold text-slate-600">%</span>
+                      </div>
+                    </div>
+                    <div className="p-4 max-w-sm ml-auto space-y-2 text-xs">
+                      {/* Same / Other State is auto-detected from the Depot and Customer masters */}
+                      <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide", gstSupplyType === null ? (gstWaitingFor ? "bg-slate-100 text-slate-600" : "bg-red-100 text-red-700") : gstSupplyType === "INTRA" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}>
+                            {gstSupplyType === null ? (gstWaitingFor ? `Select ${gstWaitingFor}` : "State unknown") : gstSupplyType === "INTRA" ? "Same State" : "Other State"}
+                          </span>
+                          <span className="font-medium text-slate-600">
+                            {billingState || "—"} <span className="text-slate-400">→</span> {shippingState || "—"}
+                          </span>
+                        </div>
+                        {(!billingState || !shippingState) && (
+                          <p className={cn("mt-1 text-[10px] font-medium", gstWaitingFor ? "text-slate-500" : "text-red-600")}>
+                            {gstWaitingFor ? `Select the ${gstWaitingFor} to detect Same / Other State.` : null}
+                            {!gstWaitingFor && <>
+                              {!billingState ? "Depot" : "Customer"} state is not set in Master (no state, State Master link or GSTIN), so GST cannot be calculated. Update it in Master to see the breakdown.</>}
+                          </p>
+                        )}
+                      </div>
+
+                      {gstSupplyType === null ? (
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-black uppercase text-slate-500">CGST / SGST / IGST (₹)</span>
+                          <span className="font-mono font-bold text-slate-400">—</span>
+                        </div>
+                      ) : gstSupplyType === "INTRA" ? (
+                        <>
+                          <div className="flex justify-between items-center">
+                            <span className="font-black uppercase text-slate-500 text-[10px]">CGST ({halfRate.toFixed(1)}%) (₹)</span>
+                            <span className="font-mono font-bold text-slate-700">{fmtAmount(orderCgst, 2)}</span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="font-black uppercase text-slate-500 text-[10px]">SGST ({halfRate.toFixed(1)}%) (₹)</span>
+                            <span className="font-mono font-bold text-slate-700">{fmtAmount(orderSgst, 2)}</span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex justify-between items-center">
+                          <span className="font-black uppercase text-slate-500 text-[10px]">IGST ({numericGstRate.toFixed(1)}%) (₹)</span>
+                          <span className="font-mono font-bold text-slate-700">{fmtAmount(orderIgst, 2)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between items-center">
+                        <span className="font-black uppercase text-slate-500 text-[10px]">Round Off (₹)</span>
+                        <span className="font-mono font-bold text-slate-500">
+                          {gstSupplyType === null ? "—" : `${orderRoundOff >= 0 ? "+" : "-"}${fmtAmount(Math.abs(orderRoundOff), 2)}`}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center border-t border-slate-200 pt-2 mt-1">
+                        <span className="font-black uppercase text-slate-800 text-[11px]">Total Order Value (₹)</span>
+                        <span className="font-mono font-black text-blue-700 text-sm">{gstSupplyType === null ? "—" : fmtAmount(orderRoundedTotal, 2)}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {allowedOrderThroughTypes.length > 0 && (
             <div className="space-y-2">
               <Label htmlFor="isBroker"> Is This Order Through</Label>
-              <Select value={orderThrough} disabled={salesReturnLocked} onValueChange={(value: OrderThroughType) => setOrderThrough(value)}>
+              <Select value={orderThrough} onValueChange={(value: OrderThroughType) => setOrderThrough(value)}>
                 <SelectTrigger id="isBroker">
                   <SelectValue placeholder="Select type" />
                 </SelectTrigger>
@@ -2415,7 +2687,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
 
           <div className="space-y-2">
             <Label htmlFor="transportType">Transport Type</Label>
-            <Select value={transportType} disabled={salesReturnLocked} onValueChange={setTransportType}>
+            <Select value={transportType} onValueChange={setTransportType}>
               <SelectTrigger id="transportType">
                 <SelectValue placeholder="Select transport" />
               </SelectTrigger>
@@ -2456,300 +2728,6 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
               className="min-h-25"
             />
           </div>
-
-          {/* Show Product List for both regular and pre-approval */}
-          {(orderType === "regular" || orderType === "pre-approval") && (
-            <div className="md:col-span-2 space-y-4 p-4 bg-muted/50 rounded-lg border">
-              <div className="flex justify-between items-center">
-                <Label className="text-lg font-semibold">Product List</Label>
-              </div>
-              <div className="space-y-4">
-                {products.map((product, idx) => (
-                  <div key={product.id} className="flex gap-4 items-end p-4 border rounded-lg bg-card shadow-sm relative pt-8">
-                    <div className="absolute top-2 left-4 text-[10px] font-bold text-blue-500/80 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 uppercase tracking-widest">
-                      Product {idx + 1}
-                    </div>
-                    <div className="grid grid-cols-2 gap-4 flex-1 md:grid-cols-13">
-                      <div className={`space-y-1.5 col-span-2 md:col-span-5`}>
-                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Product Name</Label>
-                        {salesReturnLocked ? (
-                          <Input
-                            value={product.productName}
-                            readOnly
-                            disabled
-                            title="Taken from the original invoice"
-                            className="h-10 bg-muted"
-                          />
-                        ) : (
-                        <AsyncCombobox
-                          placeholder={isLoadingSkus ? "Loading..." : "Select product"}
-                          searchPlaceholder="Search products..."
-                          value={product.productName}
-                          onValueChange={(val) => handleProductSelect(product.id, val)}
-                          onSelectOption={(opt: any) => {
-                            if (!opt) {
-                              handleProductSelect(product.id, "")
-                              return
-                            }
-                            if (opt.original) {
-                              if (opt.original.sku_name) skuRegistryRef.current[opt.original.sku_name] = opt.original
-                              setSkus(prev => {
-                                const exists = prev.find(s => s.sku_id === opt.original.sku_id);
-                                return exists ? prev : [...prev, opt.original];
-                              });
-                              handleProductSelect(product.id, opt.original.sku_name, opt.original)
-                            }
-                          }}
-                          fetchOptions={async (search: string, page: number) => {
-                            // Fuzzy search needs the whole list, so filter the SKUs we already
-                            // hold locally and page through them; fall back to the server only
-                            // if that list hasn't loaded.
-                            let list: any[] = skus.length > 0
-                              ? skus.filter((s: any) => isActiveSku(s) && fuzzyMatch(search, s.sku_name || ""))
-                              : ((await skuApi.getAll({ all: "true" })).data.skuDetails || [])
-                                .filter((s: any) => isActiveSku(s) && fuzzyMatch(search, s.sku_name || ""));
-
-                            // Local filter for pre-approval types if needed
-                            if (orderType === "pre-approval" && preApprovalProducts.length > 0) {
-                              list = list.filter((s: any) => {
-                                const skuNameLower = s.sku_name.toLowerCase();
-                                return (Array.isArray(preApprovalProducts) ? preApprovalProducts : []).some(pap => {
-                                  const oilType = pap.oilType.toLowerCase();
-                                  if (oilType.includes("palm")) return skuNameLower.includes("palm") || skuNameLower.includes("p.o.");
-                                  if (oilType.includes("rice")) return skuNameLower.includes("rice") || skuNameLower.includes("r.o.") || skuNameLower.includes("rbo");
-                                  if (oilType.includes("soya")) return skuNameLower.includes("soya") || skuNameLower.includes("s.o.") || skuNameLower.includes("sbo");
-                                  return false;
-                                });
-                              });
-                            }
-
-                            const pageSize = 20;
-                            const slice = list.slice((page - 1) * pageSize, page * pageSize);
-
-                            return {
-                              options: slice.map((sku: any) => ({
-                                value: sku.sku_name,
-                                label: sku.sku_name,
-                                original: sku
-                              })),
-                              hasMore: page * pageSize < list.length
-                            };
-                          }}
-                          className="h-10"
-                        />
-                        )}
-                      </div>
-
-                      <div className="space-y-1.5 col-span-1 md:col-span-2">
-                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">UOM</Label>
-                        <Input
-                          value={product.uom}
-                          onChange={(e) => updateProduct(product.id, "uom", e.target.value)}
-                          placeholder="UOM"
-                          className="h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400 bg-muted"
-                          readOnly
-                        />
-                      </div>
-
-                      <div className="space-y-1.5 col-span-1 md:col-span-2">
-                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Order Qty <span className="text-red-500">*</span></Label>
-                        <Input
-                          type="number"
-                          name={`qty-${Math.random().toString(36).substring(7)}`}
-                          value={product.orderQty}
-                          max={salesReturnLocked ? returnLines.find((l) => l.sku_id === product.skuId)?.returnable_qty : undefined}
-                          onChange={(e) => {
-                            let val = e.target.value
-                            if (salesReturnLocked) {
-                              const max = returnLines.find((l) => l.sku_id === product.skuId)?.returnable_qty
-                              if (max !== undefined && parseFloat(val) > max) {
-                                val = String(max)
-                                toast({ title: "Return Quantity Too High", description: `Only ${max} is returnable on this invoice.`, variant: "destructive" })
-                              }
-                            }
-                            updateProduct(product.id, "orderQty", val)
-                          }}
-                          placeholder="0"
-                          autoComplete="new-password"
-                          className="bg-background h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400"
-                        />
-                      </div>
-
-                      {/* Rate field for both types, but auto-filled for Pre-Approval */}
-                      <div className="space-y-1.5 col-span-2 md:col-span-2">
-                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Rate {orderCategory !== "Stock Transfer" && <span className="text-red-500">*</span>} {orderCategory === "Stock Transfer" && <span className="text-[10px] lowercase">(Optional)</span>}</Label>
-                        <Input
-                          type="number"
-                          name={`rate-${Math.random().toString(36).substring(7)}`}
-                          value={product.rate}
-                          onChange={(e) => updateProduct(product.id, "rate", e.target.value)}
-                          readOnly={salesReturnLocked}
-                          title={salesReturnLocked ? "Taken from the original invoice" : undefined}
-                          placeholder="0.00"
-                          autoComplete="new-password"
-                          className={`h-11 min-w-[120px] border-slate-200 focus:border-blue-400 focus:ring-blue-400 font-semibold text-blue-600 text-base px-3 ${salesReturnLocked ? "bg-muted cursor-not-allowed" : "bg-background"}`}
-                        />
-                        {product.skuId && depoName && soDate && (() => {
-                          const rp = refPrices[String(product.skuId)]
-                          const fmtP = (v: any) => (v === null || v === undefined ? "—" : `₹${fmtAmount(Number(v), 2)}`)
-                          // Transport Type decides which Price Level column is shown: FOR -> FOR rate, EX-Depot -> Ex rate
-                          const isFor = transportType !== "others"
-                          return rp ? (
-                            <p className="text-[11px] font-medium text-slate-600" title={`Price Level effective ${rp.effective_date}`}>
-                              Price Level {isFor ? "FOR" : "Ex"}: <span className={isFor ? "text-emerald-700" : "text-blue-700"}>{fmtP(isFor ? rp.for_price : rp.ex_price)}</span>
-                            </p>
-                          ) : (
-                            <p className="text-[11px] text-slate-400">No Price Level rate for this date &amp; depot</p>
-                          )
-                        })()}
-                      </div>
-
-                      <div className="space-y-1.5 col-span-2 md:col-span-2">
-                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Taxable Amount</Label>
-                        <Input
-                          readOnly
-                          value={(() => {
-                            const rate = parseFloat(product.rate) || 0;
-                            const nos = parseFloat(product.nosPerMainUom) || 0;
-                            const qty = parseFloat(product.orderQty) || 0;
-                            const rateWoGst = parseFloat(((rate * nos) / 1.05).toFixed(2));
-                            return `₹${fmtAmount(rateWoGst * qty, 2)}`;
-                          })()}
-                          className="bg-background h-11 min-w-[120px] border-slate-200 font-semibold text-blue-600 text-base px-3"
-                        />
-                      </div>
-
-
-                    </div>
-
-                    <div className="flex-none mb-1 pt-6">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => removeProduct(product.id)}
-                        disabled={salesReturnLocked && products.length <= 1}
-                        className="text-destructive hover:text-destructive hover:bg-destructive/10 h-8 w-8 cursor-pointer"
-                        title={products.length > 1 ? "Remove this product" : "Reset / clear product details"}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-                <div className="flex justify-end pt-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={addProduct}
-                    disabled={isReadOnly || salesReturnLocked}
-                    className="gap-2 bg-white hover:bg-blue-50 text-blue-600 border-blue-200 shadow-sm"
-                    title={isReadOnly ? "View Only Access" : salesReturnLocked ? "Not available for a return against an invoice" : "Add Product"}
-                  >
-                    <Plus className="h-4 w-4" /> Add Product
-                  </Button>
-                </div>
-                <LedgerChargesEditor rows={chargeRows} onChange={setChargeRows} disabled={isReadOnly} />
-                {products.length > 0 && (
-                  <div className="flex items-center justify-between px-4 py-3 bg-blue-50 border border-blue-100 rounded-lg">
-                    <div className="space-y-0.5">
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Weight (KG)</p>
-                      <p className="text-sm font-bold text-blue-700">
-                        {fmtWeight(products.reduce((sum, p) => sum + (parseFloat(p.skuWeight) || 0) * (parseFloat(p.orderQty) || 0), 0), wd)}
-                      </p>
-                    </div>
-                    <div className="space-y-0.5">
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Qty</p>
-                      <p className="text-sm font-bold text-blue-700">
-                        {fmtNum(products.reduce((sum, p) => sum + (parseFloat(p.orderQty) || 0), 0), 3)}
-                      </p>
-                    </div>
-                    <div className="space-y-0.5">
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Taxable Amount (₹)</p>
-                      <p className="text-sm font-bold text-blue-700">
-                        {fmtAmount(taxableWithCharges, 2)}
-                      </p>
-                    </div>
-                  </div>
-                )}
-                {products.length > 0 && (
-                  <div className="border border-slate-200 rounded-xl bg-white overflow-hidden shadow-xs">
-                    <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                      <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">GST Breakdown (Indicative)</p>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] font-bold text-slate-500">GST Rate:</span>
-                        <input
-                          type="number"
-                          step="0.1"
-                          min="0"
-                          max="100"
-                          value={gstRatePercent}
-                          onChange={(e) => setGstRatePercent(e.target.value)}
-                          placeholder="5"
-                          className="w-14 h-5 px-1 text-[11px] font-mono font-bold text-blue-700 bg-white border border-slate-300 rounded text-right focus:outline-none focus:border-blue-500"
-                        />
-                        <span className="text-[10px] font-bold text-slate-600">%</span>
-                      </div>
-                    </div>
-                    <div className="p-4 max-w-sm ml-auto space-y-2 text-xs">
-                      {/* Same / Other State is auto-detected from the Depot and Customer masters */}
-                      <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide", gstSupplyType === null ? (gstWaitingFor ? "bg-slate-100 text-slate-600" : "bg-red-100 text-red-700") : gstSupplyType === "INTRA" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}>
-                            {gstSupplyType === null ? (gstWaitingFor ? `Select ${gstWaitingFor}` : "State unknown") : gstSupplyType === "INTRA" ? "Same State" : "Other State"}
-                          </span>
-                          <span className="font-medium text-slate-600">
-                            {billingState || "—"} <span className="text-slate-400">→</span> {shippingState || "—"}
-                          </span>
-                        </div>
-                        {(!billingState || !shippingState) && (
-                          <p className={cn("mt-1 text-[10px] font-medium", gstWaitingFor ? "text-slate-500" : "text-red-600")}>
-                            {gstWaitingFor ? `Select the ${gstWaitingFor} to detect Same / Other State.` : null}
-                            {!gstWaitingFor && <>
-                              {!billingState ? "Depot" : "Customer"} state is not set in Master (no state, State Master link or GSTIN), so GST cannot be calculated. Update it in Master to see the breakdown.</>}
-                          </p>
-                        )}
-                      </div>
-
-                      {gstSupplyType === null ? (
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-black uppercase text-slate-500">CGST / SGST / IGST (₹)</span>
-                          <span className="font-mono font-bold text-slate-400">—</span>
-                        </div>
-                      ) : gstSupplyType === "INTRA" ? (
-                        <>
-                          <div className="flex justify-between items-center">
-                            <span className="font-black uppercase text-slate-500 text-[10px]">CGST ({halfRate.toFixed(1)}%) (₹)</span>
-                            <span className="font-mono font-bold text-slate-700">{fmtAmount(orderCgst, 2)}</span>
-                          </div>
-                          <div className="flex justify-between items-center">
-                            <span className="font-black uppercase text-slate-500 text-[10px]">SGST ({halfRate.toFixed(1)}%) (₹)</span>
-                            <span className="font-mono font-bold text-slate-700">{fmtAmount(orderSgst, 2)}</span>
-                          </div>
-                        </>
-                      ) : (
-                        <div className="flex justify-between items-center">
-                          <span className="font-black uppercase text-slate-500 text-[10px]">IGST ({numericGstRate.toFixed(1)}%) (₹)</span>
-                          <span className="font-mono font-bold text-slate-700">{fmtAmount(orderIgst, 2)}</span>
-                        </div>
-                      )}
-                      <div className="flex justify-between items-center">
-                        <span className="font-black uppercase text-slate-500 text-[10px]">Round Off (₹)</span>
-                        <span className="font-mono font-bold text-slate-500">
-                          {gstSupplyType === null ? "—" : `${orderRoundOff >= 0 ? "+" : "-"}${fmtAmount(Math.abs(orderRoundOff), 2)}`}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center border-t border-slate-200 pt-2 mt-1">
-                        <span className="font-black uppercase text-slate-800 text-[11px]">Total Order Value (₹)</span>
-                        <span className="font-mono font-black text-blue-700 text-sm">{gstSupplyType === null ? "—" : fmtAmount(orderRoundedTotal, 2)}</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
         </div>
 
         <div className="flex flex-wrap justify-end gap-3">
