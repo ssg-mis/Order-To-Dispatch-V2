@@ -97,6 +97,7 @@ async function compressImageForUpload(file: File): Promise<File> {
 }
 
 const PAGE_COLUMNS = [
+  { id: "dispatchNumber", label: "Dispatch No." },
   { id: "partySoDate", label: "DO Date" },
   { id: "actualDispatchDate", label: "Actual Dispatch Date" },
   { id: "orderNo", label: "DO Numbers" },
@@ -585,6 +586,7 @@ export default function SecurityApprovalPage() {
         customerName: formatLabel(uniqueCustomers),
         processId: formatLabel(uniqueProcessIds),
         vehicleNo: group.truckNo !== 'NOTRUCK' ? group.truckNo : "—",
+        dispatchNumber: Array.from(new Set(group._allProducts.map((p: any) => p.dispatch_number).filter(Boolean))).join(", ") || "—",
         orderPunchRemarks: group._allProducts[0]?.order_punch_remarks || "—",
         uploadSo: group._allProducts[0]?.upload_so || group._allProducts[0]?.uploadSo || null,
         isDisabled: group._allProducts.some((p: any) => p.actual_1 == null),
@@ -685,6 +687,7 @@ export default function SecurityApprovalPage() {
 
   const tableCols = useMemo<StageColDef<any>[]>(() => {
     const coreAcc: Record<string, StageColDef<any>> = {
+      dispatchNumber: { id: "dispatchNumber", label: "Dispatch No.", accessor: g => g.dispatchNumber || "—" },
       partySoDate: { id: "partySoDate", label: "DO Date", type: "date", accessor: g => g._allProducts[0]?.party_so_date || g._allProducts[0]?.partySoDate },
       actualDispatchDate: { id: "actualDispatchDate", label: "Actual Dispatch Date", type: "date", accessor: g => (g.actualDate && g.actualDate !== "NoDate" ? g.actualDate : "") },
       orderNo: { id: "orderNo", label: "DO Numbers", accessor: g => joinDo(g, "doNumber") || g.doNumber },
@@ -726,7 +729,7 @@ export default function SecurityApprovalPage() {
     if (customerFilter !== "ALL" && !(g.customerNames as Set<string>).has(customerFilter)) return false
     const q = quickSearch.trim().toLowerCase()
     if (q) {
-      const hay = [joinDo(g, "doNumber"), g.doNumber, joinDo(g, "processId"), Array.from(g.customerNames as Set<string>).join(" "), g.vehicleNo, joinDo(g, "orderPunchRemarks")]
+      const hay = [g.dispatchNumber, joinDo(g, "doNumber"), g.doNumber, joinDo(g, "processId"), Array.from(g.customerNames as Set<string>).join(" "), g.vehicleNo, joinDo(g, "orderPunchRemarks")]
         .join(" ")
         .toLowerCase()
       if (!hay.includes(q)) return false
@@ -754,6 +757,15 @@ export default function SecurityApprovalPage() {
 
   const renderCoreCell = (group: any, colId: ColId) => {
     switch (colId) {
+      case "dispatchNumber":
+        return (
+          <TableCell key={colId} className="p-4 text-left text-xs font-mono">
+            <span className="font-bold text-slate-800">{group.dispatchNumber || "—"}</span>
+            {group.actualDispatchDate && group.actualDispatchDate !== "—" && (
+              <span className="block text-[10px] text-slate-500">{group.actualDispatchDate} / {group.vehicleNo}</span>
+            )}
+          </TableCell>
+        )
       case "partySoDate":
         return <TableCell key={colId} className="p-4 text-right text-xs text-slate-600 font-mono tabular-nums min-w-[115px]">{group.partySoDate}</TableCell>
       case "actualDispatchDate": {

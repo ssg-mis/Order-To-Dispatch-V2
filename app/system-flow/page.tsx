@@ -43,8 +43,8 @@ const stages = [
     icon: Send, color: "#0891b2", bg: "#ecfeff", border: "#a5f3fc",
   },
   {
-    no: "05", title: "Vehicle Details", actor: "Transport Team",
-    action: "Attach vehicle number, driver, transport company, and contact.",
+    no: "05", title: "Plan Vehicle", actor: "Transport Team",
+    action: "Assign vehicle, driver, transporter, planned bhada rate & planned advances.",
     icon: Truck, color: "#7c3aed", bg: "#f5f3ff", border: "#ddd6fe",
   },
   {
