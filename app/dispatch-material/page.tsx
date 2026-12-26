@@ -972,6 +972,80 @@ export default function DispatchMaterialPage() {
     }
   };
 
+  const handleRevertToApproval = async () => {
+    if (!revertRemarks.trim()) {
+      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" });
+      return;
+    }
+
+    setIsProcessing(true);
+    try {
+      const itemsToRevert = allProductsFromSelectedGroups.filter((p: any) => dialogSelectedProducts.includes(p._rowKey));
+
+      if (itemsToRevert.length === 0) {
+        toast({ title: "Error", description: "No products selected to revert", variant: "destructive" });
+        setIsProcessing(false);
+        return;
+      }
+
+      const successfulReverts: any[] = [];
+      const failedReverts: any[] = [];
+
+      for (const item of itemsToRevert) {
+        const orderItemId = item.id;
+        if (!orderItemId) continue;
+
+        try {
+          const res = await dispatchPlanningApi.revertToApproval(orderItemId, user?.id || null, revertRemarks.trim());
+          if (res.success) {
+            successfulReverts.push(orderItemId);
+          } else {
+            failedReverts.push({ orderItemId, message: extractErrorMessage(res, "Failed to revert item") });
+          }
+        } catch (err: any) {
+          failedReverts.push({ orderItemId, message: extractErrorMessage(err, "Failed to revert item") });
+        }
+      }
+
+      if (successfulReverts.length > 0) {
+        toast({
+          title: "Revert Successful",
+          description: `${successfulReverts.length} item(s) reverted to Approval of Order.`,
+        });
+
+        setIsDialogOpen(false);
+        setSelectedItems([]);
+        setDialogSelectedProducts([]);
+        setDispatchDetails({});
+        setRevertRemarks("");
+
+        await refetchPending();
+        queryClient.invalidateQueries({ queryKey: ["dispatch-history"] });
+      }
+
+      if (failedReverts.length > 0) {
+        const messages = Array.from(new Set(failedReverts.map((f) => f.message).filter(Boolean)));
+        toast({
+          title: successfulReverts.length > 0 ? "Partial Revert Failure" : "Revert Failed",
+          description: messages[0] || `Failed to revert ${failedReverts.length} item(s).`,
+          variant: "destructive",
+        });
+        if (successfulReverts.length === 0) {
+          await refetchPending();
+          queryClient.invalidateQueries({ queryKey: ["dispatch-history"] });
+        }
+      }
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: extractErrorMessage(error, "An unexpected error occurred during revert"),
+        variant: "destructive",
+      });
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
   const handleCancel = async () => {
     if (!revertRemarks.trim()) {
       toast({ title: "Validation Error", description: "Cancellation remarks are required", variant: "destructive" });
@@ -2271,6 +2345,11 @@ export default function DispatchMaterialPage() {
                       disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
                     }]
                   : []),
+                {
+                  label: isProcessing ? "Processing..." : `Revert to Approval of Order (${dialogSelectedProducts.length})`,
+                  onClick: handleRevertToApproval,
+                  disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
+                },
                 {
                   label: isProcessing ? "Processing..." : `Revert to Pre-Approval (${dialogSelectedProducts.length})`,
                   onClick: handleRevert,

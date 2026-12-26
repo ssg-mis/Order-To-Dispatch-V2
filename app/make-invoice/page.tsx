@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo, useCallback } from "react"
 import { CardContent } from "@/components/ui/card"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
 import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
-import { StageListHeader, StageToolbar, StageSegmented, StageFilterSelect, StageColumnsMenu, StageDivider, StageActiveChips, StageHeadCell, StageTotalsRow, StageActionBar, StagePagination, StageActionFooter } from "@/components/stage-list"
+import { StageListHeader, StageToolbar, StageSegmented, StageFilterSelect, StageColumnsMenu, StageDivider, StageActiveChips, StageHeadCell, StageTotalsRow, StageActionBar, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
 import { matchesSearch } from "@/lib/search-utils"
 import { useRouter } from "next/navigation"
 import { Card } from "@/components/ui/card"
@@ -137,6 +137,7 @@ export default function MakeInvoicePage() {
     manualSaudaNo: ""
   })
   const [isProcessing, setIsProcessing] = useState(false)
+  const [revertRemarks, setRevertRemarks] = useState("")
   const formatDate = (dateStr: string) => {
     if (!dateStr) return "—";
     try {
@@ -1044,6 +1045,42 @@ export default function MakeInvoicePage() {
         description: extractErrorMessage(error, "An unexpected error occurred during submission."),
         variant: "destructive",
       })
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
+  const handleRevert = async () => {
+    if (!revertRemarks.trim()) {
+      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
+      return
+    }
+    const itemsToRevert = selectedGroups.flatMap(g =>
+      g._allProducts.filter((p: any) => selectedProducts.includes(p._rowKey))
+    )
+    const invoiceIds = Array.from(new Set(itemsToRevert.map((p: any) => Number(p.id)).filter((id: number) => Number.isFinite(id) && id > 0)))
+    if (invoiceIds.length === 0) {
+      toast({ title: "Error", description: "Please select at least one item to revert", variant: "destructive" })
+      return
+    }
+    setIsProcessing(true)
+    try {
+      const res = await makeInvoiceApi.revert(invoiceIds, revertRemarks.trim())
+      if (res.success) {
+        const fallbackTarget = itemsToRevert.some((p: any) => String(p.depo_name || p.depoName || p.dispatch_from || "").trim().toUpperCase() === "BANARI")
+          ? "Security Guard Approval"
+          : "Actual Dispatch"
+        toast({ title: "Reverted", description: res.message || `${invoiceIds.length} item(s) reverted to ${fallbackTarget}.` })
+        setIsDialogOpen(false)
+        setSelectedItems([])
+        setRevertRemarks("")
+        await refetchPending()
+        queryClient.invalidateQueries({ queryKey: ["make-invoice-history"] })
+      } else {
+        toast({ title: "Revert Failed", description: extractErrorMessage(res, "Failed to revert items"), variant: "destructive" })
+      }
+    } catch (err: any) {
+      toast({ title: "Revert Failed", description: extractErrorMessage(err, "Failed to revert items"), variant: "destructive" })
     } finally {
       setIsProcessing(false)
     }
@@ -2203,25 +2240,44 @@ export default function MakeInvoicePage() {
             )}
 
             <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 -mx-3 sm:-mx-6 -mb-3 sm:-mb-6 px-3 sm:px-6 py-4 sm:flex-col sm:justify-start">
-              <StageActionFooter
-                // Cancel stays inert while a submit is running (it used to be a disabled button).
-                onCancel={() => setIsDialogOpen(false)}
-                cancelDisabled={isProcessing}
-                actions={[
-                  {
-                    variant: "outline",
-                    label: <><Printer className="h-4 w-4" />Print Data</>,
-                    title: "Print Invoice Data Sheet",
-                    onClick: handlePrint,
-                  },
-                  {
-                    label: isProcessing ? "Processing..." : "Generate Invoice",
-                    onClick: handleSubmit,
-                    disabled: isProcessing || !invoiceData.invoiceNo || isReadOnly,
-                    title: isReadOnly ? "View Only Access" : "Generate Invoice",
-                  },
-                ]}
-              />
+              {(() => {
+                const allProds = selectedGroups.flatMap((g: any) => g._allProducts || [])
+                const chosen = allProds.filter((p: any) => selectedProducts.includes(p._rowKey))
+                const checkList = chosen.length > 0 ? chosen : allProds
+                const revertTarget = checkList.some((p: any) => String(p.depo_name || p.depoName || p.dispatch_from || "").trim().toUpperCase() === "BANARI")
+                  ? "Security Guard Approval"
+                  : "Actual Dispatch"
+                return (
+                  <StageDecisionFooter
+                    remarks={revertRemarks}
+                    onRemarksChange={setRevertRemarks}
+                    remarksPlaceholder={`Enter reason for reverting to ${revertTarget}...`}
+                    disabled={isReadOnly || isProcessing}
+                    revertActions={[
+                      {
+                        label: isProcessing ? "Processing..." : `Revert to ${revertTarget} (${selectedProducts.length})`,
+                        onClick: handleRevert,
+                        disabled: isProcessing || isReadOnly || selectedProducts.length === 0 || !revertRemarks.trim(),
+                      },
+                    ]}
+                    extraActions={[
+                      {
+                        label: <><Printer className="h-4 w-4" />Print Data</>,
+                        title: "Print Invoice Data Sheet",
+                        onClick: handlePrint,
+                      },
+                    ]}
+                    onCancel={() => { setIsDialogOpen(false); setRevertRemarks("") }}
+                    cancelDisabled={isProcessing}
+                    approve={{
+                      label: isProcessing ? "Processing..." : "Generate Invoice",
+                      onClick: handleSubmit,
+                      disabled: isProcessing || !invoiceData.invoiceNo || isReadOnly,
+                      title: isReadOnly ? "View Only Access" : "Generate Invoice",
+                    }}
+                  />
+                )
+              })()}
             </DialogFooter>
           </div>
         </DialogContent>

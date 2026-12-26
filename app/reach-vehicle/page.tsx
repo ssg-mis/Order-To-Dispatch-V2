@@ -2,6 +2,7 @@
 
 import { matchesSearch } from "@/lib/search-utils"
 import { useEffect, useState, useMemo, useCallback } from "react"
+import { useRouter } from "next/navigation"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
 import { StageHistoryTab } from "@/components/workflow/stage-history-tab"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -12,6 +13,7 @@ import { useToast } from "@/hooks/use-toast"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -21,7 +23,8 @@ import { Input } from "@/components/ui/input"
 import { FileUploadField } from "@/components/file-upload-field"
 import { DateTime12hField } from "@/components/ui/datetime-12h-field"
 import { useObjectUrls } from "@/hooks/use-object-urls"
-import { MapPin, AlertTriangle, RefreshCcw, CheckCircle, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react"
+import { MapPin, AlertTriangle, RefreshCcw, CheckCircle, ChevronLeft, ChevronRight, ExternalLink, ShieldAlert } from "lucide-react"
+import { VehicleHoldFields, emptyHoldForm, serializeHoldPayload, type VehicleHoldFormData } from "@/components/workflow/vehicle-hold-fields"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { reachVehicleApi, vehicleMasterApi, transportMasterApi, driverMasterApi, orderApi, depotApi } from "@/lib/api-service"
 import { useAuth } from "@/hooks/use-auth"
@@ -34,7 +37,7 @@ import { useColumnOrder } from "@/hooks/use-column-order"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
 import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
-import { StageListHeader, StageToolbar, StageFilterSelect, StageDivider, StageColumnsMenu, StageActiveChips, StageActionBar, StagePagination, StageActionFooter } from "@/components/stage-list"
+import { StageListHeader, StageToolbar, StageFilterSelect, StageDivider, StageColumnsMenu, StageActiveChips, StageActionBar, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
 import { stageColumnChips } from "@/components/stage-list-extras"
 import { StageTableHeaderRows } from "@/components/stage-table-header-rows"
 import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
@@ -170,9 +173,10 @@ function PreviousStageDetails({ group }: { group: any }) {
   )
 }
 
-const FREIGHT_RATE_TYPES = ["PER TON", "PER LTR", "PER TIN", "PER KG", "FIXED"]
+const FREIGHT_RATE_TYPES = ["Fixed Bhada", "Bhada Rate"]
 
 export default function ReachVehiclePage() {
+  const router = useRouter()
   const { user, isReadOnly, isAdmin, isFeatureEnabled } = useAuth()
   const { toast } = useToast()
   const queryClient = useQueryClient()
@@ -199,6 +203,7 @@ export default function ReachVehiclePage() {
   const limit = 20
   const [selectedGroup, setSelectedGroup] = useState<any | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
+  const [revertRemarks, setRevertRemarks] = useState("")
   const [isDialogOpen, setIsDialogOpen] = useState(false)
 
   // Master Data
@@ -208,7 +213,8 @@ export default function ReachVehiclePage() {
   const [depots, setDepots] = useState<any[]>([])
 
   // Modal State
-  const [reachMode, setReachMode] = useState<'normal' | 'accident' | 'change_vehicle'>('normal')
+  const [reachMode, setReachMode] = useState<'normal' | 'accident' | 'change_vehicle' | 'gst_hold' | 'traffic_hold'>('normal')
+  const [holdForm, setHoldForm] = useState<VehicleHoldFormData>(emptyHoldForm())
   const [accidentPhotoFiles, setAccidentPhotoFiles] = useState<File[]>([])
   const [truckImageFile, setTruckImageFile] = useState<File | null>(null)
   const accidentPhotoPreviews = useObjectUrls(accidentPhotoFiles)
@@ -232,7 +238,9 @@ export default function ReachVehiclePage() {
     accidentDescription: "",
     accidentCause: "",
     accidentLoss: "",
+    reasonCategory: "",
     vehicleChangeReason: "",
+    isSameVehicle: true,
     vehicleId: "",
     transporterId: "",
     driverId: "",
@@ -243,6 +251,13 @@ export default function ReachVehiclePage() {
     advanceBhadaCash: "",
     routeDecision: "resume_delivery",
     returnDepotId: ""
+  })
+  const [returnDoPrompt, setReturnDoPrompt] = useState<{ open: boolean; invoiceNo: string; customerId: number | null; reachVehicleId: number | null; returnDepotId: number | null }>({
+    open: false,
+    invoiceNo: "",
+    customerId: null,
+    reachVehicleId: null,
+    returnDepotId: null,
   })
 
   useEffect(() => {
@@ -326,25 +341,62 @@ export default function ReachVehiclePage() {
     }
   }
 
+  const handleRevertToPrev = async () => {
+    if (!selectedGroup) return
+    if (!revertRemarks.trim()) {
+      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
+      return
+    }
+    const ids = (selectedGroup.reachVehicleIds || []).map(Number).filter((id: number) => Number.isFinite(id) && id > 0)
+    if (ids.length === 0) return
+    setIsProcessing(true)
+    try {
+      const response = await reachVehicleApi.revertToPrev(ids, revertRemarks.trim())
+      if (response.success) {
+        const target = response.data?.target || (String(selectedGroup?.rows?.[0]?.depot?.depotName || "").trim().toUpperCase() === "BANARI" ? "Gate Out" : "Make Final Invoice")
+        toast({ title: `Reverted to ${target}`, description: response.message || `Vehicle arrival reverted to ${target}.` })
+        setIsDialogOpen(false)
+        setSelectedGroup(null)
+        setRevertRemarks("")
+        await refetchPending()
+        queryClient.invalidateQueries({ queryKey: ["reach-vehicle-history"] })
+      } else {
+        throw new Error(response.message || "Revert failed")
+      }
+    } catch (error: any) {
+      toast({ title: "Revert Failed", description: error?.message || "Failed to revert.", variant: "destructive" })
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
   const handleSubmit = async () => {
     if (!selectedGroup) return
 
+    const isHoldFlow = reachMode === 'gst_hold' || reachMode === 'traffic_hold'
+    const isAccidentFlow = reachMode === 'accident' || (reachMode === 'change_vehicle' && formData.reasonCategory === 'Meet an accident')
     const missing: string[] = []
     if (reachMode === 'normal') {
       if (!formData.arrivalDate || !formData.arrivalTime) missing.push("Arrival Date & Time")
+    } else if (isHoldFlow) {
+      if (!holdForm.holdDate) missing.push("Hold Date")
     } else {
-      if (reachMode === 'accident') {
+      if (reachMode === 'change_vehicle') {
+        if (!formData.reasonCategory) missing.push("Reason")
+        if (formData.reasonCategory === 'Others' && !formData.vehicleChangeReason.trim()) {
+          missing.push("Specify Reason")
+        }
+      }
+      if (isAccidentFlow) {
         if (!formData.accidentDate || !formData.accidentTime) missing.push("Date & Time of Accident")
         if (!formData.accidentLocation.trim()) missing.push("Location of Accident")
         if (!formData.accidentDescription.trim()) missing.push("Accident Description")
         if (!formData.accidentCause.trim()) missing.push("Cause of Accident")
         if (!formData.accidentLoss.trim()) missing.push("Loss Occurred")
         if (accidentPhotoFiles.length === 0) missing.push("Accident Spot Photos")
-      } else if (!formData.vehicleChangeReason.trim()) {
-        missing.push("Reason for Change of Vehicle")
       }
-      if (!formData.vehicleId) missing.push("New Vehicle")
-      if (!formData.transporterId) missing.push("New Transporter")
+      if (!formData.vehicleId) missing.push("Vehicle")
+      if (!formData.transporterId) missing.push("Transporter")
       if (!formData.freightRateType) missing.push("Freight Rate Type")
       if (!formData.freightAmount) missing.push("Freight Amount")
       if (formData.routeDecision === 'return_to_factory' && !formData.returnDepotId) missing.push("Returning To (Depot)")
@@ -370,24 +422,37 @@ export default function ReachVehiclePage() {
       if (reachMode === 'normal') {
         payload.arrivalDate = formData.arrivalDate
         payload.arrivalTime = formData.arrivalTime
-      } else if (reachMode === 'accident') {
-        const uploadedPhotoUrls: string[] = []
-        for (const file of accidentPhotoFiles) {
-          const response = await orderApi.uploadFile(file)
-          if (response.success) uploadedPhotoUrls.push(response.data.url)
+      } else if (isHoldFlow) {
+        payload.hold = serializeHoldPayload(reachMode, holdForm)
+        payload.arrivalDate = holdForm.releaseDate || holdForm.holdDate || formData.arrivalDate
+        payload.arrivalTime = formData.arrivalTime
+      } else {
+        if (reachMode === 'change_vehicle') {
+          payload.reasonCategory = formData.reasonCategory
+          payload.vehicleChangeReason = formData.reasonCategory === 'Others'
+            ? formData.vehicleChangeReason.trim()
+            : formData.reasonCategory
+        } else {
+          payload.reasonCategory = 'Meet an accident'
         }
-        payload.accidentDate = formData.accidentDate
-        payload.accidentTime = formData.accidentTime
-        payload.accidentLocation = formData.accidentLocation
-        payload.accidentPhotos = uploadedPhotoUrls
-        payload.accidentDescription = formData.accidentDescription
-        payload.accidentCause = formData.accidentCause
-        payload.accidentLoss = formData.accidentLoss
-      } else if (reachMode === 'change_vehicle') {
-        payload.vehicleChangeReason = formData.vehicleChangeReason
+        if (isAccidentFlow) {
+          const uploadedPhotoUrls: string[] = []
+          for (const file of accidentPhotoFiles) {
+            const response = await orderApi.uploadFile(file)
+            if (response.success) uploadedPhotoUrls.push(response.data.url)
+          }
+          payload.accidentDate = formData.accidentDate
+          payload.accidentTime = formData.accidentTime
+          payload.accidentLocation = formData.accidentLocation
+          payload.accidentPhotos = uploadedPhotoUrls
+          payload.accidentDescription = formData.accidentDescription
+          payload.accidentCause = formData.accidentCause
+          payload.accidentLoss = formData.accidentLoss
+        }
       }
 
       if (reachMode === 'accident' || reachMode === 'change_vehicle') {
+        payload.isSameVehicle = isAccidentFlow && formData.routeDecision === 'return_to_factory' ? formData.isSameVehicle : false
         payload.vehicleId = formData.vehicleId || null
         payload.transporterId = formData.transporterId || null
         payload.driverId = formData.driverId || null
@@ -400,18 +465,32 @@ export default function ReachVehiclePage() {
         payload.returnDepotId = formData.routeDecision === 'return_to_factory' ? (formData.returnDepotId || null) : null
       }
 
-      // Submit sequentially for every line of the invoice
-      for (const id of selectedGroup.reachVehicleIds) {
-        await reachVehicleApi.submit(parseInt(id), payload)
+      // Submit sequentially for every line of the invoice (record hold incident once on the lead line)
+      let lastRes: any = null
+      for (let i = 0; i < selectedGroup.reachVehicleIds.length; i++) {
+        const id = selectedGroup.reachVehicleIds[i]
+        const linePayload = isHoldFlow && i > 0 ? { ...payload, hold: undefined } : payload
+        lastRes = await reachVehicleApi.submit(parseInt(id), linePayload)
       }
 
       toast({ title: "Success", description: "Reach Vehicle recorded successfully" })
+      const retInfo = lastRes?.data?.returnToFactory ? lastRes.data.suggestedSalesReturn : null
+      const fallbackInv = selectedGroup?.invoiceNo && selectedGroup.invoiceNo !== "—" ? selectedGroup.invoiceNo : ""
       setIsDialogOpen(false)
       setSelectedGroup(null)
       setAccidentPhotoFiles([])
       setTruckImageFile(null)
       await refetchPending()
       queryClient.invalidateQueries({ queryKey: ["reach-vehicle-history"] })
+      if (retInfo || payload.routeDecision === 'return_to_factory') {
+        setReturnDoPrompt({
+          open: true,
+          invoiceNo: retInfo?.refInvoiceNo || fallbackInv,
+          customerId: retInfo?.customerId ?? null,
+          reachVehicleId: retInfo?.reachVehicleId ?? null,
+          returnDepotId: retInfo?.returnDepotId ?? (formData.returnDepotId ? parseInt(formData.returnDepotId, 10) : null),
+        })
+      }
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" })
     } finally {
@@ -429,6 +508,7 @@ export default function ReachVehiclePage() {
   const openGroup = (group: any) => {
     setSelectedGroup(group)
     setTruckImageFile(null)
+    setHoldForm(emptyHoldForm())
     setReachMode('normal')
     setIsDialogOpen(true)
   }
@@ -690,7 +770,7 @@ export default function ReachVehiclePage() {
             </DialogHeader>
             <StageTimestampBar label="Reach Vehicle" />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1 bg-slate-100 rounded-lg mb-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 p-1 bg-slate-100 rounded-lg mb-6">
               <Button
                 variant={reachMode === 'normal' ? 'default' : 'ghost'}
                 className={reachMode === 'normal' ? 'bg-blue-600 hover:bg-blue-700' : ''}
@@ -712,11 +792,28 @@ export default function ReachVehiclePage() {
               >
                 <RefreshCcw className="h-4 w-4 mr-2" /> Change of Vehicle
               </Button>
+              <Button
+                variant={reachMode === 'gst_hold' ? 'default' : 'ghost'}
+                className={reachMode === 'gst_hold' ? 'bg-amber-600 hover:bg-amber-700' : ''}
+                onClick={() => setReachMode('gst_hold')}
+              >
+                <ShieldAlert className="h-4 w-4 mr-2" /> GST Hold (IX)
+              </Button>
+              <Button
+                variant={reachMode === 'traffic_hold' ? 'default' : 'ghost'}
+                className={reachMode === 'traffic_hold' ? 'bg-rose-700 hover:bg-rose-800' : ''}
+                onClick={() => setReachMode('traffic_hold')}
+              >
+                <ShieldAlert className="h-4 w-4 mr-2" /> Traffic Hold (X)
+              </Button>
             </div>
 
             {selectedGroup && <PreviousStageDetails group={selectedGroup} />}
 
             <div className="space-y-6">
+              {(reachMode === 'gst_hold' || reachMode === 'traffic_hold') && (
+                <VehicleHoldFields mode={reachMode} value={holdForm} onChange={setHoldForm} />
+              )}
               {reachMode === 'normal' && (
                 <div className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm">
                   <p className="text-[10px] font-black uppercase tracking-widest text-blue-700 mb-1">
@@ -754,7 +851,7 @@ export default function ReachVehiclePage() {
                 onFilesSelected={(files) => files[0] && setTruckImageFile(files[0])}
               />
 
-              {reachMode === 'accident' && (
+              {(reachMode === 'accident' || (reachMode === 'change_vehicle' && formData.reasonCategory === 'Meet an accident')) && (
                 <div className="space-y-4">
                   <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2 border-b pb-2">
                     <AlertTriangle className="h-4 w-4 text-destructive" />
@@ -804,28 +901,118 @@ export default function ReachVehiclePage() {
               )}
 
               {reachMode === 'change_vehicle' && (
-                <div className="space-y-2">
-                  <Label>Reason for Change of Vehicle <span className="text-red-500">*</span></Label>
-                  <Textarea value={formData.vehicleChangeReason} onChange={e => setFormData({ ...formData, vehicleChangeReason: e.target.value })} />
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <Label>Reason for Change of Vehicle <span className="text-red-500">*</span></Label>
+                    <Select
+                      value={formData.reasonCategory}
+                      onValueChange={v => setFormData({ ...formData, reasonCategory: v, ...(v !== 'Others' ? { vehicleChangeReason: v } : { vehicleChangeReason: '' }) })}
+                    >
+                      <SelectTrigger className="w-full"><SelectValue placeholder="Select reason" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="Meet an accident">1. Meet an accident</SelectItem>
+                        <SelectItem value="Breakdown of vehicle">2. Breakdown of vehicle</SelectItem>
+                        <SelectItem value="Others">3. Others (Specify)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {formData.reasonCategory === 'Others' && (
+                    <div className="space-y-2">
+                      <Label>Specify Reason <span className="text-red-500">*</span></Label>
+                      <Input
+                        value={formData.vehicleChangeReason}
+                        onChange={e => setFormData({ ...formData, vehicleChangeReason: e.target.value })}
+                        placeholder="Enter specific reason for vehicle change..."
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
-              {(reachMode === 'accident' || reachMode === 'change_vehicle') && (
+              {(reachMode === 'accident' || reachMode === 'change_vehicle') && (() => {
+                const isAccidentMode = reachMode === 'accident' || (reachMode === 'change_vehicle' && formData.reasonCategory === 'Meet an accident')
+                const mustBeTransporterOnly = formData.routeDecision === 'return_to_factory' && (!isAccidentMode || !formData.isSameVehicle)
+                const filteredVehicles = mustBeTransporterOnly
+                  ? vehicles.filter((v: any) => {
+                      const own = String(v.ownership_type ?? v.ownershipType ?? '').toLowerCase()
+                      return !['company', 'attached', 'party'].includes(own) && (v.transporter_id != null || v.transporterId != null)
+                    })
+                  : vehicles
+                return (
                 <div className="space-y-4 pt-6 border-t">
                   <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2 border-b pb-2">
                     <CheckCircle className="h-4 w-4 text-blue-600" />
-                    New Transit Details
+                    Transit &amp; Route Details
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label>New Vehicle <span className="text-red-500">*</span></Label>
-                      <Select value={formData.vehicleId} onValueChange={v => setFormData({ ...formData, vehicleId: v })}>
-                        <SelectTrigger className="w-full"><SelectValue placeholder="Select vehicle" /></SelectTrigger>
-                        <SelectContent>{vehicles.map(v => <SelectItem key={v.id} value={v.id.toString()}>{v.registration_no}</SelectItem>)}</SelectContent>
-                      </Select>
+                    <div className="sm:col-span-2 space-y-3 pb-2 border-b">
+                      <Label className="text-sm font-bold text-slate-800">Route Decision</Label>
+                      <RadioGroup value={formData.routeDecision} onValueChange={v => setFormData({ ...formData, routeDecision: v })} className="flex flex-col sm:flex-row gap-3 sm:gap-6">
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="resume_delivery" id="r1" />
+                          <Label htmlFor="r1" className="text-emerald-700 font-semibold cursor-pointer">Resume Delivery to Destination</Label>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="return_to_factory" id="r2" />
+                          <Label htmlFor="r2" className="text-rose-700 font-semibold cursor-pointer">Return Stock to Factory</Label>
+                        </div>
+                      </RadioGroup>
+                      {formData.routeDecision === 'return_to_factory' && isAccidentMode && (
+                        <div className="space-y-2 pt-2">
+                          <Label className="text-xs font-bold text-slate-700">Return Vehicle Option (Case VII)</Label>
+                          <RadioGroup
+                            value={formData.isSameVehicle ? 'same' : 'another'}
+                            onValueChange={v => {
+                              const same = v === 'same'
+                              const firstRow = selectedGroup?.rows?.[0]
+                              const origVId = firstRow?.dispatchVehicle?.id ?? firstRow?.dispatch?.vehicleId
+                              const origTId = firstRow?.dispatchTransporter?.id ?? firstRow?.dispatch?.transporterId
+                              const origDId = firstRow?.dispatchDriver?.id ?? firstRow?.dispatch?.driverId
+                              setFormData(f => ({
+                                ...f,
+                                isSameVehicle: same,
+                                vehicleId: same && origVId ? String(origVId) : (same ? f.vehicleId : ""),
+                                transporterId: same && origTId ? String(origTId) : (same ? f.transporterId : ""),
+                                driverId: same && origDId ? String(origDId) : (same ? f.driverId : ""),
+                              }))
+                            }}
+                            className="flex flex-col sm:flex-row gap-3 sm:gap-6"
+                          >
+                            <div className="flex items-center space-x-2">
+                              <RadioGroupItem value="same" id="rv-same" />
+                              <Label htmlFor="rv-same" className="cursor-pointer font-medium text-slate-700">Same Vehicle (Case VII Part 1)</Label>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                              <RadioGroupItem value="another" id="rv-another" />
+                              <Label htmlFor="rv-another" className="cursor-pointer font-medium text-slate-700">Another Transporter Vehicle (Case VII Part 2 / VIII)</Label>
+                            </div>
+                          </RadioGroup>
+                        </div>
+                      )}
+                      {formData.routeDecision === 'return_to_factory' && (
+                        <div className="space-y-2 pt-2">
+                          <Label>Returning To (Depot) <span className="text-red-500">*</span></Label>
+                          <Select value={formData.returnDepotId} onValueChange={v => setFormData({ ...formData, returnDepotId: v })}>
+                            <SelectTrigger className="w-full"><SelectValue placeholder="Select depot" /></SelectTrigger>
+                            <SelectContent>{depots.map(d => <SelectItem key={d.id} value={d.id.toString()}>{d.depot_name}</SelectItem>)}</SelectContent>
+                          </Select>
+                        </div>
+                      )}
                     </div>
                     <div className="space-y-2">
-                      <Label>New Transporter <span className="text-red-500">*</span></Label>
+                      <Label>
+                        {mustBeTransporterOnly ? "New Transporter Vehicle" : "Vehicle"} <span className="text-red-500">*</span>
+                      </Label>
+                      <Select value={formData.vehicleId} onValueChange={v => setFormData({ ...formData, vehicleId: v })}>
+                        <SelectTrigger className="w-full"><SelectValue placeholder="Select vehicle" /></SelectTrigger>
+                        <SelectContent>{filteredVehicles.map(v => <SelectItem key={v.id} value={v.id.toString()}>{v.registration_no}</SelectItem>)}</SelectContent>
+                      </Select>
+                      {mustBeTransporterOnly && (
+                        <p className="text-[11px] text-slate-500">Only Transporter vehicles can be selected (Company, Attached, and Party vehicles are excluded).</p>
+                      )}
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Transporter <span className="text-red-500">*</span></Label>
                       <Select value={formData.transporterId} onValueChange={v => setFormData({ ...formData, transporterId: v })}>
                         <SelectTrigger className="w-full"><SelectValue placeholder="Select transporter" /></SelectTrigger>
                         <SelectContent>{transporters.map(t => <SelectItem key={t.id} value={t.id.toString()}>{t.transporter_name}</SelectItem>)}</SelectContent>
@@ -861,47 +1048,71 @@ export default function ReachVehiclePage() {
                       <Label>Diesel Advance</Label>
                       <Input type="number" value={formData.advanceBhadaDieselAdvance} onChange={e => setFormData({ ...formData, advanceBhadaDieselAdvance: e.target.value })} />
                     </div>
-                    <div className="sm:col-span-2 space-y-3 pt-2 border-t">
-                      <Label className="text-sm font-bold text-slate-800">Route Decision</Label>
-                      <RadioGroup value={formData.routeDecision} onValueChange={v => setFormData({ ...formData, routeDecision: v })} className="flex flex-col sm:flex-row gap-3 sm:gap-6">
-                        <div className="flex items-center space-x-2">
-                          <RadioGroupItem value="resume_delivery" id="r1" />
-                          <Label htmlFor="r1" className="text-emerald-700 font-semibold cursor-pointer">Resume Delivery to Destination</Label>
-                        </div>
-                        <div className="flex items-center space-x-2">
-                          <RadioGroupItem value="return_to_factory" id="r2" />
-                          <Label htmlFor="r2" className="text-rose-700 font-semibold cursor-pointer">Return Stock to Factory</Label>
-                        </div>
-                      </RadioGroup>
-                      {formData.routeDecision === 'return_to_factory' && (
-                        <div className="space-y-2 pt-2">
-                          <Label>Returning To (Depot) <span className="text-red-500">*</span></Label>
-                          <Select value={formData.returnDepotId} onValueChange={v => setFormData({ ...formData, returnDepotId: v })}>
-                            <SelectTrigger className="w-full"><SelectValue placeholder="Select depot" /></SelectTrigger>
-                            <SelectContent>{depots.map(d => <SelectItem key={d.id} value={d.id.toString()}>{d.depot_name}</SelectItem>)}</SelectContent>
-                          </Select>
-                        </div>
-                      )}
-                    </div>
                   </div>
                 </div>
-              )}
+                )
+              })()}
             </div>
 
             <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 pt-4 sm:flex-col sm:justify-start">
-              <StageActionFooter
-                onCancel={() => { setIsDialogOpen(false); setSelectedGroup(null) }}
-                cancelDisabled={isProcessing}
-                actions={[
-                  {
-                    label: isProcessing ? "Processing..." : "Confirm & Save",
-                    onClick: handleSubmit,
-                    disabled: isProcessing || isReadOnly,
-                  },
-                ]}
-              />
+              {(() => {
+                const reachTarget = String(selectedGroup?.rows?.[0]?.depot?.depotName || "").trim().toUpperCase() === "BANARI"
+                  ? "Gate Out"
+                  : "Make Final Invoice"
+                return (
+                  <StageDecisionFooter
+                    remarks={revertRemarks}
+                    onRemarksChange={setRevertRemarks}
+                    remarksPlaceholder={`Enter reason for reverting to ${reachTarget}...`}
+                    disabled={isReadOnly || isProcessing}
+                    revertActions={[
+                      {
+                        label: isProcessing ? "Processing..." : `Revert to ${reachTarget}`,
+                        onClick: handleRevertToPrev,
+                        disabled: isProcessing || isReadOnly || !revertRemarks.trim(),
+                      },
+                    ]}
+                    onCancel={() => { setIsDialogOpen(false); setSelectedGroup(null); setRevertRemarks("") }}
+                    cancelDisabled={isProcessing}
+                    approve={{
+                      label: isProcessing ? "Processing..." : "Confirm & Save",
+                      onClick: handleSubmit,
+                      disabled: isProcessing || isReadOnly,
+                    }}
+                  />
+                )
+              })()}
             </DialogFooter>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={returnDoPrompt.open} onOpenChange={(open) => setReturnDoPrompt((p) => ({ ...p, open }))}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">Punch Sales Return DO</DialogTitle>
+            <DialogDescription className="text-sm text-slate-600 pt-1">
+              Stock Return to Factory has been recorded{returnDoPrompt.invoiceNo ? ` for Invoice ${returnDoPrompt.invoiceNo}` : ""}.
+              To continue the return flow through Dispatch Planning, Plan Vehicle, Stage 18 (Unload Returned Stock), Stage 19 (Issue Documents), and Stage 20 (Transport Bills), punch a <strong>Sales Return DO</strong> now.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:justify-end">
+            <Button variant="outline" onClick={() => setReturnDoPrompt((p) => ({ ...p, open: false }))}>Later</Button>
+            <Button
+              className="bg-blue-600 hover:bg-blue-700"
+              onClick={() => {
+                const qs = new URLSearchParams({ create: "1", orderCategory: "Sales Return" })
+                if (returnDoPrompt.invoiceNo) qs.set("refInvoiceNo", returnDoPrompt.invoiceNo)
+                if (returnDoPrompt.customerId != null) qs.set("customerId", String(returnDoPrompt.customerId))
+                if (returnDoPrompt.reachVehicleId != null) qs.set("reachVehicleId", String(returnDoPrompt.reachVehicleId))
+                if (returnDoPrompt.returnDepotId != null) qs.set("returnDepotId", String(returnDoPrompt.returnDepotId))
+                setReturnDoPrompt((p) => ({ ...p, open: false }))
+                router.push(`/order-punch?${qs.toString()}`)
+              }}
+            >
+              Punch Sales Return DO →
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </WorkflowStageShell>

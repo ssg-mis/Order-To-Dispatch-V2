@@ -64,7 +64,7 @@ import {
   StageDivider,
   StageActiveChips,
   StageSortIcon,
-  type StageTotalTone, StageActionBar, StagePagination, StageActionFooter } from "@/components/stage-list"
+  type StageTotalTone, StageActionBar, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
 import { fmtNum, fmtAmount, isAmountCol } from "@/lib/table-format"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
@@ -211,6 +211,7 @@ export default function PreApprovalPage() {
   const [productRates, setProductRates] = useState<{ [key: string]: { skuName: string; approvalQty: string; rate: string; remark: string; productName: string; rateOfMaterial: string; orderQty?: string; ratePerLtr?: string; ratePer15Kg?: string; convertedRate?: string; convSource?: string; rUsed?: string; tolerancePct?: string; rangeMin?: string; rangeMax?: string } }>({})
   const [selectedRows, setSelectedRows] = useState<string[]>([])
   const [isBulkDialogOpen, setIsBulkDialogOpen] = useState(false)
+  const [revertRemarks, setRevertRemarks] = useState("")
   const [selectedProductRows, setSelectedProductRows] = useState<string[]>([])
   const [qtyValidationErrors, setQtyValidationErrors] = useState<{ [key: string]: string }>({})
   const [rateValidationErrors, setRateValidationErrors] = useState<{ [key: string]: string }>({})
@@ -1936,6 +1937,53 @@ export default function PreApprovalPage() {
     });
   }, [selectedItems, dialogNewProducts]);
 
+  const handleRevertToOrderPunch = async () => {
+    if (!revertRemarks.trim()) {
+      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
+      return
+    }
+    const selectedProducts = allProductsFromSelectedOrders.filter((p: any) => selectedProductRows.includes(p._rowKey))
+    const orderIds = Array.from(
+      new Set(
+        selectedProducts
+          .map((p: any) => Number(p.order_id ?? p._orderData?._products?.[0]?.order_id))
+          .filter((id: number) => Number.isFinite(id) && id > 0)
+      )
+    )
+    if (orderIds.length === 0) {
+      toast({ title: "Error", description: "No valid orders selected to revert", variant: "destructive" })
+      return
+    }
+    setIsApproving(true)
+    try {
+      let ok = 0
+      const errors: string[] = []
+      for (const orderId of orderIds) {
+        try {
+          const res = await preApprovalApi.revert(orderId, revertRemarks.trim())
+          if (res.success) ok++
+          else errors.push(extractErrorMessage(res, `Failed to revert order #${orderId}`))
+        } catch (err: any) {
+          errors.push(extractErrorMessage(err, `Failed to revert order #${orderId}`))
+        }
+      }
+      if (ok > 0) {
+        toast({ title: "Reverted to Order Punch", description: `${ok} order(s) sent back to Order Punch.` })
+        setIsBulkDialogOpen(false)
+        setSelectedRows([])
+        setSelectedProductRows([])
+        setRevertRemarks("")
+        await refetchPending()
+        queryClient.invalidateQueries({ queryKey: ["pre-approval-history"] })
+      }
+      if (errors.length > 0) {
+        toast({ title: ok > 0 ? "Partial Revert Failure" : "Revert Failed", description: errors[0], variant: "destructive" })
+      }
+    } finally {
+      setIsApproving(false)
+    }
+  }
+
   function buildPendingDisplayRow(rawOrder: any) {
     const CUSTOMER_MAP: Record<string, string> = {
       cust1: "Acme Corp",
@@ -2998,55 +3046,66 @@ export default function PreApprovalPage() {
                 </div>
 
                 <DialogFooter className="mt-0 w-full border-t bg-slate-50/80 px-4 sm:px-6 py-3 shrink-0 sm:flex-col sm:justify-start">
-                  <StageActionFooter
+                  <StageDecisionFooter
+                    remarks={revertRemarks}
+                    onRemarksChange={setRevertRemarks}
+                    remarksPlaceholder="Enter reason for reverting to Order Punch..."
+                    disabled={isReadOnly || isApproving}
+                    revertActions={[
+                      {
+                        label: isApproving ? "Processing..." : `Revert to Order Punch (${selectedProductRows.length})`,
+                        onClick: handleRevertToOrderPunch,
+                        disabled: isReadOnly || isApproving || selectedProductRows.length === 0 || !revertRemarks.trim(),
+                      },
+                    ]}
                     onCancel={() => {
                       setIsBulkDialogOpen(false)
                       setSelectedProductRows([])
                       setQtyValidationErrors({})
                       setRateValidationErrors({})
                       setQtyInfoNotices({})
+                      setRevertRemarks("")
                     }}
-                    actions={[
-                      {
-                        label: (
-                          <>
-                            {isApproving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                            {isApproving ? "Processing..." : `Submit ${selectedProductRows.length} Product(s)`}
-                          </>
-                        ),
-                        onClick: () => {
-                          // Filter to only selected products
-                          const selectedProducts = allProductsFromSelectedOrders.filter(p => selectedProductRows.includes(p._rowKey))
-                          const itemsToApprove = selectedProducts.map(prod => ({
-                            _product: prod,
-                            _rowKey: prod._rowKey,
-                            _displayDo: prod._originalOrderId,
-                            customerName: prod._orderData.customerName,
-                            orderType: prod._orderData.orderType
-                          }))
+                    cancelDisabled={isApproving}
+                    approve={{
+                      label: (
+                        <>
+                          {isApproving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                          {isApproving ? "Processing..." : `Submit ${selectedProductRows.length} Product(s)`}
+                        </>
+                      ),
+                      onClick: () => {
+                        // Filter to only selected products
+                        const selectedProducts = allProductsFromSelectedOrders.filter(p => selectedProductRows.includes(p._rowKey))
+                        const itemsToApprove = selectedProducts.map(prod => ({
+                          _product: prod,
+                          _rowKey: prod._rowKey,
+                          _displayDo: prod._originalOrderId,
+                          customerName: prod._orderData.customerName,
+                          orderType: prod._orderData.orderType
+                        }))
 
-                          // For Stock Transfer DOs: collect IDs of products in the same DO
-                          // that were NOT selected. These will be auto-closed by the backend
-                          // so they don't remain stuck in the pending list.
-                          const skipIds: number[] = allProductsFromSelectedOrders
-                            .filter(p =>
-                              !selectedProductRows.includes(p._rowKey) &&
-                              !p._isNew &&
-                              (p?.order_category || p?._orderData?.orderCategory || "").toUpperCase() === "STOCK TRANSFER"
-                            )
-                            .map(p => p.id)
-                            .filter(Boolean)
+                        // For Stock Transfer DOs: collect IDs of products in the same DO
+                        // that were NOT selected. These will be auto-closed by the backend
+                        // so they don't remain stuck in the pending list.
+                        const skipIds: number[] = allProductsFromSelectedOrders
+                          .filter(p =>
+                            !selectedProductRows.includes(p._rowKey) &&
+                            !p._isNew &&
+                            (p?.order_category || p?._orderData?.orderCategory || "").toUpperCase() === "STOCK TRANSFER"
+                          )
+                          .map(p => p.id)
+                          .filter(Boolean)
 
-                          handleApproveWithAdditions(itemsToApprove, skipIds)
-                        },
-                        disabled:
-                          isReadOnly ||
-                          isApproving ||
-                          selectedProductRows.length === 0 ||
-                          Object.keys(qtyValidationErrors).length > 0 ||
-                          Object.keys(rateValidationErrors).length > 0,
+                        handleApproveWithAdditions(itemsToApprove, skipIds)
                       },
-                    ]}
+                      disabled:
+                        isReadOnly ||
+                        isApproving ||
+                        selectedProductRows.length === 0 ||
+                        Object.keys(qtyValidationErrors).length > 0 ||
+                        Object.keys(rateValidationErrors).length > 0,
+                    }}
                   />
                 </DialogFooter>
               </DialogContent>

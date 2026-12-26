@@ -34,6 +34,8 @@ import { fmtNum, fmtDateTime, fmtAmount, isAmountCol } from "@/lib/table-format"
 import { fmtWeight } from "@/lib/weight-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
 import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
+import { VehicleHoldFields, emptyHoldForm, serializeHoldPayload, isCaseIxXEligibleForGateIn, type HoldType, type VehicleHoldFormData } from "@/components/workflow/vehicle-hold-fields"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -427,6 +429,13 @@ export default function GateInPage() {
   const [driverMasterList, setDriverMasterList] = useState<any[]>([])
   const [editableVehicle, setEditableVehicle] = useState("")
   const [editableDriver, setEditableDriver] = useState("")
+  // Cases IX & X at Gate In (only shown for Stock Transfers from non-Banari depot to Shri Shyam Oil Extractions Pvt Ltd Banari, or Sales Returns to Banari)
+  const [gateHoldType, setGateHoldType] = useState<"none" | HoldType>("none")
+  const [gateHoldForm, setGateHoldForm] = useState<VehicleHoldFormData>(emptyHoldForm())
+  const isHoldEligibleAtGateIn = useMemo(
+    () => selectedGroupRecords.some((r: any) => isCaseIxXEligibleForGateIn(r.order_category ?? r.orderCategory, r.depo_name, r.party_name)),
+    [selectedGroupRecords]
+  )
 
   useEffect(() => {
     vehicleMasterApi.getAll({ all: "true" }).then((res: any) => {
@@ -636,6 +645,8 @@ export default function GateInPage() {
     setGatepassPhoto("")
     setGatepassPhotoFileName("")
     setGatepassPhotoFile(null)
+    setGateHoldType("none")
+    setGateHoldForm(emptyHoldForm())
     setVehicleData(null)
     setIsDialogOpen(true)
 
@@ -837,9 +848,12 @@ const buildSlipParties = () => {
         }))
       }
 
-      const results = await Promise.allSettled(
+      const holdPayload = isHoldEligibleAtGateIn && gateHoldType !== "none"
+        ? serializeHoldPayload(gateHoldType, gateHoldForm)
+        : undefined
 
-        selectedGroupKeys.map(orderKey =>
+      const results = await Promise.allSettled(
+        selectedGroupKeys.map((orderKey, idx) =>
           gateInApi.submit({
             orderKey,
             username: user?.username || "system",
@@ -849,6 +863,7 @@ const buildSlipParties = () => {
             gatepassPhoto: uploadedGatepassPhoto,
             vehicleNumber: editableVehicle,
             driverName: editableDriver,
+            holdIncident: idx === 0 ? holdPayload : undefined,
           }).then(res => {
             if (!res.success) throw new Error(res.message)
             return orderKey
@@ -1549,6 +1564,37 @@ const buildSlipParties = () => {
                     Allowed file types: JPG, PNG, WEBP, HEIC (iPhone). Max file size: 15 MB per photo. Images are compressed and uploaded only when you confirm gate-in.
                   </p>
                 </div>
+
+                {isHoldEligibleAtGateIn && (
+                  <div className="space-y-4 rounded-2xl border border-amber-200 bg-amber-50/30 p-5">
+                    <div className="space-y-2">
+                      <Label className="text-xs font-black uppercase tracking-wider text-amber-900">
+                        Transit Hold Incident (Stock Return to Banari — Case IX / Case X)
+                      </Label>
+                      <RadioGroup
+                        value={gateHoldType}
+                        onValueChange={(v) => setGateHoldType(v as "none" | HoldType)}
+                        className="flex flex-wrap gap-4 pt-1"
+                      >
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="none" id="gi-hold-none" />
+                          <Label htmlFor="gi-hold-none" className="cursor-pointer text-xs font-semibold">No Hold (Normal Gate-In)</Label>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="gst_hold" id="gi-hold-gst" />
+                          <Label htmlFor="gi-hold-gst" className="cursor-pointer text-xs font-semibold text-amber-800">Case IX: Vehicle Hold by GST Officer</Label>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="traffic_hold" id="gi-hold-traffic" />
+                          <Label htmlFor="gi-hold-traffic" className="cursor-pointer text-xs font-semibold text-rose-800">Case X: Vehicle Hold by Traffic Police</Label>
+                        </div>
+                      </RadioGroup>
+                    </div>
+                    {gateHoldType !== "none" && (
+                      <VehicleHoldFields mode={gateHoldType} value={gateHoldForm} onChange={setGateHoldForm} />
+                    )}
+                  </div>
+                )}
 
               </div>
             )}

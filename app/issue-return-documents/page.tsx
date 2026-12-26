@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
 import { StageDataCard, type StageDataCol } from "@/components/stage-list-extra/stage-data-card"
 import { Button } from "@/components/ui/button"
-import { StageActionBar, StagePagination, StageActionFooter } from "@/components/stage-list"
+import { StageActionBar, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -126,6 +126,10 @@ const emptyForm = () => ({
   cnDate: today(),
   cnCopy: "",
   cnCopyName: "",
+  actualAdvanceCash: "",
+  actualAdvanceBank: "",
+  actualAdvanceDiesel: "",
+  reinstateDoQty: false,
   remarks: "",
 })
 
@@ -148,6 +152,7 @@ export default function IssueReturnDocumentsPage() {
   const [form, setForm] = useState(emptyForm())
   const [uploading, setUploading] = useState<Record<string, boolean>>({})
   const [isProcessing, setIsProcessing] = useState(false)
+  const [revertRemarks, setRevertRemarks] = useState("")
 
   const filters = {
     search: filterValues.search || undefined,
@@ -202,6 +207,11 @@ export default function IssueReturnDocumentsPage() {
       ...(keepDocs ? f : emptyForm()),
       invoiceNo: row.order.refInvoiceNo || "",
       qty: row.suggested?.qty ? String(row.suggested.qty) : "",
+      ...(!keepDocs ? {
+        actualAdvanceCash: row.planAdvances?.cash != null ? String(row.planAdvances.cash) : "0",
+        actualAdvanceBank: row.planAdvances?.bank != null ? String(row.planAdvances.bank) : "0",
+        actualAdvanceDiesel: row.planAdvances?.diesel != null ? String(row.planAdvances.diesel) : "0",
+      } : {}),
     }))
   }
   const openDialog = (group: any) => {
@@ -258,6 +268,10 @@ export default function IssueReturnDocumentsPage() {
         cnNo: form.cnNo,
         cnDate: form.cnDate,
         cnCopy: form.cnCopy || null,
+        actualAdvanceCash: form.actualAdvanceCash !== "" ? num(form.actualAdvanceCash) : 0,
+        actualAdvanceBank: form.actualAdvanceBank !== "" ? num(form.actualAdvanceBank) : 0,
+        actualAdvanceDiesel: form.actualAdvanceDiesel !== "" ? num(form.actualAdvanceDiesel) : 0,
+        reinstateDoQty: form.reinstateDoQty,
         remarks: form.remarks || null,
       })
       if (res.success) {
@@ -283,6 +297,34 @@ export default function IssueReturnDocumentsPage() {
         variant: "destructive",
       })
       queryClient.invalidateQueries({ queryKey: ["return-credit-notes-pending"] })
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
+  const handleRevert = async () => {
+    if (!selected?.gate?.id || isReadOnly) return
+    if (!revertRemarks.trim()) {
+      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
+      return
+    }
+    setIsProcessing(true)
+    try {
+      const res = await returnApi.revertCreditNote(selected.gate.id, revertRemarks.trim())
+      if (res.success) {
+        toast({ title: "Reverted to Unload Returned Stock", description: res.message || "Credit note task reverted to Stage 18." })
+        setIsDialogOpen(false)
+        setSelectedId(null)
+        setActiveOrderId(null)
+        setRevertRemarks("")
+        queryClient.invalidateQueries({ queryKey: ["return-credit-notes-pending"] })
+        queryClient.invalidateQueries({ queryKey: ["return-credit-notes-history"] })
+        queryClient.invalidateQueries({ queryKey: ["return-unloading-pending"] })
+      } else {
+        toast({ title: "Revert Failed", description: res.message || "Could not revert", variant: "destructive" })
+      }
+    } catch (e: any) {
+      toast({ title: "Revert Failed", description: e?.message || "Could not revert", variant: "destructive" })
     } finally {
       setIsProcessing(false)
     }
@@ -519,6 +561,46 @@ export default function IssueReturnDocumentsPage() {
                     </div>
                   </div>
 
+                  {/* Actual Return Advances for Stage 20 Case V + DO Remaining Qty Re-instatement (Decision A2) */}
+                  <div className="space-y-4 rounded-lg border border-blue-100 bg-blue-50/40 p-4">
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-widest text-blue-900">Return Trip Actual Advances (for Stage 20 Transport Bills · Case V)</h4>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        Planned advances come from Stage 5 Plan Vehicle (pre-filled below). Adjust if actual advances paid for the return trip differ.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Actual Advance Cash (₹)</Label>
+                        <Input type="number" min={0} className="h-9 bg-white" value={form.actualAdvanceCash} onChange={(e) => setForm((f) => ({ ...f, actualAdvanceCash: e.target.value }))} placeholder="0.00" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Actual Advance Bank (₹)</Label>
+                        <Input type="number" min={0} className="h-9 bg-white" value={form.actualAdvanceBank} onChange={(e) => setForm((f) => ({ ...f, actualAdvanceBank: e.target.value }))} placeholder="0.00" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Actual Diesel Advance (₹)</Label>
+                        <Input type="number" min={0} className="h-9 bg-white" value={form.actualAdvanceDiesel} onChange={(e) => setForm((f) => ({ ...f, actualAdvanceDiesel: e.target.value }))} placeholder="0.00" />
+                      </div>
+                    </div>
+
+                    <div className="flex items-start space-x-2.5 border-t border-blue-100 pt-3">
+                      <input
+                        id="reinstate-do-qty"
+                        type="checkbox"
+                        checked={form.reinstateDoQty}
+                        onChange={(e) => setForm((f) => ({ ...f, reinstateDoQty: e.target.checked }))}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      />
+                      <label htmlFor="reinstate-do-qty" className="text-xs leading-snug text-slate-700 cursor-pointer">
+                        <span className="font-bold text-slate-900">Re-instate DO remaining qty in Dispatch Planning?</span>
+                        <span className="block text-[11px] text-slate-500">
+                          When checked, adds {fmtNum(qty, 4)} back to the original invoice&apos;s DO remaining qty and reopens Stage 4 (Dispatch Planning).
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
                   <div className="border-t pt-4 text-sm">
                     <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Receivable After</p>
                     <p className={cn("font-semibold tabular-nums", overCap && "text-red-600")}>
@@ -530,10 +612,21 @@ export default function IssueReturnDocumentsPage() {
             )}
 
             <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 -mx-3 sm:-mx-6 -mb-3 sm:-mb-6 px-3 sm:px-6 py-4 sm:flex-col sm:justify-start">
-              <StageActionFooter
-                onCancel={() => { setIsDialogOpen(false); setSelectedId(null); setActiveOrderId(null) }}
+              <StageDecisionFooter
+                remarks={revertRemarks}
+                onRemarksChange={setRevertRemarks}
+                remarksPlaceholder="Enter reason for reverting to Unload Returned Stock..."
+                disabled={isReadOnly || isProcessing}
+                revertActions={[
+                  {
+                    label: isProcessing ? "Processing..." : "Revert to Unload Returned Stock",
+                    onClick: handleRevert,
+                    disabled: isReadOnly || isProcessing || !revertRemarks.trim(),
+                  },
+                ]}
+                onCancel={() => { setIsDialogOpen(false); setSelectedId(null); setActiveOrderId(null); setRevertRemarks("") }}
                 cancelDisabled={isProcessing}
-                actions={[{
+                approve={{
                   label: (
                     <>
                       {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
@@ -543,7 +636,7 @@ export default function IssueReturnDocumentsPage() {
                   onClick: handleSubmit,
                   disabled: !canSave,
                   className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
-                }]}
+                }}
               />
             </DialogFooter>
           </div>

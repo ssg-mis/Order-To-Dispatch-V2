@@ -1676,6 +1676,7 @@ export default function CheckInvoicePage() {
                     remarksLabel="Remarks"
                     remarksRequired={false}
                     remarksPlaceholder="Enter remarks..."
+                    keepRemarksWhenRevertHidden
                     disabled={isProcessing || isReadOnly}
                     revertActions={[{
                       label: "Issue",

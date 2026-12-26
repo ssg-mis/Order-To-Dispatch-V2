@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { StageDataCard, type StageDataCol } from "@/components/stage-list-extra/stage-data-card"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { StageActionBar, StagePagination, StageActionFooter } from "@/components/stage-list"
+import { StageActionBar, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -106,6 +106,7 @@ export default function DieselBillsPage() {
   const [approvalRemarks, setApprovalRemarks] = useState("")
   const [uploading, setUploading] = useState(false)
   const [isProcessing, setIsProcessing] = useState(false)
+  const [revertRemarks, setRevertRemarks] = useState("")
 
   const filters = {
     search: filterValues.search || undefined,
@@ -233,6 +234,33 @@ export default function DieselBillsPage() {
   const handleApprove = async () => {
     const ok = await run(() => dieselBillApi.approve(openId as number, { remarks: approvalRemarks || null }), "Approved")
     if (ok) setSelectedId(null)
+  }
+
+  const handleRevert = async () => {
+    if (!openId || isReadOnly) return
+    if (!revertRemarks.trim()) {
+      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
+      return
+    }
+    setIsProcessing(true)
+    try {
+      const res = await dieselBillApi.revert(openId, revertRemarks.trim())
+      if (res.success) {
+        toast({ title: "Reverted", description: res.message || "Diesel bill reverted." })
+        setRevertRemarks("")
+        if (res.data?.target !== "Pending") {
+          setOpenId(null)
+          setSelectedId(null)
+        }
+        refresh()
+      } else {
+        toast({ title: "Revert Failed", description: res.message || "Could not revert diesel bill", variant: "destructive" })
+      }
+    } catch (error: any) {
+      toast({ title: "Revert Failed", description: error?.message || "Could not revert diesel bill", variant: "destructive" })
+    } finally {
+      setIsProcessing(false)
+    }
   }
 
   const handleCreateLedger = async () => {
@@ -592,35 +620,72 @@ export default function DieselBillsPage() {
             )}
 
             <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 -mx-3 sm:-mx-6 -mb-3 sm:-mb-6 px-3 sm:px-6 py-4 sm:flex-col sm:justify-start">
-              <StageActionFooter
-                onCancel={() => setOpenId(null)}
-                cancelLabel="Close"
-                cancelDisabled={isProcessing}
-                actions={[
-                  ...(detail && !locked ? [{
-                    label: (
-                      <>
-                        {isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-                        Save Diesel Bill
-                      </>
-                    ),
-                    onClick: handleSave,
-                    disabled: isProcessing || isReadOnly || form.actual === "",
-                    className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
-                  }] : []),
-                  ...(detail && !locked && bill.status === "Submitted" && canApprove ? [{
-                    label: (
-                      <>
-                        <BadgeCheck className="mr-2 h-4 w-4" />
-                        Approve &amp; Lock
-                      </>
-                    ),
-                    onClick: handleApprove,
-                    disabled: isProcessing || isReadOnly,
-                    className: "min-w-[150px] bg-emerald-600 hover:bg-emerald-700",
-                  }] : []),
-                ]}
-              />
+              {detail && !locked ? (() => {
+                const target = detail?.revertTarget || (bill?.status === "Submitted" ? "Pending" : "Unloading")
+                return (
+                  <StageDecisionFooter
+                    remarks={revertRemarks}
+                    onRemarksChange={setRevertRemarks}
+                    remarksPlaceholder={bill?.status === "Submitted" ? "Enter reason to unlock back to Pending..." : `Enter reason for reverting to ${target}...`}
+                    disabled={isProcessing || isReadOnly}
+                    revertActions={[
+                      {
+                        label: isProcessing ? "Processing..." : `Revert to ${target}`,
+                        onClick: handleRevert,
+                        disabled: isProcessing || isReadOnly || !revertRemarks.trim(),
+                      },
+                    ]}
+                  extraActions={[
+                    ...(bill?.status === "Submitted" && canApprove ? [{
+                      label: (
+                        <>
+                          {isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                          Save Diesel Bill
+                        </>
+                      ),
+                      onClick: handleSave,
+                      disabled: isProcessing || isReadOnly || form.actual === "",
+                      className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
+                    }] : []),
+                  ]}
+                  onCancel={() => { setRevertRemarks(""); setOpenId(null) }}
+                  cancelLabel="Close"
+                  cancelDisabled={isProcessing}
+                  approve={
+                    bill?.status === "Submitted" && canApprove
+                      ? {
+                          label: (
+                            <>
+                              <BadgeCheck className="mr-2 h-4 w-4" />
+                              Approve &amp; Lock
+                            </>
+                          ),
+                          onClick: handleApprove,
+                          disabled: isProcessing || isReadOnly,
+                          className: "min-w-[150px] bg-emerald-600 hover:bg-emerald-700",
+                        }
+                      : {
+                          label: (
+                            <>
+                              {isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                              Save Diesel Bill
+                            </>
+                          ),
+                          onClick: handleSave,
+                          disabled: isProcessing || isReadOnly || form.actual === "",
+                          className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
+                        }
+                  }
+                />
+                )
+              })() : (
+                <StageActionFooter
+                  onCancel={() => setOpenId(null)}
+                  cancelLabel="Close"
+                  cancelDisabled={isProcessing}
+                  actions={[]}
+                />
+              )}
             </DialogFooter>
           </div>
         </DialogContent>

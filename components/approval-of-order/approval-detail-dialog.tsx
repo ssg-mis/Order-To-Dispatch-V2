@@ -21,7 +21,7 @@ import { useWeightDecimals } from "@/hooks/use-weight-decimals"
 import { ViewOnlyNotice } from "@/components/view-only-notice"
 import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
-type ApprovalAction = "approve" | "reject" | "modify"
+type ApprovalAction = "approve" | "reject" | "modify" | "revert"
 
 interface ApprovalDetailDialogProps {
   orderId: number | null
@@ -52,7 +52,7 @@ const fmtDate = (v: string | null | undefined) => {
 export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted }: ApprovalDetailDialogProps) {
   const wd = useWeightDecimals()
   const { toast } = useToast()
-  const { user, isReadOnly } = useAuth()
+  const { user, isReadOnly, canRevert } = useAuth()
   const queryClient = useQueryClient()
 
   const [detailsExpanded, setDetailsExpanded] = useState(true)
@@ -189,6 +189,30 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
       onOpenChange(false)
     } catch (error: any) {
       toast({ title: "Submit failed", description: error?.message || "Please try again.", variant: "destructive" })
+    } finally {
+      setSubmittingAction(null)
+    }
+  }
+
+  const handleRevertToPreApproval = async () => {
+    if (!detail || !orderId) return
+    if (remarks.trim().length === 0) {
+      toast({ title: "Remarks required", description: "Remarks are mandatory when reverting to Pre-Approval.", variant: "destructive" })
+      return
+    }
+    setSubmittingAction("revert")
+    try {
+      const res = await approvalApi.revert(orderId, remarks.trim())
+      if (res.success) {
+        toast({ title: "Reverted to Pre-Approval", description: res.message || "Order returned to Pre-Approval." })
+        queryClient.invalidateQueries({ queryKey: ["approval-pending"] })
+        onSubmitted()
+        onOpenChange(false)
+      } else {
+        toast({ title: "Revert failed", description: res.message || "Please try again.", variant: "destructive" })
+      }
+    } catch (error: any) {
+      toast({ title: "Revert failed", description: error?.message || "Please try again.", variant: "destructive" })
     } finally {
       setSubmittingAction(null)
     }
@@ -436,6 +460,18 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
 
         <DialogFooter className="border-t bg-white px-5 py-3 sm:px-6">
           <div className="grid grid-cols-1 gap-2 sm:flex sm:justify-end">
+            {canRevert && order?.orderType?.toLowerCase() === "pre-approval" && (
+              <Button
+                onClick={handleRevertToPreApproval}
+                disabled={!!submittingAction || isReadOnly || isLoading || !remarks.trim()}
+                variant="outline"
+                className="w-full gap-1.5 border-2 border-red-300 bg-red-50 text-red-700 hover:bg-red-100 sm:w-auto"
+                title={!remarks.trim() ? "Remarks are required to revert to Pre-Approval" : "Send back to Pre-Approval"}
+              >
+                {submittingAction === "revert" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
+                Revert to Pre-Approval
+              </Button>
+            )}
             <Button
               onClick={() => handleSubmit("reject")}
               disabled={!!submittingAction || isReadOnly || isLoading || selectedCount === 0}
