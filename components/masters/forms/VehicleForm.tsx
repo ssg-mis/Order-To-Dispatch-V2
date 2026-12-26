@@ -12,6 +12,7 @@ import { MultiCombobox } from "@/components/ui/multi-combobox"
 import { FileUploadField } from "@/components/file-upload-field"
 import { Truck, Scale, ShieldCheck, FileText, Satellite, Image as ImageIcon, Lock, Info } from "lucide-react"
 import { STATUS_OPTIONS } from "../types"
+import type { PlanVehicleDocFeatureKey } from "@/lib/plan-vehicle-docs"
 import { RtoCodeSelect, useActiveRtoCodes } from "./RtoCodeSelect"
 import { VehicleSectionalHistoryTable } from "@/components/vehicle-sectional-history-table"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
@@ -94,6 +95,7 @@ export interface VehicleFormProps {
   editingItem?: any | null
   handleVehicleFieldChangeAttempt?: (fieldName: string, section: VehicleSectionType, applyChange: () => void) => void
   setVehicleEffectiveDatesSection?: (section: VehicleSectionType | null) => void
+  requiredDocs?: Partial<Record<PlanVehicleDocFeatureKey, boolean>>
 }
 
 export function VehicleForm({
@@ -113,7 +115,16 @@ export function VehicleForm({
   editingItem,
   handleVehicleFieldChangeAttempt,
   setVehicleEffectiveDatesSection,
+  requiredDocs,
 }: VehicleFormProps) {
+  const reqDoc = (key: PlanVehicleDocFeatureKey, legacyDefault = false) =>
+    requiredDocs ? !!requiredDocs[key] : legacyDefault
+  const reqTax = reqDoc("pv_doc_tax_copy", false)
+  const reqPollution = reqDoc("pv_doc_pollution", false)
+  const reqInsurance = reqDoc("pv_doc_insurance", false)
+  const reqFitness = reqDoc("pv_doc_fitness", false)
+  const reqStatePermit = reqDoc("pv_doc_state_permit", true)
+  const reqNationalPermit = reqDoc("pv_doc_national_permit", false)
   const handleOpenEffectiveDatesView = useScrollRestoration();
 
   // Fallback queries so VehicleForm also renders Reference Data options when mounted outside /master (e.g. Plan Vehicle)
@@ -433,21 +444,25 @@ export function VehicleForm({
             {roadTaxType === 'expiry' ? (
               <>
                 <div className="space-y-1.5">
-                  <Label htmlFor="road_tax" className="text-xs font-semibold text-slate-800">Road Tax Expiry</Label>
+                  <Label htmlFor="road_tax" className="text-xs font-semibold text-slate-800">Road Tax Expiry {reqTax && <span className="text-red-500">*</span>}</Label>
                   <Input
                     id="road_tax"
                     type="date"
-                    className="text-xs font-medium"
+                    className={`text-xs font-medium ${vehicleFormErrors.road_tax ? 'border-red-500' : ''}`}
                     value={vehicleForm.road_tax?.split('T')[0] || ''}
                     onChange={e => {
                       const val = e.target.value
-                      attemptChange("Road Tax Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({ ...prev, road_tax: val })))
+                      attemptChange("Road Tax Expiry", "tax_compliance", () => {
+                        setVehicleForm((prev: any) => ({ ...prev, road_tax: val }))
+                        setVehicleFormErrors((prev: any) => ({ ...prev, road_tax: undefined }))
+                      })
                     }}
                   />
+                  {vehicleFormErrors.road_tax && <p className="text-[11px] text-red-500">{vehicleFormErrors.road_tax}</p>}
                 </div>
                 <div className="space-y-1.5">
                   <FileUploadField
-                    label="Road Tax Image"
+                    label={<>Road Tax Image {reqTax && <span className="text-red-500">*</span>}</>}
                     accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif"
                     value={vehicleForm.road_tax_image}
                     helperText="Max file size: 20 MB"
@@ -468,7 +483,7 @@ export function VehicleForm({
                 </div>
                 <div className="space-y-1.5">
                   <FileUploadField
-                    label="Life time tax Image"
+                    label={<>Life time tax Image {reqTax && <span className="text-red-500">*</span>}</>}
                     accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif"
                     value={vehicleForm.life_time_tax_image}
                     helperText="Max file size: 20 MB"
@@ -488,25 +503,29 @@ export function VehicleForm({
         <div className="rounded-lg border border-slate-200 p-3.5 bg-slate-50/50 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-800 flex items-center justify-between">
-              <span>Pollution Expiry</span>
+              <span>Pollution Expiry {reqPollution && !isFuelPuccExempt && <span className="text-red-500">*</span>}</span>
               {isFuelPuccExempt && (
                 <span className="text-[10px] text-slate-400 font-normal">Not applicable</span>
               )}
             </Label>
             <Input
               type="date"
-              className="text-xs font-medium"
+              className={`text-xs font-medium ${vehicleFormErrors.pollution ? 'border-red-500' : ''}`}
               disabled={isFuelPuccExempt}
               value={vehicleForm.pollution?.split('T')[0] || ''}
               onChange={e => {
                 const val = e.target.value
-                attemptChange("Pollution Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({ ...prev, pollution: val })))
+                attemptChange("Pollution Expiry", "tax_compliance", () => {
+                  setVehicleForm((prev: any) => ({ ...prev, pollution: val }))
+                  setVehicleFormErrors((prev: any) => ({ ...prev, pollution: undefined }))
+                })
               }}
             />
+            {vehicleFormErrors.pollution && <p className="text-[11px] text-red-500">{vehicleFormErrors.pollution}</p>}
           </div>
           <div className="space-y-1.5">
             <FileUploadField
-              label="Pollution Image"
+              label={<>Pollution Image {reqPollution && !isFuelPuccExempt && <span className="text-red-500">*</span>}</>}
               accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif"
               value={vehicleForm.pollution_image}
               helperText="Max file size: 20 MB"
@@ -522,21 +541,25 @@ export function VehicleForm({
 
         <div className="rounded-lg border border-slate-200 p-3.5 bg-slate-50/50 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
-            <Label htmlFor="insurance" className="text-xs font-semibold text-slate-800">Insurance Expiry</Label>
+            <Label htmlFor="insurance" className="text-xs font-semibold text-slate-800">Insurance Expiry {reqInsurance && <span className="text-red-500">*</span>}</Label>
             <Input
               id="insurance"
               type="date"
-              className="text-xs font-medium"
+              className={`text-xs font-medium ${vehicleFormErrors.insurance ? 'border-red-500' : ''}`}
               value={vehicleForm.insurance?.split('T')[0] || ''}
               onChange={e => {
                 const val = e.target.value
-                attemptChange("Insurance Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({ ...prev, insurance: val })))
+                attemptChange("Insurance Expiry", "tax_compliance", () => {
+                  setVehicleForm((prev: any) => ({ ...prev, insurance: val }))
+                  setVehicleFormErrors((prev: any) => ({ ...prev, insurance: undefined }))
+                })
               }}
             />
+            {vehicleFormErrors.insurance && <p className="text-[11px] text-red-500">{vehicleFormErrors.insurance}</p>}
           </div>
           <div className="space-y-1.5">
             <FileUploadField
-              label="Insurance Image"
+              label={<>Insurance Image {reqInsurance && <span className="text-red-500">*</span>}</>}
               accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif"
               value={vehicleForm.insurance_image}
               helperText="Max file size: 20 MB"
@@ -552,21 +575,25 @@ export function VehicleForm({
 
         <div className="rounded-lg border border-slate-200 p-3.5 bg-slate-50/50 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
-            <Label htmlFor="fitness" className="text-xs font-semibold text-slate-800">Fitness Expiry</Label>
+            <Label htmlFor="fitness" className="text-xs font-semibold text-slate-800">Fitness Expiry {reqFitness && <span className="text-red-500">*</span>}</Label>
             <Input
               id="fitness"
               type="date"
-              className="text-xs font-medium"
+              className={`text-xs font-medium ${vehicleFormErrors.fitness ? 'border-red-500' : ''}`}
               value={vehicleForm.fitness?.split('T')[0] || ''}
               onChange={e => {
                 const val = e.target.value
-                attemptChange("Fitness Expiry", "tax_compliance", () => setVehicleForm((prev: any) => ({ ...prev, fitness: val })))
+                attemptChange("Fitness Expiry", "tax_compliance", () => {
+                  setVehicleForm((prev: any) => ({ ...prev, fitness: val }))
+                  setVehicleFormErrors((prev: any) => ({ ...prev, fitness: undefined }))
+                })
               }}
             />
+            {vehicleFormErrors.fitness && <p className="text-[11px] text-red-500">{vehicleFormErrors.fitness}</p>}
           </div>
           <div className="space-y-1.5">
             <FileUploadField
-              label="Fitness Image"
+              label={<>Fitness Image {reqFitness && <span className="text-red-500">*</span>}</>}
               accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif"
               value={vehicleForm.fitness_image}
               helperText="Max file size: 20 MB"
@@ -599,24 +626,28 @@ export function VehicleForm({
         </div>
 
         <div className="rounded-lg border border-slate-200 p-3.5 bg-slate-50/50 space-y-3.5">
-          <p className="text-xs font-semibold text-slate-700">State Permit <span className="text-red-500">*</span></p>
+          <p className="text-xs font-semibold text-slate-700">State Permit {reqStatePermit && isPermitEnabled && <span className="text-red-500">*</span>}</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-slate-800">State Permit Expiry Date</Label>
+              <Label className="text-xs font-semibold text-slate-800">State Permit Expiry Date {reqStatePermit && isPermitEnabled && <span className="text-red-500">*</span>}</Label>
               <Input
                 type="date"
-                className="text-xs font-medium"
+                className={`text-xs font-medium ${vehicleFormErrors.state_permit ? 'border-red-500' : ''}`}
                 disabled={!isPermitEnabled}
                 value={vehicleForm.state_permit?.split('T')[0] || ''}
                 onChange={e => {
                   const val = e.target.value
-                  attemptChange("State Permit Expiry", "permits", () => setVehicleForm((prev: any) => ({ ...prev, state_permit: val })))
+                  attemptChange("State Permit Expiry", "permits", () => {
+                    setVehicleForm((prev: any) => ({ ...prev, state_permit: val }))
+                    setVehicleFormErrors((prev: any) => ({ ...prev, state_permit: undefined }))
+                  })
                 }}
               />
+              {vehicleFormErrors.state_permit && <p className="text-[11px] text-red-500">{vehicleFormErrors.state_permit}</p>}
             </div>
             <div className="space-y-1.5">
               <FileUploadField
-                label="State Permit Image"
+                label={<>State Permit Image {reqStatePermit && isPermitEnabled && <span className="text-red-500">*</span>}</>}
                 disabled={!isPermitEnabled}
                 accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif"
                 value={vehicleForm.state_permit_image}
@@ -635,24 +666,28 @@ export function VehicleForm({
         </div>
 
         <div className="rounded-lg border border-slate-200 p-3.5 bg-slate-50/50 space-y-3.5">
-          <p className="text-xs font-semibold text-slate-700">National Permit</p>
+          <p className="text-xs font-semibold text-slate-700">National Permit {reqNationalPermit && isPermitEnabled && <span className="text-red-500">*</span>}</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-slate-800">National Permit Expiry Date</Label>
+              <Label className="text-xs font-semibold text-slate-800">National Permit Expiry Date {reqNationalPermit && isPermitEnabled && <span className="text-red-500">*</span>}</Label>
               <Input
                 type="date"
-                className="text-xs font-medium"
+                className={`text-xs font-medium ${vehicleFormErrors.national_permit ? 'border-red-500' : ''}`}
                 disabled={!isPermitEnabled}
                 value={vehicleForm.national_permit?.split('T')[0] || ''}
                 onChange={e => {
                   const val = e.target.value
-                  attemptChange("National Permit Expiry", "permits", () => setVehicleForm((prev: any) => ({ ...prev, national_permit: val })))
+                  attemptChange("National Permit Expiry", "permits", () => {
+                    setVehicleForm((prev: any) => ({ ...prev, national_permit: val }))
+                    setVehicleFormErrors((prev: any) => ({ ...prev, national_permit: undefined }))
+                  })
                 }}
               />
+              {vehicleFormErrors.national_permit && <p className="text-[11px] text-red-500">{vehicleFormErrors.national_permit}</p>}
             </div>
             <div className="space-y-1.5">
               <FileUploadField
-                label="National Permit Image"
+                label={<>National Permit Image {reqNationalPermit && isPermitEnabled && <span className="text-red-500">*</span>}</>}
                 disabled={!isPermitEnabled}
                 accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif"
                 value={vehicleForm.national_permit_image}

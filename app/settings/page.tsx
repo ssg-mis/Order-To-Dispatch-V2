@@ -4,6 +4,7 @@ import { matchesSearch } from "@/lib/search-utils"
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { ALL_MASTER_TABS, TAB_META } from "@/lib/masterTabConfig"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -12,10 +13,13 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useToast } from "@/hooks/use-toast"
-import { userApi, depotApi, brokerApi, salespersonApi } from "@/lib/api-service"
+import { userApi, depotApi, brokerApi, salespersonApi, customerApi, departmentApi } from "@/lib/api-service"
+import { sortDepotsBanariFirst } from "@/lib/depot-sort"
+import { MultiCombobox, type MultiComboboxOption } from "@/components/ui/multi-combobox"
 import { useAuth } from "@/hooks/use-auth"
-import { useAuthContext } from "@/contexts/auth-context"
-import { Pencil, Trash2, Loader2, RefreshCw, Settings, Shield, Eye, EyeOff, Search, Users, UserPlus } from "lucide-react"
+import { useAuthContext, type MappedToBucket, type MappedToConfig, type DepartmentAccessConfig } from "@/contexts/auth-context"
+import { Pencil, Trash2, Loader2, RefreshCw, Settings, Shield, Eye, EyeOff, Search, Users, UserPlus, FileCheck2 } from "lucide-react"
+import { PLAN_VEHICLE_DOC_OPTIONS, getDefaultPlanVehicleDocFeatures, isPlanVehicleDocRequired } from "@/lib/plan-vehicle-docs"
 import { useInfiniteQuery } from "@tanstack/react-query"
 import { useInView } from "react-intersection-observer"
 import {
@@ -45,8 +49,77 @@ interface User {
   page_access: string[] | PageAccessMap | null
   depo_access: Record<string, string[]> | null
   features: Record<string, boolean> | null
+  mapped_to?: MappedToConfig | null
+  departments?: DepartmentAccessConfig | null
   created_at: string
   updated_at: string
+}
+
+type MappedToKey = "customer" | "broker" | "salesperson" | "depot"
+
+const emptyBucket = (): MappedToBucket => ({ enabled: false, all: false, ids: [] })
+const emptyMappedTo = (): MappedToConfig => ({
+  all_dos: false,
+  customer: emptyBucket(),
+  broker: emptyBucket(),
+  salesperson: emptyBucket(),
+  depot: emptyBucket(),
+})
+
+function buildUniqueOptions<T>(
+  items: T[],
+  getId: (item: T) => number | string | undefined,
+  getLabel: (item: T) => string | undefined,
+  getCode?: (item: T) => string | undefined,
+): MultiComboboxOption[] {
+  const counts = new Map<string, number>()
+  for (const item of items) {
+    const raw = (getLabel(item) || "").trim()
+    if (!raw) continue
+    const key = raw.toLowerCase()
+    counts.set(key, (counts.get(key) || 0) + 1)
+  }
+  const seen = new Set<string>()
+  const out: MultiComboboxOption[] = []
+  for (const item of items) {
+    const id = getId(item)
+    const raw = (getLabel(item) || "").trim()
+    if (id == null || !raw) continue
+    const value = String(id)
+    if (seen.has(value)) continue
+    seen.add(value)
+    const dup = (counts.get(raw.toLowerCase()) || 0) > 1
+    const code = getCode?.(item)?.trim()
+    const label = dup ? `${raw} (${code || value})` : raw
+    out.push({ value, label })
+  }
+  return out
+}
+
+function serializeMappedTo(m: MappedToConfig): MappedToConfig | null {
+  if (m.all_dos) {
+    return {
+      all_dos: true,
+      customer: { enabled: true, all: true, ids: [] },
+      broker: { enabled: true, all: true, ids: [] },
+      salesperson: { enabled: true, all: true, ids: [] },
+      depot: { enabled: true, all: true, ids: [] },
+    }
+  }
+  const anyEnabled = m.customer.enabled || m.broker.enabled || m.salesperson.enabled || m.depot.enabled
+  if (!anyEnabled) return null
+  const cleanBucket = (b: MappedToBucket): MappedToBucket => ({
+    enabled: Boolean(b.enabled),
+    all: Boolean(b.enabled && b.all),
+    ids: b.enabled && !b.all ? b.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [],
+  })
+  return {
+    all_dos: false,
+    customer: cleanBucket(m.customer),
+    broker: cleanBucket(m.broker),
+    salesperson: cleanBucket(m.salesperson),
+    depot: cleanBucket(m.depot),
+  }
 }
 
 const PAGE_ACCESS_OPTIONS = [
@@ -86,6 +159,37 @@ const PAGE_ACCESS_OPTIONS = [
   "Reports"
 ]
 
+// Workflow stage number shown next to a page name in the Page Access list.
+// Pages without a stage of their own (dashboards, masters, reports...) show just the name.
+const PAGE_STAGE_NUMBER: Record<string, number> = {
+  "Commitment Punch": 0,
+  "Order Punch": 1,
+  "Pre Approval": 2,
+  "Approval of Order": 3,
+  "Dispatch Planning": 4,
+  "Plan Vehicle": 5,
+  "Gate In": 6,
+  "Actual Dispatch": 7,
+  "Security Guard Approval": 8,
+  "Make Invoice": 9,
+  "Check Invoice": 10,
+  "Gate Out": 12,
+  "Reach Vehicle": 13,
+  "Unloading": 14,
+  "Damage Adjustment": 15,
+  "Collection": 16,
+  "Return": 17,
+  "Unload Returned Stock": 18,
+  "Issue Documents Against Returned Stock": 19,
+  "Transport Bills": 20,
+  "Diesel Bills": 21,
+}
+// Page Access list order: staged pages first in stage order, then the rest in their original order.
+const PAGE_ACCESS_SORTED = [
+  ...PAGE_ACCESS_OPTIONS.filter((p) => PAGE_STAGE_NUMBER[p] !== undefined).sort((a, b) => PAGE_STAGE_NUMBER[a] - PAGE_STAGE_NUMBER[b]),
+  ...PAGE_ACCESS_OPTIONS.filter((p) => PAGE_STAGE_NUMBER[p] === undefined),
+]
+
 // Pages that support per-page accessible depot/location selection
 const DEPOT_SCOPED_PAGES = ["Order Punch", "Dispatch Planning", "Plan Vehicle", "Actual Dispatch", "Inventory"]
 
@@ -105,20 +209,39 @@ const ORDER_CATEGORY_OPTIONS = [
   { value: "Sales Return", label: "Sales Return" },
 ]
 
-const MASTER_TABS = [
-  { key: "customers", label: "Customers" },
-  { key: "depots", label: "Depots" },
-  { key: "brokers", label: "Brokers" },
-  { key: "salespersons", label: "Salespersons" },
-  { key: "sku_details", label: "SKU Details" },
-  { key: "sku_selling_price", label: "SKU Pricing" },
-  { key: "vehicle_master", label: "Vehicles" },
-  { key: "driver_master", label: "Drivers" },
-  { key: "transport_master", label: "Transporters" },
-  { key: "ledgers", label: "Ledgers" },
-]
+// Built from the Master page's own tab list (ALL_MASTER_TABS / TAB_META), so every master shows up
+// here automatically and a newly added master appears unchecked until access is granted.
+// Price Levels has its own page and its own "Price Level" page-access entry, so it is not a Master tab.
+const MASTER_TABS = ALL_MASTER_TABS
+  .filter((key) => key !== "price_levels")
+  .map((key) => ({ key, label: TAB_META[key]?.label ?? key }))
 
 const STATUSES = ["active", "inactive"]
+
+// Active / Inactive pill shown beside broker and salesperson names in Order Punch Field Access.
+const StatusBadge = ({ status }: { status?: string }) => {
+  const inactive = String(status ?? "Active").toLowerCase() === "inactive"
+  return (
+    <Badge
+      variant="outline"
+      className={`shrink-0 rounded-full px-1.5 py-0 text-[10px] font-medium ${
+        inactive ? "border-red-200 bg-red-50 text-red-600" : "border-emerald-200 bg-emerald-50 text-emerald-700"
+      }`}
+    >
+      {inactive ? "Inactive" : "Active"}
+    </Badge>
+  )
+}
+
+// Display name for a stored role value ("super_admin" -> "Super Admin", "hod" -> "HOD (Head of Department)", "pc" -> "Pc").
+const roleLabel = (role: string) =>
+  role === "super_admin"
+    ? "Super Admin"
+    : role === "hod"
+      ? "HOD (Head of Department)"
+      : role.charAt(0).toUpperCase() + role.slice(1)
+
+const isAdminRoleName = (role: string) => role === "super_admin" || role === "admin"
 
 export default function SettingsPage() {
   const { toast } = useToast()
@@ -128,8 +251,8 @@ export default function SettingsPage() {
   const isSuperAdmin = currentUserRole === 'super_admin'
 
   const availableRoles = isSuperAdmin
-    ? ["super_admin", "admin", "user", "guard", "pc"]
-    : ["user", "guard", "pc"]
+    ? ["super_admin", "admin", "user", "guard", "pc", "hod", "employee"]
+    : ["user", "guard", "pc", "hod", "employee"]
 
   const [searchQuery, setSearchQuery] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -151,7 +274,7 @@ export default function SettingsPage() {
     role: "user",
     page_access: {} as PageAccessMap,
     depo_access: {} as Record<string, string[]>,
-    features: {} as Record<string, boolean>,
+    features: { ...getDefaultPlanVehicleDocFeatures() } as Record<string, boolean>,
     master_tab_access: {} as MasterTabAccessMap,
     order_punch_access: {
       is_order_through: [] as string[],
@@ -159,25 +282,31 @@ export default function SettingsPage() {
       salesperson_name: [] as string[],
       order_type: [] as string[],
       order_category: [] as string[],
-    }
+    },
+    mapped_to: emptyMappedTo(),
+    departments: { all: false, ids: [] } as DepartmentAccessConfig,
   })
 
   const [depots, setDepots] = useState<any[]>([])
   const [isDepotsLoading, setIsDepotsLoading] = useState(false)
+  const [customers, setCustomers] = useState<any[]>([])
+  const [isCustomersLoading, setIsCustomersLoading] = useState(false)
   const [brokers, setBrokers] = useState<any[]>([])
   const [isBrokersLoading, setIsBrokersLoading] = useState(false)
   const [salespersons, setSalespersons] = useState<any[]>([])
   const [isSalespersonsLoading, setIsSalespersonsLoading] = useState(false)
+  const [departmentsList, setDepartmentsList] = useState<any[]>([])
+  const [isDepartmentsLoading, setIsDepartmentsLoading] = useState(false)
 
 
-  // Fetch depots for access control
+  // Fetch depots for access control & Mapped to
   useEffect(() => {
     const fetchDepots = async () => {
       setIsDepotsLoading(true)
       try {
-        const depotRes = await depotApi.getAll();
+        const depotRes = await depotApi.getAll({ all: "true" });
         if (depotRes.success && depotRes.data?.depots) {
-          setDepots(depotRes.data.depots || [])
+          setDepots(sortDepotsBanariFirst(depotRes.data.depots || []))
         }
       } catch (error) {
         console.error("Failed to fetch depots", error)
@@ -186,6 +315,25 @@ export default function SettingsPage() {
       }
     }
     fetchDepots()
+  }, [])
+
+  // Fetch customers for Mapped to dropdown
+  useEffect(() => {
+    const fetchCustomers = async () => {
+      setIsCustomersLoading(true)
+      try {
+        const custRes = await customerApi.getAll({ all: "true" });
+        if (custRes.success) {
+          const list = custRes.data?.customers || (Array.isArray(custRes.data) ? custRes.data : [])
+          setCustomers(list)
+        }
+      } catch (error) {
+        console.error("Failed to fetch customers", error)
+      } finally {
+        setIsCustomersLoading(false)
+      }
+    }
+    fetchCustomers()
   }, [])
 
   // Fetch brokers for Order Punch field access control
@@ -224,6 +372,25 @@ export default function SettingsPage() {
       }
     }
     fetchSalespersons()
+  }, [])
+
+  // Fetch active departments from Department master
+  useEffect(() => {
+    const fetchDepartments = async () => {
+      setIsDepartmentsLoading(true)
+      try {
+        const deptRes = await departmentApi.getAll();
+        if (deptRes.success) {
+          const list = deptRes.data?.departments || (Array.isArray(deptRes.data) ? deptRes.data : [])
+          setDepartmentsList(list)
+        }
+      } catch (error) {
+        console.error("Failed to fetch departments", error)
+      } finally {
+        setIsDepartmentsLoading(false)
+      }
+    }
+    fetchDepartments()
   }, [])
 
   // User query with infinite pagination
@@ -299,9 +466,11 @@ export default function SettingsPage() {
       role: "user",
       page_access: {},
       depo_access: {},
-      features: {},
+      features: { ...getDefaultPlanVehicleDocFeatures() },
       master_tab_access: {} as MasterTabAccessMap,
-      order_punch_access: { is_order_through: [], broker_name: [], salesperson_name: [], order_type: [], order_category: [] }
+      order_punch_access: { is_order_through: [], broker_name: [], salesperson_name: [], order_type: [], order_category: [] },
+      mapped_to: emptyMappedTo(),
+      departments: { all: false, ids: [] },
     })
     setShowPassword(false)
   }
@@ -336,7 +505,16 @@ export default function SettingsPage() {
     setIsSubmitting(true)
     try {
       const featuresPayload = { ...formData.features, master_tabs: formData.master_tab_access, order_punch_access: formData.order_punch_access }
-      const response = await userApi.create({ ...formData, page_access: formData.page_access as any, features: featuresPayload })
+      const departmentsPayload: DepartmentAccessConfig = isAdminRoleName(formData.role)
+        ? { all: true, ids: [] }
+        : formData.departments
+      const response = await userApi.create({
+        ...formData,
+        page_access: formData.page_access as any,
+        features: featuresPayload,
+        mapped_to: serializeMappedTo(formData.mapped_to),
+        departments: departmentsPayload,
+      })
       if (response.success) {
         toast({
           title: "Success",
@@ -364,10 +542,15 @@ export default function SettingsPage() {
     setIsSubmitting(true)
     try {
       const featuresPayload = { ...formData.features, master_tabs: formData.master_tab_access, order_punch_access: formData.order_punch_access }
+      const departmentsPayload: DepartmentAccessConfig = isAdminRoleName(formData.role)
+        ? { all: true, ids: [] }
+        : formData.departments
       const updateData = {
         ...formData,
         page_access: formData.page_access as any,
         features: featuresPayload,
+        mapped_to: serializeMappedTo(formData.mapped_to),
+        departments: departmentsPayload,
         password: formData.password === "••••••••" ? undefined : formData.password
       }
 
@@ -464,7 +647,7 @@ export default function SettingsPage() {
     })
 
     // Normalize features — extract master_tabs and order_punch_access separately
-    let normalizedFeatures: Record<string, boolean> = {}
+    let normalizedFeatures: Record<string, boolean> = { ...getDefaultPlanVehicleDocFeatures() }
     let masterTabAccess: MasterTabAccessMap = {}
     let orderPunchAccess: { is_order_through: string[], broker_name: string[], salesperson_name: string[], order_type: string[], order_category: string[] } = { is_order_through: [], broker_name: [], salesperson_name: [], order_type: [], order_category: [] }
     const hasMasterAccess = Array.isArray(pageAccessParsed)
@@ -473,7 +656,10 @@ export default function SettingsPage() {
 
     if (user.features && typeof user.features === 'object' && !Array.isArray(user.features)) {
       const { master_tabs, order_punch_access, ...restFeatures } = user.features as any
-      normalizedFeatures = restFeatures as Record<string, boolean>
+      normalizedFeatures = { ...(restFeatures as Record<string, boolean>) }
+      for (const docOpt of PLAN_VEHICLE_DOC_OPTIONS) {
+        normalizedFeatures[docOpt.key] = isPlanVehicleDocRequired(restFeatures, docOpt.key)
+      }
       if (order_punch_access && typeof order_punch_access === 'object') {
         orderPunchAccess = {
           is_order_through: Array.isArray(order_punch_access.is_order_through) ? order_punch_access.is_order_through.map(String) : [],
@@ -502,6 +688,43 @@ export default function SettingsPage() {
       MASTER_TABS.forEach(t => { masterTabAccess[t.key] = 'modify' })
     }
 
+    let normalizedMappedTo = emptyMappedTo()
+    let rawMapped: any = user.mapped_to
+    if (typeof rawMapped === "string") {
+      try { rawMapped = JSON.parse(rawMapped) } catch { rawMapped = null }
+    }
+    if (rawMapped && typeof rawMapped === "object" && !Array.isArray(rawMapped)) {
+      const allDos = Boolean(rawMapped.all_dos)
+      const parseBucket = (b: any): MappedToBucket => {
+        if (allDos) return { enabled: true, all: true, ids: [] }
+        if (!b || typeof b !== "object") return emptyBucket()
+        const enabled = Boolean(b.enabled)
+        const all = enabled && Boolean(b.all)
+        const ids = enabled && Array.isArray(b.ids) ? b.ids.map(Number).filter((n: number) => Number.isInteger(n) && n > 0) : []
+        return { enabled, all, ids }
+      }
+      normalizedMappedTo = {
+        all_dos: allDos,
+        customer: parseBucket(rawMapped.customer),
+        broker: parseBucket(rawMapped.broker),
+        salesperson: parseBucket(rawMapped.salesperson),
+        depot: parseBucket(rawMapped.depot),
+      }
+    }
+
+    let normalizedDepartments: DepartmentAccessConfig = { all: isAdminRoleName(user.role), ids: [] }
+    if (!isAdminRoleName(user.role) && user.departments && typeof user.departments === "object") {
+      const rawDept: any = user.departments
+      if (rawDept.all === true) {
+        normalizedDepartments = { all: true, ids: [] }
+      } else if (Array.isArray(rawDept.ids)) {
+        normalizedDepartments = {
+          all: false,
+          ids: rawDept.ids.map(Number).filter((n: number) => Number.isInteger(n) && n > 0),
+        }
+      }
+    }
+
     setFormData({
       username: user.username,
       password: "",
@@ -513,7 +736,9 @@ export default function SettingsPage() {
       depo_access: normalizedDepoAccess,
       features: normalizedFeatures,
       master_tab_access: masterTabAccess,
-      order_punch_access: orderPunchAccess
+      order_punch_access: orderPunchAccess,
+      mapped_to: normalizedMappedTo,
+      departments: normalizedDepartments,
     })
     setIsDialogOpen(true)
   }
@@ -582,6 +807,147 @@ export default function SettingsPage() {
       const current = prev.order_punch_access.order_category
       const next = current.includes(value) ? current.filter(v => v !== value) : [...current, value]
       return { ...prev, order_punch_access: { ...prev.order_punch_access, order_category: next } }
+    })
+  }
+
+  const customerOptions = useMemo(
+    () => buildUniqueOptions(customers, (c) => c.id, (c) => c.customer_name, (c) => c.customer_id),
+    [customers]
+  )
+  const brokerOptions = useMemo(
+    () => buildUniqueOptions(brokers, (b) => b.id, (b) => b.salesman_name, (b) => b.broker_id),
+    [brokers]
+  )
+  const salespersonOptions = useMemo(
+    () => buildUniqueOptions(salespersons, (s) => s.id, (s) => s.salesman_name, (s) => s.broker_id),
+    [salespersons]
+  )
+  const depotOptions = useMemo(
+    () => buildUniqueOptions(sortDepotsBanariFirst(depots), (d) => d.id, (d) => d.depot_name, (d) => d.depot_id),
+    [depots]
+  )
+  const departmentOptions = useMemo(
+    () => buildUniqueOptions(departmentsList, (d) => d.id, (d) => d.name),
+    [departmentsList]
+  )
+
+  const departmentNameById = useMemo(() => {
+    const map = new Map<number, string>()
+    for (const d of departmentsList) {
+      if (d?.id != null && d?.name) map.set(Number(d.id), String(d.name))
+    }
+    return map
+  }, [departmentsList])
+
+  const getUserDepartmentSummary = (u: User) => {
+    if (isAdminRoleName(u.role) || u.departments?.all) return "All Departments"
+    const ids = u.departments?.ids || []
+    if (!ids.length) return "—"
+    return ids.map((id) => departmentNameById.get(Number(id)) || `#${id}`).join(", ")
+  }
+
+  const departmentSelectedValues = useMemo(() => {
+    if (isAdminRoleName(formData.role) || formData.departments.all) {
+      return departmentOptions.map((o) => o.value)
+    }
+    return formData.departments.ids.map(String)
+  }, [formData.role, formData.departments, departmentOptions])
+
+  const handleRoleChange = (roleValue: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      role: roleValue,
+      departments: isAdminRoleName(roleValue)
+        ? { all: true, ids: [] }
+        : prev.departments,
+    }))
+  }
+
+  const handleDepartmentValuesChange = (nextStrIds: string[]) => {
+    if (isAdminRoleName(formData.role)) return
+    const allSelected = departmentOptions.length > 0 && departmentOptions.every((o) => nextStrIds.includes(o.value))
+    const ids = nextStrIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+    setFormData((prev) => ({
+      ...prev,
+      departments: allSelected ? { all: true, ids: [] } : { all: false, ids },
+    }))
+  }
+
+  const optionsByKey: Record<MappedToKey, MultiComboboxOption[]> = useMemo(
+    () => ({
+      customer: customerOptions,
+      broker: brokerOptions,
+      salesperson: salespersonOptions,
+      depot: depotOptions,
+    }),
+    [customerOptions, brokerOptions, salespersonOptions, depotOptions]
+  )
+
+  const getMappedValues = (key: MappedToKey): string[] => {
+    const bucket = formData.mapped_to[key]
+    if (!bucket.enabled) return []
+    const opts = optionsByKey[key]
+    if (formData.mapped_to.all_dos || bucket.all) {
+      return opts.map((o) => o.value)
+    }
+    return bucket.ids.map(String)
+  }
+
+  const toggleAllDos = (checked: boolean) => {
+    setFormData((prev) => {
+      if (checked) {
+        return {
+          ...prev,
+          mapped_to: {
+            all_dos: true,
+            customer: { enabled: true, all: true, ids: customerOptions.map((o) => Number(o.value)) },
+            broker: { enabled: true, all: true, ids: brokerOptions.map((o) => Number(o.value)) },
+            salesperson: { enabled: true, all: true, ids: salespersonOptions.map((o) => Number(o.value)) },
+            depot: { enabled: true, all: true, ids: depotOptions.map((o) => Number(o.value)) },
+          },
+        }
+      }
+      return { ...prev, mapped_to: emptyMappedTo() }
+    })
+  }
+
+  const toggleMappedCategory = (key: MappedToKey, checked: boolean) => {
+    setFormData((prev) => {
+      const nextBucket: MappedToBucket = checked
+        ? { enabled: true, all: false, ids: prev.mapped_to[key].ids }
+        : emptyBucket()
+      const nextMapped: MappedToConfig = {
+        ...prev.mapped_to,
+        [key]: nextBucket,
+      }
+      nextMapped.all_dos =
+        nextMapped.customer.enabled && nextMapped.customer.all &&
+        nextMapped.broker.enabled && nextMapped.broker.all &&
+        nextMapped.salesperson.enabled && nextMapped.salesperson.all &&
+        nextMapped.depot.enabled && nextMapped.depot.all
+      return { ...prev, mapped_to: nextMapped }
+    })
+  }
+
+  const updateMappedSelection = (key: MappedToKey, selectedStrIds: string[]) => {
+    const opts = optionsByKey[key]
+    const allSelected = opts.length > 0 && opts.every((o) => selectedStrIds.includes(o.value))
+    const ids = selectedStrIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+    setFormData((prev) => {
+      const nextMapped: MappedToConfig = {
+        ...prev.mapped_to,
+        [key]: {
+          enabled: true,
+          all: allSelected,
+          ids,
+        },
+      }
+      nextMapped.all_dos =
+        nextMapped.customer.enabled && nextMapped.customer.all &&
+        nextMapped.broker.enabled && nextMapped.broker.all &&
+        nextMapped.salesperson.enabled && nextMapped.salesperson.all &&
+        nextMapped.depot.enabled && nextMapped.depot.all
+      return { ...prev, mapped_to: nextMapped }
     })
   }
 
@@ -741,6 +1107,7 @@ export default function SettingsPage() {
               <th className="h-11 px-4 text-left align-middle font-semibold text-slate-600">Username</th>
               <th className="h-11 px-4 text-left align-middle font-semibold text-slate-600">Email</th>
               <th className="h-11 px-4 text-left align-middle font-semibold text-slate-600">Role</th>
+              <th className="h-11 px-4 text-left align-middle font-semibold text-slate-600">Department</th>
               <th className="h-11 px-4 text-center align-middle font-semibold text-slate-600">Status</th>
               <th className="h-11 px-4 text-center align-middle font-semibold text-slate-600">Permissions</th>
               <th className="h-11 px-4 text-center align-middle font-semibold text-slate-600 w-[120px]">Actions</th>
@@ -750,7 +1117,7 @@ export default function SettingsPage() {
             {isUsersLoading && users.length === 0 ? (
               [...Array(6)].map((_, i) => (
                 <tr key={i} className="border-b">
-                  {[...Array(7)].map((_, j) => (
+                  {[...Array(8)].map((_, j) => (
                     <td key={j} className="px-4 py-3">
                       <div className="h-4 w-full bg-slate-100 animate-pulse rounded" />
                     </td>
@@ -759,7 +1126,7 @@ export default function SettingsPage() {
               ))
             ) : filteredUsers.length === 0 ? (
               <tr>
-                <td colSpan={7} className="text-center py-20">
+                <td colSpan={8} className="text-center py-20">
                   <div className="flex flex-col items-center justify-center gap-3 text-muted-foreground">
                     <Users className="h-12 w-12 text-slate-300" />
                     <div>
@@ -780,8 +1147,11 @@ export default function SettingsPage() {
                   <td className="px-4 py-3 align-middle">
                     <Badge variant="outline" className={`rounded-full ${roleBadgeClass(user.role)}`}>
                       <Shield className="h-3 w-3 mr-1" />
-                      {user.role === 'super_admin' ? 'Super Admin' : user.role.charAt(0).toUpperCase() + user.role.slice(1)}
+                      {roleLabel(user.role)}
                     </Badge>
+                  </td>
+                  <td className="px-4 py-3 align-middle text-xs text-slate-600 max-w-[200px] truncate" title={getUserDepartmentSummary(user)}>
+                    {getUserDepartmentSummary(user)}
                   </td>
                   <td className="px-4 py-3 align-middle text-center">
                     <Badge
@@ -863,7 +1233,7 @@ export default function SettingsPage() {
           setSelectedUser(null)
         }
       }}>
-        <DialogContent className="w-full max-w-[95vw] sm:max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="w-full max-w-[95vw] sm:max-w-6xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-lg">
               {selectedUser ? "Edit" : "Create"} User Access
@@ -931,7 +1301,7 @@ export default function SettingsPage() {
                 <Label htmlFor="user-role">Role *</Label>
                 <Select
                   value={formData.role}
-                  onValueChange={(value) => setFormData(prev => ({ ...prev, role: value }))}
+                  onValueChange={handleRoleChange}
                 >
                   <SelectTrigger id="user-role">
                     <SelectValue placeholder="Select role" />
@@ -939,11 +1309,37 @@ export default function SettingsPage() {
                   <SelectContent>
                     {availableRoles.map((role) => (
                       <SelectItem key={role} value={role}>
-                        {role === 'super_admin' ? 'Super Admin' : role.charAt(0).toUpperCase() + role.slice(1)}
+                        {roleLabel(role)}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Department</Label>
+                {isDepartmentsLoading ? (
+                  <div className="flex items-center gap-1.5 h-10 text-xs text-slate-400">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading departments…
+                  </div>
+                ) : (
+                  <MultiCombobox
+                    options={departmentOptions}
+                    values={departmentSelectedValues}
+                    onValuesChange={handleDepartmentValuesChange}
+                    placeholder={isAdminRoleName(formData.role) ? "All Departments" : "Select departments..."}
+                    searchPlaceholder="Search departments..."
+                    emptyText="No departments found."
+                    allLabel="All Departments"
+                    disabled={isAdminRoleName(formData.role)}
+                    showSelectedList={!isAdminRoleName(formData.role) && !formData.departments.all && departmentSelectedValues.length <= 8}
+                    className="h-10 text-sm"
+                  />
+                )}
+                {isAdminRoleName(formData.role) && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Super Admin &amp; Admin have all departments selected by default and cannot be modified.
+                  </p>
+                )}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="user-status">Status</Label>
@@ -980,15 +1376,27 @@ export default function SettingsPage() {
                   </label>
                 </div>
               </div>
-              <div className="grid md:grid-cols-3 gap-3 p-4 border rounded-md max-h-[260px] overflow-y-auto">
-                {PAGE_ACCESS_OPTIONS.map((page) => (
-                  <div key={page} className="flex items-center gap-2">
+              <div
+                className="grid md:grid-flow-col md:grid-cols-5 gap-2 p-3 border rounded-md max-h-[340px] overflow-y-auto"
+                style={{ gridTemplateRows: `repeat(${Math.ceil(PAGE_ACCESS_SORTED.length / 5)}, minmax(0, auto))` }}
+              >
+                {PAGE_ACCESS_SORTED.map((page) => (
+                  <div
+                    key={page}
+                    className={`flex h-full items-start gap-2 rounded-md border px-2.5 py-2 transition-colors ${
+                      isPageEnabled(page) ? "border-blue-200 bg-blue-50/60" : "border-slate-200 bg-white/60 hover:bg-slate-50"
+                    }`}
+                  >
                     <Checkbox
                       id={`page-${page}`}
+                      className="mt-0.5"
                       checked={isPageEnabled(page)}
                       onCheckedChange={() => togglePageAccess(page)}
                     />
-                    <Label htmlFor={`page-${page}`} className="font-normal cursor-pointer text-sm">
+                    <span className="w-6 shrink-0 text-right text-xs tabular-nums text-muted-foreground pt-0.5">
+                      {PAGE_STAGE_NUMBER[page] !== undefined ? PAGE_STAGE_NUMBER[page] : ""}
+                    </span>
+                    <Label htmlFor={`page-${page}`} className="font-normal cursor-pointer text-sm leading-snug">
                       {page}
                     </Label>
                   </div>
@@ -1036,7 +1444,7 @@ export default function SettingsPage() {
                           <Loader2 className="h-3 w-3 animate-spin" /> Fetching depots…
                         </div>
                       ) : (
-                        <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                           {Array.isArray(depots) && depots.map((depo, idx) => (
                             <div key={`${depo.depot_id || idx}-${page}`} className="flex items-center gap-2">
                               <Checkbox
@@ -1132,6 +1540,7 @@ export default function SettingsPage() {
                               <Label htmlFor={`broker-access-${b.id || idx}`} className="text-xs font-normal cursor-pointer truncate">
                                 {b.salesman_name}
                               </Label>
+                              <StatusBadge status={b.status} />
                             </div>
                           ))}
                         </div>
@@ -1157,6 +1566,7 @@ export default function SettingsPage() {
                               <Label htmlFor={`salesperson-access-${s.id || idx}`} className="text-xs font-normal cursor-pointer truncate">
                                 {s.salesman_name}
                               </Label>
+                              <StatusBadge status={s.status} />
                             </div>
                           ))}
                         </div>
@@ -1287,11 +1697,252 @@ export default function SettingsPage() {
                     }
                   />
                   <Label htmlFor="feature-gate_in_photos_mandatory" className="text-sm cursor-pointer font-normal">
-                    Vehicle & Driver Photos Compulsory at Gate-In
+                    Vehicle &amp; Driver Photos Compulsory at Gate-In
+                  </Label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="feature-can_revert"
+                    checked={formData.role === "super_admin" || !!formData.features.can_revert}
+                    disabled={!isSuperAdmin || formData.role === "super_admin"}
+                    onCheckedChange={(checked) =>
+                      setFormData(prev => ({ ...prev, features: { ...prev.features, can_revert: !!checked } }))
+                    }
+                  />
+                  <Label
+                    htmlFor="feature-can_revert"
+                    className={`text-sm font-normal ${!isSuperAdmin ? "text-slate-400 cursor-not-allowed" : "cursor-pointer"}`}
+                    title={!isSuperAdmin ? "Only Super Admin can grant or revoke revert authority" : undefined}
+                  >
+                    Can revert stages to previous page
+                    {!isSuperAdmin && <span className="ml-1 text-[10px] text-slate-400">(Super Admin only)</span>}
                   </Label>
                 </div>
               </div>
             </div>
+
+            {/* Plan Vehicle — Digital Documents Required */}
+            <div className="space-y-2">
+              {(() => {
+                const enabledCount = PLAN_VEHICLE_DOC_OPTIONS.filter((opt) =>
+                  isPlanVehicleDocRequired(formData.features, opt.key)
+                ).length
+                const setAllDocs = (val: boolean) => {
+                  setFormData((prev) => {
+                    const next = { ...prev.features }
+                    for (const opt of PLAN_VEHICLE_DOC_OPTIONS) next[opt.key] = val
+                    return { ...prev, features: next }
+                  })
+                }
+                return (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-start gap-2.5">
+                        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-100 text-blue-700">
+                          <FileCheck2 className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <Label className="text-sm font-semibold text-slate-900">
+                              Plan Vehicle — Digital Documents
+                            </Label>
+                            <Badge
+                              variant="outline"
+                              className="h-5 rounded-full border-blue-200 bg-blue-50 px-2 text-[11px] font-semibold text-blue-700"
+                            >
+                              {enabledCount} / {PLAN_VEHICLE_DOC_OPTIONS.length} Compulsory
+                            </Badge>
+                          </div>
+                          <p className="text-xs text-slate-500">
+                            Toggle each vehicle document individually: checked documents are required/checked in Stage 5 (Plan Vehicle); unchecked documents are skipped for this user.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2.5 text-xs"
+                          onClick={() => setAllDocs(true)}
+                        >
+                          Select All
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2.5 text-xs text-slate-600"
+                          onClick={() => setAllDocs(false)}
+                        >
+                          Clear All
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {PLAN_VEHICLE_DOC_OPTIONS.map((doc) => {
+                        const checked = isPlanVehicleDocRequired(formData.features, doc.key)
+                        return (
+                          <label
+                            key={doc.key}
+                            htmlFor={`feature-${doc.key}`}
+                            className={`flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer transition-all select-none ${
+                              checked
+                                ? "border-blue-200 bg-white shadow-2xs ring-1 ring-blue-100"
+                                : "border-slate-200 bg-slate-50/80 hover:bg-white"
+                            }`}
+                          >
+                            <Checkbox
+                              id={`feature-${doc.key}`}
+                              checked={checked}
+                              className="mt-0.5 shrink-0"
+                              onCheckedChange={(c) =>
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  features: { ...prev.features, [doc.key]: !!c },
+                                }))
+                              }
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="text-xs font-semibold text-slate-900 leading-tight">
+                                  {doc.label}
+                                </span>
+                                <Badge
+                                  variant="outline"
+                                  className={`shrink-0 px-1.5 py-0 text-[10px] font-semibold ${
+                                    checked
+                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                      : "border-slate-200 bg-slate-100 text-slate-500"
+                                  }`}
+                                >
+                                  {checked ? "Required" : "Skipped"}
+                                </Badge>
+                              </div>
+                              <p className="text-[11px] text-slate-500 leading-snug">
+                                {doc.description}
+                              </p>
+                            </div>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })()}
+            </div>
+
+            {/* Mapped to */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-md">Mapped to</Label>
+                {!formData.mapped_to.all_dos &&
+                  !formData.mapped_to.customer.enabled &&
+                  !formData.mapped_to.broker.enabled &&
+                  !formData.mapped_to.salesperson.enabled &&
+                  !formData.mapped_to.depot.enabled && (
+                    <span className="text-xs text-muted-foreground">
+                      Not configured (defaults to All DOs until options are selected)
+                    </span>
+                  )}
+              </div>
+              <div className="space-y-3 p-4 border rounded-md">
+                {/* 1. all DOs */}
+                <div className="grid md:grid-cols-2 gap-3 items-center py-1">
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      id="mapped-all-dos"
+                      checked={formData.mapped_to.all_dos}
+                      onCheckedChange={(checked) => toggleAllDos(!!checked)}
+                    />
+                    <Label htmlFor="mapped-all-dos" className="text-sm cursor-pointer font-medium">
+                      1. all DOs
+                    </Label>
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    Auto-selects all customers, brokers, salespersons &amp; depots
+                  </div>
+                </div>
+
+                {(
+                  [
+                    {
+                      key: "customer" as MappedToKey,
+                      label: "2. all DOs of one or more customer(s)",
+                      allLabel: "all customers",
+                      placeholder: "Select customers...",
+                      searchPlaceholder: "Search customers...",
+                      loading: isCustomersLoading,
+                    },
+                    {
+                      key: "broker" as MappedToKey,
+                      label: "3. all DOs of one or more broker(s)",
+                      allLabel: "all brokers",
+                      placeholder: "Select brokers...",
+                      searchPlaceholder: "Search brokers...",
+                      loading: isBrokersLoading,
+                    },
+                    {
+                      key: "salesperson" as MappedToKey,
+                      label: "4. all DOs of one or more salesperson(s)",
+                      allLabel: "all salespersons",
+                      placeholder: "Select salespersons...",
+                      searchPlaceholder: "Search salespersons...",
+                      loading: isSalespersonsLoading,
+                    },
+                    {
+                      key: "depot" as MappedToKey,
+                      label: "5. all DOs of one or more depot(s)",
+                      allLabel: "all depots",
+                      placeholder: "Select depots...",
+                      searchPlaceholder: "Search depots...",
+                      loading: isDepotsLoading,
+                    },
+                  ] as const
+                ).map((row) => {
+                  const bucket = formData.mapped_to[row.key]
+                  const checked = formData.mapped_to.all_dos || bucket.enabled
+                  const opts = optionsByKey[row.key]
+                  const vals = getMappedValues(row.key)
+                  const showChips = checked && !bucket.all && !formData.mapped_to.all_dos && vals.length <= 10
+                  return (
+                    <div key={row.key} className="grid md:grid-cols-2 gap-3 items-start pt-2 border-t border-slate-100">
+                      <div className="flex items-center gap-2 pt-2">
+                        <Checkbox
+                          id={`mapped-${row.key}`}
+                          checked={checked}
+                          onCheckedChange={(c) => toggleMappedCategory(row.key, !!c)}
+                        />
+                        <Label htmlFor={`mapped-${row.key}`} className="text-sm cursor-pointer font-normal">
+                          {row.label}
+                        </Label>
+                      </div>
+                      <div className="min-w-0">
+                        {row.loading ? (
+                          <div className="flex items-center gap-1.5 h-9 text-xs text-slate-400">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading {row.key}s…
+                          </div>
+                        ) : (
+                          <MultiCombobox
+                            options={opts}
+                            values={vals}
+                            onValuesChange={(next) => updateMappedSelection(row.key, next)}
+                            placeholder={row.placeholder}
+                            searchPlaceholder={row.searchPlaceholder}
+                            allLabel={row.allLabel}
+                            disabled={!checked}
+                            showSelectedList={showChips}
+                            className="h-9 text-xs"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+
           </div>
 
           <DialogFooter>
