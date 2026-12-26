@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation"
 import { Card, CardContent } from "@/components/ui/card"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
 import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
-import { StageListHeader, StageToolbar, StageSegmented, StageFilterSelect, StageDivider, StageColumnsMenu, StageActiveChips, StageHeadCell, StageSortIcon, StageActionBar, StagePagination, StageActionFooter } from "@/components/stage-list"
+import { StageListHeader, StageToolbar, StageSegmented, StageFilterSelect, StageDivider, StageColumnsMenu, StageActiveChips, StageHeadCell, StageSortIcon, StageActionBar, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
 import { stageColumnChips } from "@/components/stage-list-extras"
 import { StageTableHeaderRows, bodyCellClass } from "@/components/stage-table-header-rows"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
@@ -128,6 +128,7 @@ export default function DamageAdjustmentPage() {
     manualSaudaNo: ""
   })
   const [isProcessing, setIsProcessing] = useState(false)
+  const [revertRemarks, setRevertRemarks] = useState("")
   const formatDate = (dateStr: string) => {
     if (!dateStr) return "—";
     try {
@@ -553,6 +554,42 @@ export default function DamageAdjustmentPage() {
         description: extractErrorMessage(error, "An unexpected error occurred"),
         variant: "destructive",
       })
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
+  const handleRevert = async () => {
+    if (!selectedGroup) return
+    if (!revertRemarks.trim()) {
+      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
+      return
+    }
+    const productsToRevert = selectedGroup._allProducts.filter((p: any) =>
+      selectedProducts.includes(p._rowKey)
+    )
+    const damageAdjustmentIds = Array.from(
+      new Set(productsToRevert.map((p: any) => Number(p.id)).filter((id: number) => Number.isFinite(id) && id > 0))
+    ) as number[]
+    if (damageAdjustmentIds.length === 0) {
+      toast({ title: "Error", description: "Please select at least one item to revert", variant: "destructive" })
+      return
+    }
+    setIsProcessing(true)
+    try {
+      const res = await damageAdjustmentApi.revert(damageAdjustmentIds, revertRemarks.trim())
+      if (res.success) {
+        toast({ title: "Reverted to Unloading", description: res.message || `${damageAdjustmentIds.length} item(s) reverted to Unloading.` })
+        await refetchPending()
+        queryClient.invalidateQueries({ queryKey: ["damage-adjustment-history"] })
+        setIsDialogOpen(false)
+        setSelectedItems([])
+        setRevertRemarks("")
+      } else {
+        toast({ title: "Revert Failed", description: extractErrorMessage(res, "Failed to revert items"), variant: "destructive" })
+      }
+    } catch (error: any) {
+      toast({ title: "Revert Failed", description: extractErrorMessage(error, "Failed to revert items"), variant: "destructive" })
     } finally {
       setIsProcessing(false)
     }
@@ -1141,17 +1178,25 @@ export default function DamageAdjustmentPage() {
             )}
 
             <DialogFooter className="mt-6 w-full border-t pt-4 sm:flex-col sm:justify-start">
-              <StageActionFooter
-                // Cancel stays inert while a submit is running (it used to be a disabled button).
-                onCancel={() => setIsDialogOpen(false)}
-                cancelDisabled={isProcessing}
-                actions={[
+              <StageDecisionFooter
+                remarks={revertRemarks}
+                onRemarksChange={setRevertRemarks}
+                remarksPlaceholder="Enter reason for reverting to Unloading..."
+                disabled={isProcessing || isReadOnly}
+                revertActions={[
                   {
-                    label: <>{isProcessing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}Complete Adjustment</>,
-                    onClick: handleSubmit,
-                    disabled: isProcessing || isReadOnly || !settlementComplete(computeSettlement(selectedGroup?._allProducts?.filter((p: any) => selectedProducts.includes(p._rowKey)) ?? []), adjustmentData),
+                    label: isProcessing ? "Processing..." : `Revert to Unloading (${selectedProducts.length})`,
+                    onClick: handleRevert,
+                    disabled: isProcessing || isReadOnly || selectedProducts.length === 0 || !revertRemarks.trim(),
                   },
                 ]}
+                onCancel={() => { setIsDialogOpen(false); setRevertRemarks("") }}
+                cancelDisabled={isProcessing}
+                approve={{
+                  label: <>{isProcessing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}Complete Adjustment</>,
+                  onClick: handleSubmit,
+                  disabled: isProcessing || isReadOnly || !settlementComplete(computeSettlement(selectedGroup?._allProducts?.filter((p: any) => selectedProducts.includes(p._rowKey)) ?? []), adjustmentData),
+                }}
               />
             </DialogFooter>
           </div>

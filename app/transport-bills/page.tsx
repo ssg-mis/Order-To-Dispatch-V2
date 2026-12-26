@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { StageDataCard, type StageDataCol } from "@/components/stage-list-extra/stage-data-card"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { StageActionBar, StagePagination, StageActionFooter } from "@/components/stage-list"
+import { StageActionBar, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -35,6 +35,8 @@ const CASE_LABEL: Record<string, string> = {
   VI: "Vehicle changed",
   VII: "Accident",
   VIII: "Accident - returned via another vehicle",
+  IX: "Vehicle hold by GST officer",
+  X: "Vehicle hold by Traffic police",
 }
 const caseText = (c?: string, leg?: number) => (c ? `Case ${c}${leg && leg > 1 ? " · Leg 2" : ""}` : "")
 
@@ -48,6 +50,7 @@ const statusClass = (s: string) =>
 const dash = (v: any) => (v === null || v === undefined || v === "" ? "—" : String(v))
 
 const tripCols = (): StageDataCol<any>[] => [
+  { id: "dispatch_no", label: "Dispatch No.", align: "left", accessor: (b) => b.dispatch_number || b.trip_key, render: (b) => <span className="font-mono font-bold text-blue-700 whitespace-nowrap">{b.dispatch_number || "—"}</span> },
   { id: "invoice", label: "Invoice / Trip", align: "left", accessor: (b) => b.invoice_no || b.trip_key, render: (b) => <span className="font-bold text-slate-700">{b.invoice_no || b.trip_key}</span> },
   { id: "case", label: "Case", align: "left", accessor: (b) => caseText(b.bill_case, b.leg), cellClassName: "whitespace-nowrap", render: (b) => <span title={CASE_LABEL[b.bill_case] || ""}>{caseText(b.bill_case, b.leg)}</span> },
 ]
@@ -113,6 +116,7 @@ export default function TransportBillsPage() {
   const [voucher, setVoucher] = useState({ no: "", date: today(), amount: "", copy: "", copyName: "", remarks: "" })
   const [uploading, setUploading] = useState(false)
   const [isProcessing, setIsProcessing] = useState(false)
+  const [revertRemarks, setRevertRemarks] = useState("")
 
   const filters = {
     search: filterValues.search || undefined,
@@ -189,7 +193,9 @@ export default function TransportBillsPage() {
 
   // Live "Actual Transportation" figures while the advances are being edited
   const actTotal = round2(num(adv.cash) + num(adv.bank) + num(adv.diesel))
-  const actNet = calc ? round2(num(calc.totalBhada) - num(calc.tdsAmount) - num(calc.lossDeduction) - actTotal) : 0
+  const actNet = calc
+    ? round2(num(calc.totalBhada) + num(calc.haltingCharges) + num(calc.holdReimbursement) - num(calc.tdsAmount) - num(calc.lossDeduction) - num(calc.holdDeduction) - actTotal)
+    : 0
   const advancesChanged = !!calc && (num(adv.cash) !== num(calc.act.cash) || num(adv.bank) !== num(calc.act.bank) || num(adv.diesel) !== num(calc.act.diesel))
 
   const refresh = () => {
@@ -233,6 +239,33 @@ export default function TransportBillsPage() {
     if (ok) setSelectedId(null)
   }
 
+  const handleRevert = async () => {
+    if (!openId || isReadOnly) return
+    if (!revertRemarks.trim()) {
+      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
+      return
+    }
+    setIsProcessing(true)
+    try {
+      const res = await transportBillApi.revert(openId, revertRemarks.trim())
+      if (res.success) {
+        toast({ title: "Reverted", description: res.message || "Transport bill reverted." })
+        setRevertRemarks("")
+        if (res.data?.target !== "Pending") {
+          setOpenId(null)
+          setSelectedId(null)
+        }
+        refresh()
+      } else {
+        toast({ title: "Revert Failed", description: res.message || "Could not revert transport bill", variant: "destructive" })
+      }
+    } catch (error: any) {
+      toast({ title: "Revert Failed", description: error?.message || "Could not revert transport bill", variant: "destructive" })
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
   const handleVoucher = () =>
     run(
       () => transportBillApi.recordVoucher(openId as number, {
@@ -259,12 +292,19 @@ export default function TransportBillsPage() {
 
   const selected = useMemo(() => pending.find((b) => b.id === selectedId), [pending, selectedId])
 
-  const calcRows: { label: string; hint?: string; tb: number; act: number; editKey?: "cash" | "bank" | "diesel"; strong?: boolean; minus?: boolean }[] = calc
+  const actAdvSourceLabel = detail?.trip?.isSalesReturn ? "Issue Return Docs (Stage 19)" : "Make Invoice (Stage 9)"
+  const hasHoldLines = !!calc && (num(calc.haltingCharges) > 0 || num(calc.holdReimbursement) > 0 || num(calc.holdDeduction) > 0 || (calc.holdIncidents?.length ?? 0) > 0)
+  const calcRows: { label: string; hint?: string; tb: number; act: number; editKey?: "cash" | "bank" | "diesel"; strong?: boolean; minus?: boolean; plus?: boolean }[] = calc
     ? [
         { label: "Total Bhada", hint: calc.rateType === "Bhada Rate" ? `Rate (₹ per MT) ${fmtAmount(calc.rateOrAmount, 2)} × weight (MT) ${fmtNum(calc.weightMt, 4)}, rounded to the rupee` : calc.rateType === "Fixed Bhada" ? "Fixed Bhada" : "", tb: calc.totalBhada, act: calc.totalBhada, strong: true },
         { label: `TDS${calc.tdsSection ? ` (${calc.tdsSection} @ ${calc.tdsRate}%)` : " u/s 194C"}`, tb: calc.tdsAmount, act: calc.tdsAmount, minus: true },
-        { label: "Loss in transit borne by Transporter", hint: "As decided at Stage 14: Unloading", tb: calc.lossDeduction, act: calc.lossDeduction, minus: true },
-        { label: "Advance Cash", hint: "Planned at Plan Vehicle / given at Make Invoice", tb: calc.tb.cash, act: num(adv.cash), editKey: "cash", minus: true },
+        { label: "Loss in transit borne by Transporter", hint: detail?.trip?.isSalesReturn ? "As decided at Stage 18: Unload Returned Stock" : "As decided at Stage 14: Unloading", tb: calc.lossDeduction, act: calc.lossDeduction, minus: true },
+        ...(hasHoldLines ? [
+          { label: "Halting Charges (Hold)", hint: "GST Officer / Traffic Police hold halting", tb: num(calc.haltingCharges), act: num(calc.haltingCharges), plus: true },
+          { label: "Paid by Transporter (on behalf of Company)", hint: "Reimbursed from Case IX / X hold record", tb: num(calc.holdReimbursement), act: num(calc.holdReimbursement), plus: true },
+          { label: "Penalty / Expenses & Stock Loss (Transporter share)", hint: "Deducted from Case IX / X hold record", tb: num(calc.holdDeduction), act: num(calc.holdDeduction), minus: true },
+        ] : []),
+        { label: "Advance Cash", hint: `Planned at Stage 5: Plan Vehicle / given at ${actAdvSourceLabel}`, tb: calc.tb.cash, act: num(adv.cash), editKey: "cash", minus: true },
         { label: "Advance Bank", tb: calc.tb.bank, act: num(adv.bank), editKey: "bank", minus: true },
         { label: "Advance Diesel", tb: calc.tb.diesel, act: num(adv.diesel), editKey: "diesel", minus: true },
       ]
@@ -414,6 +454,7 @@ export default function TransportBillsPage() {
                 <div className="space-y-4 rounded-lg border bg-white p-4 shadow-sm sm:p-6">
                   <SectionTitle icon={Truck}>Vehicle &amp; Driver</SectionTitle>
                   <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                    <Field label="Dispatch No. (DISP)" value={bill.dispatch_number || detail.trip?.dispatchNumber || "—"} className="font-mono text-blue-700" />
                     <Field label="Vehicle No." value={detail.vehicle?.registration_no} />
                     <Field label="Vehicle Type" value={detail.vehicle?.vehicle_type} />
                     <Field label="Driver" value={detail.vehicle?.driver_name} />
@@ -544,23 +585,23 @@ export default function TransportBillsPage() {
                       <TableHeader>
                         <TableRow className="bg-slate-50">
                           <TableHead className="px-4 text-left text-xs">Particulars</TableHead>
-                          <TableHead className="px-4 text-right text-xs">Transportation To Be (₹)<span className="block text-[10px] font-normal text-slate-500">the 6 amounts: Plan Vehicle (Stage 5) and Make Invoice (Stage 9)</span></TableHead>
-                          <TableHead className="px-4 text-right text-xs">Actual Transportation (₹)<span className="block text-[10px] font-normal text-slate-500">{locked ? "frozen on approval" : "from Make Invoice (Stage 9) - adjustable until approval"}</span></TableHead>
+                          <TableHead className="px-4 text-right text-xs">Transportation To Be (₹)<span className="block text-[10px] font-normal text-slate-500">the 6 amounts: Plan Vehicle (Stage 5) and {actAdvSourceLabel}</span></TableHead>
+                          <TableHead className="px-4 text-right text-xs">Actual Transportation (₹)<span className="block text-[10px] font-normal text-slate-500">{locked ? "frozen on approval" : `from ${actAdvSourceLabel} - adjustable until approval`}</span></TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {calcRows.map((r) => (
                           <TableRow key={r.label}>
                             <TableCell className="px-4 text-left text-xs">
-                              <span className={cn("font-medium", r.strong && "font-bold")}>{r.minus ? "Less: " : ""}{r.label}</span>
+                              <span className={cn("font-medium", r.strong && "font-bold")}>{r.minus ? "Less: " : r.plus ? "Add: " : ""}{r.label}</span>
                               {r.hint && <span className="block text-[10px] text-slate-500">{r.hint}</span>}
                             </TableCell>
                             <TableCell className="px-4 text-right font-mono text-xs tabular-nums">
                               {r.editKey ? (
                                 // the 6 amounts: the advance planned at Plan Vehicle and the one given at Make Invoice
                                 <span className="inline-flex flex-col items-end gap-0.5">
-                                  <span>{fmtAmount(r.tb, 2)}<span className="ml-1 text-[10px] text-slate-500">Plan Vehicle</span></span>
-                                  <span className="text-slate-600">{fmtAmount(calc.invoiceAdvances?.[r.editKey], 2)}<span className="ml-1 text-[10px] text-slate-500">Make Invoice</span></span>
+                                  <span>{fmtAmount(r.tb, 2)}<span className="ml-1 text-[10px] text-slate-500">Plan Vehicle (Stage 5)</span></span>
+                                  <span className="text-slate-600">{fmtAmount(calc.invoiceAdvances?.[r.editKey], 2)}<span className="ml-1 text-[10px] text-slate-500">{detail?.trip?.isSalesReturn ? "Stage 19 Return Docs" : "Make Invoice (Stage 9)"}</span></span>
                                 </span>
                               ) : (
                                 fmtAmount(r.tb, 2)
@@ -596,6 +637,28 @@ export default function TransportBillsPage() {
                 </div>
 
                 {/* Approval */}
+                {Array.isArray(calc.holdIncidents) && calc.holdIncidents.length > 0 && (
+                  <div className="space-y-4 rounded-lg border border-amber-200 bg-amber-50/30 p-4 shadow-sm sm:p-6">
+                    <SectionTitle icon={Receipt}>Vehicle Hold Details (Case IX / Case X)</SectionTitle>
+                    {calc.holdIncidents.map((h: any, idx: number) => (
+                      <div key={h.id ?? idx} className="grid grid-cols-2 gap-4 rounded-md border bg-white p-3 md:grid-cols-4">
+                        <Field label="Hold Type" value={h.hold_type === "gst_hold" ? "Case IX: GST Officer Hold" : "Case X: Traffic Police Hold"} />
+                        <Field label="Captured At" value={h.source_stage === "gate_in" ? "Stage 6: Gate In" : "Stage 13: Reach Vehicle"} />
+                        <Field label="Hold / Release Date" value={`${fmtDate(h.hold_date)} → ${fmtDate(h.release_date)}`} />
+                        <Field label="Location" value={h.hold_location} />
+                        <Field label="Halting Charges (+)" value={fmtAmount(h.halting_charges, 2)} className="text-emerald-700" />
+                        <Field label="Penalty / Other Exp." value={`${fmtAmount(h.penalty_amount, 2)}${num(h.other_expenses) > 0 ? ` + ${fmtAmount(h.other_expenses, 2)}` : ""}`} />
+                        <Field label="Pen./Exp. Bear (Co / Tr / Cu)" value={`${fmtAmount(h.penalty_expense_borne_by_company, 0)} / ${fmtAmount(h.penalty_expense_borne_by_transporter, 0)} / ${fmtAmount(h.penalty_expense_borne_by_customer, 0)}`} />
+                        <Field label="Stock Loss (Co / Tr / Cu)" value={`${fmtAmount(h.stock_loss_amount, 2)} (${fmtAmount(h.stock_loss_borne_by_company, 0)} / ${fmtAmount(h.stock_loss_borne_by_transporter, 0)} / ${fmtAmount(h.stock_loss_borne_by_customer, 0)})`} />
+                        <Field label="Paid by Transporter (+)" value={fmtAmount(h.paid_by_transporter, 2)} className="text-emerald-700" />
+                        <Field label="Paid by Co / Emp / Cust" value={`${fmtAmount(h.paid_by_company, 0)} / ${fmtAmount(h.paid_by_employee, 0)} / ${fmtAmount(h.paid_by_customer, 0)}`} />
+                        <Field label="Paid-By Notes" value={h.paid_by_notes} />
+                        <Field label="Remarks" value={h.remarks} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <div className="space-y-3 rounded-lg border bg-white p-4 shadow-sm sm:p-6">
                   <SectionTitle icon={BadgeCheck}>Approval</SectionTitle>
                   {locked ? (
@@ -668,47 +731,85 @@ export default function TransportBillsPage() {
             )}
 
             <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 -mx-3 sm:-mx-6 -mb-3 sm:-mb-6 px-3 sm:px-6 py-4 sm:flex-col sm:justify-start">
-              <StageActionFooter
-                onCancel={closeBill}
-                cancelLabel="Close"
-                cancelDisabled={isProcessing}
-                actions={[
-                  ...(detail && !locked ? [{
-                    label: (
-                      <>
-                        {isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-                        Save Actual Transportation
-                      </>
-                    ),
-                    onClick: handleSave,
-                    disabled: isProcessing || isReadOnly,
-                    className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
-                  }] : []),
-                  ...(detail && !locked && bill.status === "Submitted" && canApprove ? [{
-                    label: (
-                      <>
-                        <BadgeCheck className="mr-2 h-4 w-4" />
-                        Approve &amp; Lock
-                      </>
-                    ),
-                    onClick: handleApprove,
-                    disabled: isProcessing || isReadOnly || advancesChanged,
-                    title: advancesChanged ? "Save the changed advances first" : "",
-                    className: "min-w-[150px] bg-emerald-600 hover:bg-emerald-700",
-                  }] : []),
-                  ...(detail && locked && !hasVoucher ? [{
-                    label: (
-                      <>
-                        {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                        Record Payment Voucher
-                      </>
-                    ),
-                    onClick: handleVoucher,
-                    disabled: isProcessing || isReadOnly || !voucher.no.trim() || !voucher.date,
-                    className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
-                  }] : []),
-                ]}
-              />
+              {detail && !locked ? (() => {
+                const target = detail?.revertTarget || (bill?.status === "Submitted" ? "Pending" : "Unloading")
+                return (
+                  <StageDecisionFooter
+                    remarks={revertRemarks}
+                    onRemarksChange={setRevertRemarks}
+                    remarksPlaceholder={bill?.status === "Submitted" ? "Enter reason to unlock back to Pending..." : `Enter reason for reverting to ${target}...`}
+                    disabled={isProcessing || isReadOnly}
+                    revertActions={[
+                      {
+                        label: isProcessing ? "Processing..." : `Revert to ${target}`,
+                        onClick: handleRevert,
+                        disabled: isProcessing || isReadOnly || !revertRemarks.trim(),
+                      },
+                    ]}
+                  extraActions={[
+                    ...(bill?.status === "Submitted" && canApprove ? [{
+                      label: (
+                        <>
+                          {isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                          Save Actual Transportation
+                        </>
+                      ),
+                      onClick: handleSave,
+                      disabled: isProcessing || isReadOnly,
+                      className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
+                    }] : []),
+                  ]}
+                  onCancel={() => { setRevertRemarks(""); closeBill() }}
+                  cancelLabel="Close"
+                  cancelDisabled={isProcessing}
+                  approve={
+                    bill?.status === "Submitted" && canApprove
+                      ? {
+                          label: (
+                            <>
+                              <BadgeCheck className="mr-2 h-4 w-4" />
+                              Approve &amp; Lock
+                            </>
+                          ),
+                          onClick: handleApprove,
+                          disabled: isProcessing || isReadOnly || advancesChanged,
+                          title: advancesChanged ? "Save the changed advances first" : "",
+                          className: "min-w-[150px] bg-emerald-600 hover:bg-emerald-700",
+                        }
+                      : {
+                          label: (
+                            <>
+                              {isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                              Save Actual Transportation
+                            </>
+                          ),
+                          onClick: handleSave,
+                          disabled: isProcessing || isReadOnly,
+                          className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
+                        }
+                  }
+                />
+                )
+              })() : (
+                <StageActionFooter
+                  onCancel={closeBill}
+                  cancelLabel="Close"
+                  cancelDisabled={isProcessing}
+                  actions={[
+                    ...(detail && locked && !hasVoucher ? [{
+                      label: (
+                        <>
+                          {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                          Record Payment Voucher
+                        </>
+                      ),
+                      onClick: handleVoucher,
+                      disabled: isProcessing || isReadOnly || !voucher.no.trim() || !voucher.date,
+                      className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
+                    }] : []),
+                  ]}
+                />
+              )}
             </DialogFooter>
           </div>
         </DialogContent>

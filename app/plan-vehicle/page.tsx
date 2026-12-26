@@ -32,6 +32,7 @@ import { isIncomingGatePassCategory } from "@/lib/dispatch-slip-pdf"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
 import { useAuth } from "@/hooks/use-auth"
+import { isPlanVehicleDocRequired } from "@/lib/plan-vehicle-docs"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { StageHistoryTab } from "@/components/workflow/stage-history-tab"
 import { usePersistedColumns } from "@/hooks/use-persisted-columns"
@@ -658,12 +659,63 @@ export default function PlanVehiclePage() {
     if (!vehicleModalForm.vehicle_type?.trim()) vErrors.vehicle_type = 'Vehicle Type is required'
     if (!vehicleModalForm.transporter?.trim()) vErrors.transporter = 'Transporter is required'
 
-    const permitApplies = vehicleModalForm.gvw !== '' && Number(vehicleModalForm.gvw) > 3000
-    if (permitApplies && !vehicleModalForm.state_permit_image) {
-      vErrors.state_permit_image = 'State Permit document is required'
+    const reqFitness = isPlanVehicleDocRequired(user?.features, "pv_doc_fitness")
+    const reqInsurance = isPlanVehicleDocRequired(user?.features, "pv_doc_insurance")
+    const reqTax = isPlanVehicleDocRequired(user?.features, "pv_doc_tax_copy")
+    const reqPollution = isPlanVehicleDocRequired(user?.features, "pv_doc_pollution")
+    const reqStatePermit = isPlanVehicleDocRequired(user?.features, "pv_doc_state_permit")
+    const reqNationalPermit = isPlanVehicleDocRequired(user?.features, "pv_doc_national_permit")
+
+    const isExplicit = (k: string) => typeof user?.features?.[k] === 'boolean'
+    const isElectricFuel = String(vehicleModalForm.fuel_type || '').trim().toLowerCase().startsWith('electric')
+
+    if (reqFitness && isExplicit("pv_doc_fitness")) {
+      if (!vehicleModalForm.fitness) vErrors.fitness = 'Fitness Expiry is required'
+      if (!vehicleModalForm.fitness_image) vErrors.fitness_image = 'Fitness document is required'
+    }
+    if (reqInsurance && isExplicit("pv_doc_insurance")) {
+      if (!vehicleModalForm.insurance) vErrors.insurance = 'Insurance Expiry is required'
+      if (!vehicleModalForm.insurance_image) vErrors.insurance_image = 'Insurance document is required'
+    }
+    if (reqTax && isExplicit("pv_doc_tax_copy")) {
+      if (roadTaxType === 'expiry') {
+        if (!vehicleModalForm.road_tax) vErrors.road_tax = 'Road Tax Expiry is required'
+        if (!vehicleModalForm.road_tax_image) vErrors.road_tax_image = 'Road Tax document is required'
+      } else if (!vehicleModalForm.life_time_tax_image) {
+        vErrors.life_time_tax_image = 'Life time tax document is required'
+      }
+    }
+    if (reqPollution && isExplicit("pv_doc_pollution") && !isElectricFuel) {
+      if (!vehicleModalForm.pollution) vErrors.pollution = 'Pollution Expiry is required'
+      if (!vehicleModalForm.pollution_image) vErrors.pollution_image = 'Pollution document is required'
     }
 
-    Object.assign(vErrors, { ...getVehicleDocFileErrors(vehicleModalForm, roadTaxType), ...vErrors })
+    const permitApplies = vehicleModalForm.gvw !== '' && Number(vehicleModalForm.gvw) > 3000
+    if (permitApplies && reqStatePermit) {
+      if (!vehicleModalForm.state_permit_image) vErrors.state_permit_image = 'State Permit document is required'
+      if (isExplicit("pv_doc_state_permit") && !vehicleModalForm.state_permit) {
+        vErrors.state_permit = 'State Permit Expiry is required'
+      }
+    }
+    if (permitApplies && reqNationalPermit && isExplicit("pv_doc_national_permit") && isInterState) {
+      if (!vehicleModalForm.national_permit) vErrors.national_permit = 'National Permit Expiry is required'
+      if (!vehicleModalForm.national_permit_image) vErrors.national_permit_image = 'National Permit document is required'
+    }
+
+    const docFileErrors = getVehicleDocFileErrors(vehicleModalForm, roadTaxType)
+    const filteredDocFileErrors: Record<string, string> = {}
+    const fileToRequired: Record<string, boolean> = {
+      fitness_image: reqFitness,
+      insurance_image: reqInsurance,
+      road_tax_image: reqTax,
+      pollution_image: reqPollution,
+      state_permit_image: reqStatePermit,
+      national_permit_image: reqNationalPermit,
+    }
+    for (const [k, msg] of Object.entries(docFileErrors)) {
+      if (fileToRequired[k] !== false) filteredDocFileErrors[k] = msg
+    }
+    Object.assign(vErrors, { ...filteredDocFileErrors, ...vErrors })
 
     const regNo = vehicleModalForm.registration_no?.trim().toUpperCase()
     const duplicate = vehicleMaster.find((v: any) =>
@@ -1665,16 +1717,48 @@ export default function PlanVehiclePage() {
     const validationErrors: string[] = [];
     const docWarnings: string[] = [];
 
-    if (isBanari) {
-      const hasVehicle = !!vehicleNumber.trim();
-      if (!hasVehicle && !freightData.transporterName.trim()) {
+    const pvDocRequired: Record<string, boolean> = {
+      fitness: isPlanVehicleDocRequired(user?.features, "pv_doc_fitness"),
+      fitness_end_date: isPlanVehicleDocRequired(user?.features, "pv_doc_fitness"),
+      insurance: isPlanVehicleDocRequired(user?.features, "pv_doc_insurance"),
+      insurance_end_date: isPlanVehicleDocRequired(user?.features, "pv_doc_insurance"),
+      tax_copy: isPlanVehicleDocRequired(user?.features, "pv_doc_tax_copy"),
+      tax_end_date: isPlanVehicleDocRequired(user?.features, "pv_doc_tax_copy"),
+      polution: isPlanVehicleDocRequired(user?.features, "pv_doc_pollution"),
+      pollution_end_date: isPlanVehicleDocRequired(user?.features, "pv_doc_pollution"),
+      permit1: isPlanVehicleDocRequired(user?.features, "pv_doc_state_permit"),
+      permit1_end_date: isPlanVehicleDocRequired(user?.features, "pv_doc_state_permit"),
+      permit2_out_state: isPlanVehicleDocRequired(user?.features, "pv_doc_national_permit"),
+      permit2_end_date: isPlanVehicleDocRequired(user?.features, "pv_doc_national_permit"),
+    };
+
+    const hasExplicitSetting: Record<string, boolean> = {
+      fitness: typeof user?.features?.pv_doc_fitness === 'boolean',
+      fitness_end_date: typeof user?.features?.pv_doc_fitness === 'boolean',
+      insurance: typeof user?.features?.pv_doc_insurance === 'boolean',
+      insurance_end_date: typeof user?.features?.pv_doc_insurance === 'boolean',
+      tax_copy: typeof user?.features?.pv_doc_tax_copy === 'boolean',
+      tax_end_date: typeof user?.features?.pv_doc_tax_copy === 'boolean',
+      polution: typeof user?.features?.pv_doc_pollution === 'boolean',
+      pollution_end_date: typeof user?.features?.pv_doc_pollution === 'boolean',
+      permit1: typeof user?.features?.pv_doc_state_permit === 'boolean',
+      permit1_end_date: typeof user?.features?.pv_doc_state_permit === 'boolean',
+      permit2_out_state: typeof user?.features?.pv_doc_national_permit === 'boolean',
+      permit2_end_date: typeof user?.features?.pv_doc_national_permit === 'boolean',
+    };
+
+    const hasAnyExplicitSetting = Object.values(hasExplicitSetting).some(Boolean);
+    const hasVehicle = !!vehicleNumber.trim();
+
+    if (isBanari || hasAnyExplicitSetting) {
+      if (isBanari && !hasVehicle && !freightData.transporterName.trim()) {
         validationErrors.push("Either a Vehicle No. or a Transporter Name is required");
       }
 
-      // Everything below only applies once a specific vehicle has actually been
-      // selected — if the user went the "Transporter only" route (vehicle not
-      // yet known, to be filled in later at Gate In per spec), there's no
-      // vehicle to check documents/overload/permits against yet.
+      // Check digital documents & expiry once a vehicle is selected:
+      // - Explicit user setting `true` enforces on ALL depots (dalna zaruri hai);
+      // - Explicit user setting `false` skips completely (no error, no warning);
+      // - Unconfigured (legacy) users fall back to BANARI-only checks.
       if (hasVehicle) {
         const vehicleDocs = [
           { key: 'fitness', label: 'Fitness' },
@@ -1694,6 +1778,9 @@ export default function PlanVehiclePage() {
         const isPermitApplicable = vehicleData.gvw !== '' && Number(vehicleData.gvw) > 3000;
 
         for (const doc of vehicleDocs) {
+          const explicit = hasExplicitSetting[doc.key];
+          if (!isBanari && !(explicit && pvDocRequired[doc.key])) continue;
+          if (!pvDocRequired[doc.key]) continue;
           const val = vehicleData[doc.key as keyof typeof vehicleData];
           if (doc.key === 'permit2_out_state' || doc.key === 'permit2_end_date') continue;
           if ((doc.key === 'permit1' || doc.key === 'permit1_end_date') && !isPermitApplicable) continue;
@@ -1701,20 +1788,17 @@ export default function PlanVehiclePage() {
           if ((doc.key === 'polution' || doc.key === 'pollution_end_date') && String(vehicleData.fuel_type || '').trim().toLowerCase().startsWith('electric')) continue;
 
           if (!val) {
-            const message = `${doc.label} is missing for this vehicle. Please upload/fill it before confirming the vehicle plan for BANARI.`;
-            if (doc.key === 'tax_copy' || doc.key === 'tax_end_date' || doc.key === 'polution' || doc.key === 'pollution_end_date') {
-              docWarnings.push(message);
-            } else {
-              validationErrors.push(message);
-            }
+            validationErrors.push(`${doc.label} is missing for this vehicle. Please upload/fill it in Vehicle Master before confirming.`);
           }
         }
 
-        if (!vehicleData.checkStatus) {
-          validationErrors.push("Vehicle Check Status is required");
-        }
-        if (vehicleData.checkStatus === "Reject" && !vehicleData.remarks.trim()) {
-          validationErrors.push("Vehicle Remarks are required for rejection");
+        if (isBanari) {
+          if (!vehicleData.checkStatus) {
+            validationErrors.push("Vehicle Check Status is required");
+          }
+          if (vehicleData.checkStatus === "Reject" && !vehicleData.remarks.trim()) {
+            validationErrors.push("Vehicle Remarks are required for rejection");
+          }
         }
 
         const dateFields = [
@@ -1727,37 +1811,35 @@ export default function PlanVehiclePage() {
         ];
 
         for (const field of dateFields) {
+          const explicit = hasExplicitSetting[field.key];
+          if (!isBanari && !(explicit && pvDocRequired[field.key])) continue;
+          if (!pvDocRequired[field.key]) continue;
           const dateVal = vehicleData[field.key as keyof typeof vehicleData];
           if (dateVal && dateVal < minDate) {
-            const message = `${field.label} End Date must be at least 5 days from today (Min: ${formatDate(minDate)})`;
-            if (field.key === 'tax_end_date' || field.key === 'pollution_end_date') {
-              docWarnings.push(message);
-            } else {
-              validationErrors.push(message);
-            }
+            validationErrors.push(`${field.label} End Date must be at least 5 days from today (Min: ${formatDate(minDate)})`);
           }
         }
 
-        const passingWt = effectivePassing;
-        const isOverloaded = passingWt > 0 && totalPackingWeightFromSku > passingWt;
-        if (isOverloaded && !freightData.overloadRemarks.trim()) {
-          validationErrors.push("Overload remarks are mandatory as the vehicle is overloaded.");
+        if (isBanari) {
+          const passingWt = effectivePassing;
+          const isOverloaded = passingWt > 0 && totalPackingWeightFromSku > passingWt;
+          if (isOverloaded && !freightData.overloadRemarks.trim()) {
+            validationErrors.push("Overload remarks are mandatory as the vehicle is overloaded.");
+          }
         }
 
-        if (isInterState && Number(vehicleData.gvw) > 3000 && (!vehicleData.permit2_end_date || !vehicleData.permit2_out_state || vehicleData.permit2_out_state === 'pending')) {
+        if ((isBanari || hasExplicitSetting.permit2_out_state) && pvDocRequired.permit2_out_state && isInterState && Number(vehicleData.gvw) > 3000 && (!vehicleData.permit2_end_date || !vehicleData.permit2_out_state || vehicleData.permit2_out_state === 'pending')) {
           validationErrors.push("National / Other State Permit is mandatory for interstate dispatches.");
         }
       }
     }
 
-    // Route must be confirmed on every depot once a vehicle is selected.
-    if (vehicleNumber.trim() && routeNeedsConfirm) {
+    // Route must be confirmed on every depot once a vehicle is selected (only needed when National Permit check is enabled).
+    if (pvDocRequired.permit2_out_state && vehicleNumber.trim() && routeNeedsConfirm) {
       validationErrors.push("Delivery state could not be detected. Select the Route (National / Within State) before dispatch.");
     }
 
-    // Client spec: warn the user if any of the selected vehicle's documents have
-    // expired. BANARI already gets the full check above; for the other depots
-    // this is a warning only (never blocks the plan).
+    // Non-Banari expiry warnings for any unconfigured (legacy) document fields that aren't explicitly false/true.
     if (!isBanari && vehicleNumber.trim()) {
       const todayStr = new Date().toISOString().split("T")[0];
       const expiryFields = [
@@ -1769,12 +1851,14 @@ export default function PlanVehiclePage() {
         { key: 'permit2_end_date', label: 'Permit 2' },
       ];
       for (const field of expiryFields) {
+        if (hasExplicitSetting[field.key]) continue; // Already strictly checked (if true) or skipped (if false) above
+        if (!pvDocRequired[field.key]) continue;
         const dateVal = vehicleData[field.key as keyof typeof vehicleData];
         if (dateVal && String(dateVal) < todayStr) {
           docWarnings.push(`${field.label} has expired (valid up to ${formatDate(String(dateVal))}).`);
         }
       }
-      if (isInterState && Number(vehicleData.gvw) > 3000 && (!vehicleData.permit2_end_date || !vehicleData.permit2_out_state || vehicleData.permit2_out_state === 'pending')) {
+      if (!hasExplicitSetting.permit2_out_state && pvDocRequired.permit2_out_state && isInterState && Number(vehicleData.gvw) > 3000 && (!vehicleData.permit2_end_date || !vehicleData.permit2_out_state || vehicleData.permit2_out_state === 'pending')) {
         docWarnings.push("National / Other State Permit is missing for an interstate dispatch.");
       }
     }
@@ -2673,19 +2757,19 @@ export default function PlanVehiclePage() {
                       ) : (
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                           {([
-                            { key: 'fitness', fileKey: 'fitness_file_name', dateKey: 'fitness_end_date', label: 'Fitness', applicable: true },
-                            { key: 'insurance', fileKey: 'insurance_file_name', dateKey: 'insurance_end_date', label: 'Insurance', applicable: true },
-                            { key: 'tax_copy', fileKey: 'tax_file_name', dateKey: 'tax_end_date', label: 'Tax Copy', applicable: true },
-                            { key: 'polution', fileKey: 'pollution_file_name', dateKey: 'pollution_end_date', label: 'Pollution', applicable: !String(vehicleData.fuel_type || '').trim().toLowerCase().startsWith('electric') },
-                            { key: 'permit1', fileKey: 'permit1_file_name', dateKey: 'permit1_end_date', label: 'State Permit', applicable: Number(vehicleData.gvw) > 3000 },
-                            { key: 'permit2_out_state', fileKey: 'permit2_file_name', dateKey: 'permit2_end_date', label: 'National / Other State Permit', applicable: !routeNeedsConfirm && isInterState && Number(vehicleData.gvw) > 3000 },
+                            { key: 'fitness', fileKey: 'fitness_file_name', dateKey: 'fitness_end_date', label: 'Fitness', applicable: true, userRequired: isPlanVehicleDocRequired(user?.features, "pv_doc_fitness") },
+                            { key: 'insurance', fileKey: 'insurance_file_name', dateKey: 'insurance_end_date', label: 'Insurance', applicable: true, userRequired: isPlanVehicleDocRequired(user?.features, "pv_doc_insurance") },
+                            { key: 'tax_copy', fileKey: 'tax_file_name', dateKey: 'tax_end_date', label: 'Tax Copy', applicable: true, userRequired: isPlanVehicleDocRequired(user?.features, "pv_doc_tax_copy") },
+                            { key: 'polution', fileKey: 'pollution_file_name', dateKey: 'pollution_end_date', label: 'Pollution', applicable: !String(vehicleData.fuel_type || '').trim().toLowerCase().startsWith('electric'), userRequired: isPlanVehicleDocRequired(user?.features, "pv_doc_pollution") },
+                            { key: 'permit1', fileKey: 'permit1_file_name', dateKey: 'permit1_end_date', label: 'State Permit', applicable: Number(vehicleData.gvw) > 3000, userRequired: isPlanVehicleDocRequired(user?.features, "pv_doc_state_permit") },
+                            { key: 'permit2_out_state', fileKey: 'permit2_file_name', dateKey: 'permit2_end_date', label: 'National / Other State Permit', applicable: !routeNeedsConfirm && isInterState && Number(vehicleData.gvw) > 3000, userRequired: isPlanVehicleDocRequired(user?.features, "pv_doc_national_permit") },
                           ] as const).map(doc => {
                             const docUrl = vehicleData[doc.key] && vehicleData[doc.key] !== 'pending' ? vehicleData[doc.key] : null;
                             const dateVal = vehicleData[doc.dateKey];
                             const isLifetime = doc.key === 'tax_copy' && vehicleData.is_lifetime_tax;
                             const todayStr = new Date().toISOString().split("T")[0];
-                            const isExpired = !isLifetime && dateVal && dateVal < todayStr;
-                            const isExpiringSoon = !isLifetime && dateVal && !isExpired && dateVal < minDate;
+                            const isExpired = doc.userRequired && !isLifetime && dateVal && dateVal < todayStr;
+                            const isExpiringSoon = doc.userRequired && !isLifetime && dateVal && !isExpired && dateVal < minDate;
                             const isPdf = typeof docUrl === 'string' && docUrl.toLowerCase().split('?')[0].endsWith('.pdf');
 
                             return (
@@ -2693,9 +2777,11 @@ export default function PlanVehiclePage() {
                                 "bg-white border rounded-xl p-3 flex flex-col justify-between gap-2.5 min-w-0 shadow-xs",
                                 !doc.applicable
                                   ? "opacity-45 grayscale bg-slate-50 border-slate-200"
-                                  : docUrl
-                                    ? "border-slate-200 hover:border-slate-300 transition-colors"
-                                    : "border-dashed border-slate-300"
+                                  : !doc.userRequired
+                                    ? "opacity-75 bg-slate-50/70 border-slate-200"
+                                    : docUrl
+                                      ? "border-slate-200 hover:border-slate-300 transition-colors"
+                                      : "border-dashed border-slate-300"
                               )}>
                                 {/* Header: Label + Status Badge */}
                                 <div className="flex items-center justify-between gap-1.5">
@@ -2706,6 +2792,10 @@ export default function PlanVehiclePage() {
                                     <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 bg-slate-100 text-slate-400 border-slate-200 shrink-0 font-medium">
                                       N/A
                                     </Badge>
+                                  ) : !doc.userRequired ? (
+                                    <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 bg-slate-100 text-slate-500 border-slate-200 shrink-0 font-medium">
+                                      Not Required
+                                    </Badge>
                                   ) : docUrl ? (
                                     <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 bg-emerald-50 text-emerald-700 border-emerald-300 shrink-0 font-semibold gap-1">
                                       <FileCheck className="h-2.5 w-2.5 text-emerald-600" />
@@ -2713,7 +2803,7 @@ export default function PlanVehiclePage() {
                                     </Badge>
                                   ) : (
                                     <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 bg-amber-50 text-amber-700 border-amber-300 shrink-0 font-medium">
-                                      {selectedDepoTab?.toUpperCase() === 'BANARI' && doc.key !== 'permit2_out_state' ? 'Required' : 'Not Uploaded'}
+                                      {selectedDepoTab?.toUpperCase() === 'BANARI' ? 'Required' : 'Not Uploaded'}
                                     </Badge>
                                   )}
                                 </div>
@@ -3256,6 +3346,14 @@ export default function PlanVehiclePage() {
                   handleFileRemove={handleVehicleModalFileRemove}
                   editingItem={editingVehicle}
                   setVehicleEffectiveDatesSection={setVehicleEffectiveDatesSection}
+                  requiredDocs={{
+                    pv_doc_fitness: isPlanVehicleDocRequired(user?.features, "pv_doc_fitness"),
+                    pv_doc_insurance: isPlanVehicleDocRequired(user?.features, "pv_doc_insurance"),
+                    pv_doc_tax_copy: isPlanVehicleDocRequired(user?.features, "pv_doc_tax_copy"),
+                    pv_doc_pollution: isPlanVehicleDocRequired(user?.features, "pv_doc_pollution"),
+                    pv_doc_state_permit: isPlanVehicleDocRequired(user?.features, "pv_doc_state_permit"),
+                    pv_doc_national_permit: isPlanVehicleDocRequired(user?.features, "pv_doc_national_permit"),
+                  }}
                 />
               </div>
 

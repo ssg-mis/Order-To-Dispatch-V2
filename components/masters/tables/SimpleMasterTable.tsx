@@ -17,6 +17,7 @@ const TAB_TO_MASTER: Record<string, string> = {
   stock_groups: "stock-groups",
   units: "units",
   oil_tags: "oil-tags",
+  departments: "departments",
   petrol_pumps: "petrol-pumps",
   bhada_rates: "bhada-rates",
   cd_rules: "cd-rules",

@@ -96,7 +96,7 @@ export const FIELD_GROUPS: Record<string, number> = {
   actual_3: 3, planned_3: 3, delay_3: 3,
 
   // Level 4: Material Load / Vehicle / Weightment (Stages 5, 6, 7)
-  truck_no: 4, driver_name: 4, driver_mobile_no: 4, transporter_name: 4, rst_no: 4,
+  dispatch_number: 4, truck_no: 4, driver_name: 4, driver_mobile_no: 4, transporter_name: 4, rst_no: 4,
   gross_weight: 4, tare_weight: 4, net_weight: 4, actual_qty: 4,
   material_load_user: 4, weightment_slip_copy: 4, vehicle_no_plate_image: 4,
   check_status: 4, vehicle_number: 4,
@@ -165,6 +165,7 @@ export const STAGE_NAMES: Record<number, string> = {
 // Friendly overrides for field labels in the history "View" dialog, where the
 // auto-generated (underscore-split, title-cased) label reads awkwardly.
 export const FIELD_LABELS: Record<string, string> = {
+  dispatch_number: "Dispatch No.",
   gate_in_do: "DO Number",
   gate_in_vehicle_no: "Vehicle No.",
   gate_in_driver_name: "Driver Name",

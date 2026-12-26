@@ -24,13 +24,13 @@ import { HistoryApprovalsDialog } from "@/components/history-approvals-dialog"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { FileUploadField } from "@/components/file-upload-field"
 import { useToast } from "@/hooks/use-toast"
-import { customerApi, depotApi, brokerApi, skuDetailsApi, commonApi, skuSellingPriceApi, varCalcApi, salespersonApi, ledgerGroupApi, stockGroupApi, unitApi, ledgerApi, rawMaterialApi, semiFinishedGoodApi, insuranceDetailApi, conversionFormulaApi, priceLevelApi, petrolPumpApi, cdRuleApi, tdsRuleApi, oilTagApi, bhadaRateApi, vehicleMasterApi, driverMasterApi, transportMasterApi, orderApi, inventoryApi, setMasterTabContext, stateApi, districtApi, subDistrictApi, lookupApi, masterHistoryApi } from "@/lib/api-service"
+import { customerApi, depotApi, brokerApi, skuDetailsApi, commonApi, skuSellingPriceApi, varCalcApi, salespersonApi, ledgerGroupApi, stockGroupApi, unitApi, ledgerApi, rawMaterialApi, semiFinishedGoodApi, insuranceDetailApi, conversionFormulaApi, priceLevelApi, petrolPumpApi, cdRuleApi, tdsRuleApi, oilTagApi, departmentApi, bhadaRateApi, vehicleMasterApi, driverMasterApi, transportMasterApi, orderApi, inventoryApi, setMasterTabContext, stateApi, districtApi, subDistrictApi, lookupApi, masterHistoryApi } from "@/lib/api-service"
 import { useInfiniteQuery, useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query"
 import { refreshAllNow } from "@/lib/data-refresh"
 import { useInView } from "react-intersection-observer"
 
 import { useAuth } from "@/hooks/use-auth"
-import { UserPlus, UserMinus, Search, RefreshCw, FileText, Download, Filter, ArrowUpDown, ArrowUp, ArrowDown, Package, Warehouse, Briefcase, Plus, Loader2, Save, Trash2, Edit2, AlertCircle, CheckCircle2, MoreVertical, X, Settings, Calendar, Clock, MapPin, Phone, Mail, User, Users, Info, Check, Eye, Trash, LayoutGrid, ChevronRight, ChevronDown, Upload, EyeOff, Layout, Pencil, UserCircle, ArrowLeft, Truck, Factory, BookOpen, Layers, Ruler, Landmark, FlaskConical, Shield, Calculator, Tag, Fuel, Percent, Route, Droplet, List, FileSpreadsheet,
+import { UserPlus, UserMinus, Search, RefreshCw, FileText, Download, Filter, ArrowUpDown, ArrowUp, ArrowDown, Package, Warehouse, Briefcase, Plus, Loader2, Save, Trash2, Edit2, AlertCircle, CheckCircle2, MoreVertical, X, Settings, Calendar, Clock, MapPin, Phone, Mail, User, Users, Info, Check, Eye, Trash, LayoutGrid, ChevronRight, ChevronDown, Upload, EyeOff, Layout, Pencil, UserCircle, ArrowLeft, Truck, Factory, BookOpen, Layers, Ruler, Landmark, FlaskConical, Shield, Calculator, Tag, Fuel, Percent, Route, Droplet, List, FileSpreadsheet, Building2,
 } from 'lucide-react'
 import { PageHeader } from "@/components/page-header"
 import {
@@ -111,6 +111,7 @@ import { PartyParityFields as PartyParityFieldsUI } from "@/components/masters/f
 import { CdRuleForm } from "@/components/masters/forms/CdRuleForm"
 import { TdsRuleForm } from "@/components/masters/forms/TdsRuleForm"
 import { OilTagForm } from "@/components/masters/forms/OilTagForm"
+import { DepartmentForm } from "@/components/masters/forms/DepartmentForm"
 import { BhadaRateForm } from "@/components/masters/forms/BhadaRateForm"
 import {
   LedgerGroupForm,
@@ -257,7 +258,7 @@ export function MasterView({ fixedTab }: { fixedTab?: string } = {}) {
     setInsuranceDetailSubTab('active'); setConversionFormulaSubTab('active')
     setPriceLevelSubTab('active'); setPetrolPumpSubTab('active')
     setCdRuleSubTab('active')
-    setTdsRuleSubTab('active'); setBhadaRateSubTab('active')
+    setTdsRuleSubTab('active'); setOilTagSubTab('active'); setDepartmentSubTab('active'); setBhadaRateSubTab('active')
     setSelectedVehicleType('all')
     setSearchTerm("")
     return () => { setMasterTabContext(null) }
@@ -3073,6 +3074,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
   const [cdRuleSort, setCdRuleSort] = useState<{ col: string; dir: 'asc' | 'desc' }>({ col: '', dir: 'asc' })
   const [tdsRuleSort, setTdsRuleSort] = useState<{ col: string; dir: 'asc' | 'desc' }>({ col: '', dir: 'asc' })
   const [oilTagSort, setOilTagSort] = useState<{ col: string; dir: 'asc' | 'desc' }>({ col: '', dir: 'asc' })
+  const [departmentSort, setDepartmentSort] = useState<{ col: string; dir: 'asc' | 'desc' }>({ col: '', dir: 'asc' })
   const [bhadaRateSort, setBhadaRateSort] = useState<{ col: string; dir: 'asc' | 'desc' }>({ col: '', dir: 'asc' })
 
 
@@ -3442,6 +3444,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
   const [cdRuleSubTab, setCdRuleSubTab] = useState<'active' | 'pending'>('active')
   const [tdsRuleSubTab, setTdsRuleSubTab] = useState<'active' | 'pending'>('active')
   const [oilTagSubTab, setOilTagSubTab] = useState<'active' | 'pending'>('active')
+  const [departmentSubTab, setDepartmentSubTab] = useState<'active' | 'pending'>('active')
   const [bhadaRateSubTab, setBhadaRateSubTab] = useState<'active' | 'pending'>('active')
   const [skuSubTab, setSkuSubTab] = useState<'active' | 'pending'>('active')
   const [skuSellingPriceSubTab, setSkuSellingPriceSubTab] = useState<'active' | 'pending'>('active')
@@ -3804,6 +3807,43 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
 
     const [oilTagForm, setOilTagForm] = useState<any>({ name: "", status: "Active" })
 
+    // Departments Master
+    const { data: departmentsData, isLoading: isDepartmentsLoading, refetch: refetchDepartment } = useQuery({
+      queryKey: ["departments", searchTerm],
+      queryFn: async () => {
+        const res = await departmentApi.getAll({ all: "true", page: 1, limit: 1000, search: searchTerm })
+        return res.success ? (res.data?.departments || []) : []
+      },
+      enabled: activeTab === 'departments',
+    })
+    const departmentsList = useMemo(() => departmentsData || [], [departmentsData])
+
+    const { data: pendingDepartmentsData, refetch: refetchPendingDepartments } = useQuery({
+      queryKey: ["departments_pending"],
+      queryFn: async () => {
+        const res = await departmentApi.getPending()
+        return res.success ? (Array.isArray(res.data) ? res.data : (res.data?.departments || [])) : []
+      },
+      enabled: activeTab === 'departments' && isAdminOrSuper,
+    })
+    const pendingDepartments = useMemo(() => pendingDepartmentsData || [], [pendingDepartmentsData])
+
+    const sortedDepartments = useMemo(() => {
+      let sortable = [...departmentsList]
+      if (departmentSort.col) {
+        sortable.sort((a, b) => {
+          const av = a[departmentSort.col]
+          const bv = b[departmentSort.col]
+          if (av < bv) return departmentSort.dir === 'asc' ? -1 : 1
+          if (av > bv) return departmentSort.dir === 'asc' ? 1 : -1
+          return 0
+        })
+      }
+      return sortable
+    }, [departmentsList, departmentSort])
+
+    const [departmentForm, setDepartmentForm] = useState<any>({ department_code: "", name: "", status: "Active" })
+
     const [tdsRuleForm, setTdsRuleForm] = useState<any>({
     tds_rule_code: '',
     name: '',
@@ -4136,6 +4176,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
     setCdRuleForm({ cd_rule_code: "", wef_date: "", stock_category_id: "", discount_rate_per_main_uom: "", payment_condition_days: "", cd_from_date_field: "", cd_to_date_field: "", status: "Active" })
     setTdsRuleForm({ tds_rule_code: "", name: "", guiding_rule: "", threshold_limit: "", rate: "", applicable_amount_type: "Amount Exceeding Threshold", wef_date: "", status: "Active" })
       setOilTagForm({ name: "", status: "Active" })
+      setDepartmentForm({ department_code: "", name: "", status: "Active" })
     setBhadaRateForm({
       bhada_rate_code: "",
       wef_date: "",
@@ -4491,6 +4532,22 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
           res = await oilTagApi.create(oilTagForm)
         }
       }
+      else if (activeTab === "departments") {
+        if (!departmentForm.name?.trim()) {
+          setIsSubmitting(false)
+          toast({ title: "Validation Error", description: "Department Name is required", variant: "destructive" })
+          return
+        }
+        if (editingItem) {
+          res = await departmentApi.update(editingItem.id, { name: departmentForm.name.trim(), status: departmentForm.status || "Active" })
+        } else {
+          res = await departmentApi.create({
+            ...(departmentForm.department_code ? { department_code: departmentForm.department_code } : {}),
+            name: departmentForm.name.trim(),
+            status: departmentForm.status || "Active",
+          })
+        }
+      }
       else if (activeTab === "bhada_rates") {
         const bErrors: string[] = []
         if (!bhadaRateForm.name?.trim()) bErrors.push("Bhada Route Name is required")
@@ -4719,6 +4776,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
         else if (activeTab === "cd_rules") { refetchCdRule(); refetchPendingCdRules() }
         else if (activeTab === "tds_rules") { refetchTdsRule(); refetchPendingTdsRules() }
               else if (activeTab === "oil_tags") { refetchOilTag(); refetchPendingOilTags() }
+              else if (activeTab === "departments") { refetchDepartment(); refetchPendingDepartments() }
         else if (activeTab === "bhada_rates") { refetchBhadaRate(); refetchPendingBhadaRates() }
         else if (activeTab === "sku_details") { refetchSku(); refetchPendingSku() }
         else if (activeTab === "sku_selling_price") { refetchSkuSellingPrice(); refetchPendingSkuSellingPrices() }
@@ -4775,6 +4833,8 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
         res = await tdsRuleApi.delete(deletingItem.id)
       } else if (activeTab === "oil_tags") {
         res = await oilTagApi.delete(deletingItem.id)
+      } else if (activeTab === "departments") {
+        res = await departmentApi.delete(deletingItem.id)
       } else if (activeTab === "bhada_rates") {
         res = await bhadaRateApi.delete(deletingItem.id)
       } else if (activeTab === "sku_details") {
@@ -4809,6 +4869,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
         else if (activeTab === "cd_rules") refetchCdRule()
         else if (activeTab === "tds_rules") refetchTdsRule()
         else if (activeTab === "oil_tags") refetchOilTag()
+        else if (activeTab === "departments") refetchDepartment()
         else if (activeTab === "bhada_rates") refetchBhadaRate()
         else if (activeTab === "sku_details") refetchSku()
         else if (activeTab === "sku_selling_price") refetchSkuSellingPrice()
@@ -4860,6 +4921,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
       else if (tab === 'petrol_pumps') res = await petrolPumpApi.review(id, payload)
       else if (tab === 'cd_rules') res = await cdRuleApi.review(id, payload)
       else if (tab === 'oil_tags') res = await oilTagApi.review(id, payload)
+      else if (tab === 'departments') res = await departmentApi.review(id, payload)
         else if (tab === 'tds_rules') res = await tdsRuleApi.review(id, payload)
       else if (tab === 'bhada_rates') res = await bhadaRateApi.review(id, payload)
       else if (tab === 'sku_details') res = await skuDetailsApi.review(id, payload)
@@ -4885,6 +4947,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
         else if (tab === 'cd_rules') { refetchPendingCdRules(); refetchCdRule() }
         else if (tab === 'tds_rules') { refetchPendingTdsRules(); refetchTdsRule() }
         else if (tab === 'oil_tags') { refetchPendingOilTags(); refetchOilTag() }
+        else if (tab === 'departments') { refetchPendingDepartments(); refetchDepartment() }
         else if (tab === 'bhada_rates') { refetchPendingBhadaRates(); refetchBhadaRate() }
         else if (tab === 'sku_details') { refetchPendingSku(); refetchSku(); queryClient.invalidateQueries({ queryKey: ['inventory-data'] }) }
         else if (tab === 'sku_selling_price') { refetchPendingSkuSellingPrices(); refetchSkuSellingPrice() }
@@ -4912,7 +4975,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
 
   const MASTER_REVIEW_TABS = new Set([
     "customers", "depots", "brokers", "salespersons", "ledger_groups", "stock_groups", "units", "raw_materials",
-    "semi_finished_goods", "petrol_pumps", "cd_rules", "tds_rules", "oil_tags", "bhada_rates", "insurance_details",
+    "semi_finished_goods", "petrol_pumps", "cd_rules", "tds_rules", "oil_tags", "departments", "bhada_rates", "insurance_details",
     "conversion_formulas", "price_levels", "sku_details", "sku_selling_price", "vehicle_master", "driver_master",
     "transport_master",
   ])
@@ -4981,7 +5044,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
     })
   }
 
-  const fetchNextId = async (type: 'customer' | 'depot' | 'broker' | 'sku' | 'salesperson' | 'vehicle' | 'driver' | 'transport' | 'ledger_group' | 'stock_group' | 'unit' | 'ledger' | 'raw_material' | 'semi_finished_good' | 'insurance_detail' | 'conversion_formula' | 'price_level' | 'petrol_pump' | 'cd_rule' | 'tds_rule' | 'bhada_rate') => {
+  const fetchNextId = async (type: 'customer' | 'depot' | 'broker' | 'sku' | 'salesperson' | 'vehicle' | 'driver' | 'transport' | 'ledger_group' | 'stock_group' | 'unit' | 'ledger' | 'raw_material' | 'semi_finished_good' | 'insurance_detail' | 'conversion_formula' | 'price_level' | 'petrol_pump' | 'cd_rule' | 'tds_rule' | 'bhada_rate' | 'department') => {
     try {
       const res = await commonApi.getNextId(type)
       if (res.success) {
@@ -5047,6 +5110,9 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
     } else if (activeTab === "bhada_rates") {
       nextId = await fetchNextId('bhada_rate')
       setBhadaRateForm((prev: any) => ({ ...prev, bhada_rate_code: nextId }))
+    } else if (activeTab === "departments") {
+      nextId = await fetchNextId('department')
+      setDepartmentForm((prev: any) => ({ ...prev, department_code: nextId }))
     } else if (activeTab === "sku_details") {
       nextId = await fetchNextId('sku')
       setSkuDetailsForm((prev: any) => ({ ...prev, sku_code: nextId }))
@@ -5120,6 +5186,8 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
       setCdRuleForm({ ...data })
     } else if (tab === "oil_tags") {
       setOilTagForm({ ...data })
+    } else if (tab === "departments") {
+      setDepartmentForm({ ...data })
     } else if (tab === "tds_rules") {
       setTdsRuleForm({ ...data, name: data.name || data.nature_of_transaction || "" })
     } else if (tab === "bhada_rates") {
@@ -5245,6 +5313,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
       case 'petrol_pumps': return petrolPumpForm
       case 'cd_rules': return cdRuleForm
       case 'oil_tags': return oilTagForm
+      case 'departments': return departmentForm
         case 'tds_rules': return tdsRuleForm
       case 'bhada_rates': return bhadaRateForm
       case 'sku_details': return skuDetailsForm
@@ -5443,6 +5512,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
       case 'cd_rules': return <CdRuleForm cdRuleForm={cdRuleForm} setCdRuleForm={setCdRuleForm} activeStockCategories={activeStockCategories} editingItem={editingItem} handleCdRuleFieldChangeAttempt={handleCdRuleFieldChangeAttempt} setCdRuleEffectiveDatesOpen={setCdRuleEffectiveDatesOpen} />
       case 'tds_rules': return <TdsRuleForm tdsRuleForm={tdsRuleForm} setTdsRuleForm={setTdsRuleForm} editingItem={editingItem} handleTdsRuleFieldChangeAttempt={handleTdsRuleFieldChangeAttempt} setTdsRuleEffectiveDatesOpen={setTdsRuleEffectiveDatesOpen} />
       case 'oil_tags': return <OilTagForm oilTagForm={oilTagForm} setOilTagForm={setOilTagForm} editingItem={editingItem} handleOilTagFieldChangeAttempt={handleOilTagFieldChangeAttempt} setOilTagEffectiveDatesOpen={setOilTagEffectiveDatesOpen} />
+      case 'departments': return <DepartmentForm departmentForm={departmentForm} setDepartmentForm={setDepartmentForm} editingItem={editingItem} />
       case 'bhada_rates': return <BhadaRateForm bhadaRateForm={bhadaRateForm} setBhadaRateForm={setBhadaRateForm} editingItem={editingItem} handleBhadaRateFieldChangeAttempt={handleBhadaRateFieldChangeAttempt} setBhadaRateEffectiveDatesSection={setBhadaRateEffectiveDatesSection} />
       case 'sku_details': return (
         <FinishedGoodsForm
@@ -5970,7 +6040,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
   // leaves too much empty space. Trim it modestly (not down to a tiny popup)
   // for just that plain edit form - its own "Add Effective Date Version"
   // history view still needs the full-width table layout.
-  const isUnitCompactForm = activeTab === 'units' && !unitEffectiveDatesOpen && !showAuditTrailView
+  const isUnitCompactForm = (activeTab === 'units' && !unitEffectiveDatesOpen && !showAuditTrailView) || (activeTab === 'departments' && !showAuditTrailView)
   const isVehicleMaster = activeTab === "vehicle_master"
 
   return (
@@ -6036,6 +6106,8 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               else if (activeTab === "petrol_pumps") { refetchPetrolPump(); refetchPendingPetrolPumps() }
               else if (activeTab === "cd_rules") { refetchCdRule(); refetchPendingCdRules() }
               else if (activeTab === "tds_rules") { refetchTdsRule(); refetchPendingTdsRules() }
+              else if (activeTab === "oil_tags") { refetchOilTag(); refetchPendingOilTags() }
+              else if (activeTab === "departments") { refetchDepartment(); refetchPendingDepartments() }
               else if (activeTab === "bhada_rates") { refetchBhadaRate(); refetchPendingBhadaRates() }
               else if (activeTab === "sku_details") { refetchSku(); refetchPendingSku() }
               else if (activeTab === "sku_selling_price") refetchSkuSellingPrice()
@@ -6064,9 +6136,9 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
             if (!open) resetForms()
           }}>
             <DialogTrigger asChild>
-              <Button size="sm" className={`h-9 md:h-10 bg-primary hover:bg-primary/90 shadow-lg px-3 md:px-4 rounded-xl transition-all ${activeTab === 'ledgers' ? 'hidden' : ''}`} disabled={isMasterTabReadOnly} onClick={handleOpenAddDialog} title={isMasterTabReadOnly ? "View Only Access" : `Add New ${activeTab === 'customers' ? 'Customer' : activeTab === 'depots' ? 'Depot' : activeTab === 'brokers' ? 'Broker' : activeTab === 'salespersons' ? 'Salesperson' : activeTab === 'sku_details' ? 'Finished Good' : activeTab === 'sku_selling_price' ? 'SKU Pricing' : activeTab === 'transport_master' ? 'Transporter' : activeTab === 'ledger_groups' ? 'Ledger Group' : activeTab === 'stock_groups' ? 'Stock Group' : activeTab === 'units' ? 'Unit' : activeTab === 'raw_materials' ? 'Raw Material' : activeTab === 'semi_finished_goods' ? 'Semi Finished Good' : activeTab === 'conversion_formulas' ? 'Conversion Formula' : activeTab === 'price_levels' ? 'Price Level' : activeTab === 'petrol_pumps' ? 'Petrol Pump' : activeTab === 'cd_rules' ? 'Cash Discount Rule' : activeTab === 'tds_rules' ? 'TDS Rule' : activeTab === 'oil_tags' ? 'Oil Tag' : activeTab === 'bhada_rates' ? 'Bhada Rate' : activeTab.replace('_', ' ')}`}>
+              <Button size="sm" className={`h-9 md:h-10 bg-primary hover:bg-primary/90 shadow-lg px-3 md:px-4 rounded-xl transition-all ${activeTab === 'ledgers' ? 'hidden' : ''}`} disabled={isMasterTabReadOnly} onClick={handleOpenAddDialog} title={isMasterTabReadOnly ? "View Only Access" : `Add New ${activeTab === 'customers' ? 'Customer' : activeTab === 'depots' ? 'Depot' : activeTab === 'brokers' ? 'Broker' : activeTab === 'salespersons' ? 'Salesperson' : activeTab === 'sku_details' ? 'Finished Good' : activeTab === 'sku_selling_price' ? 'SKU Pricing' : activeTab === 'transport_master' ? 'Transporter' : activeTab === 'ledger_groups' ? 'Ledger Group' : activeTab === 'stock_groups' ? 'Stock Group' : activeTab === 'units' ? 'Unit' : activeTab === 'raw_materials' ? 'Raw Material' : activeTab === 'semi_finished_goods' ? 'Semi Finished Good' : activeTab === 'conversion_formulas' ? 'Conversion Formula' : activeTab === 'price_levels' ? 'Price Level' : activeTab === 'petrol_pumps' ? 'Petrol Pump' : activeTab === 'cd_rules' ? 'Cash Discount Rule' : activeTab === 'tds_rules' ? 'TDS Rule' : activeTab === 'oil_tags' ? 'Oil Tag' : activeTab === 'departments' ? 'Department' : activeTab === 'bhada_rates' ? 'Bhada Rate' : activeTab.replace('_', ' ')}`}>
                 <Plus className="h-4 w-4 md:mr-2" />
-                <span className="hidden md:inline">Add {activeTab === 'customers' ? 'Customer' : activeTab === 'depots' ? 'Depot' : activeTab === 'brokers' ? 'Broker' : activeTab === 'salespersons' ? 'Salesperson' : activeTab === 'sku_details' ? 'Finished Good' : activeTab === 'sku_selling_price' ? 'SKU Pricing' : activeTab === 'transport_master' ? 'Transporter' : activeTab === 'ledger_groups' ? 'Ledger Group' : activeTab === 'stock_groups' ? 'Stock Group' : activeTab === 'units' ? 'Unit' : activeTab === 'raw_materials' ? 'Raw Material' : activeTab === 'semi_finished_goods' ? 'Semi Finished Good' : activeTab === 'conversion_formulas' ? 'Conversion Formula' : activeTab === 'price_levels' ? 'Price Level' : activeTab === 'petrol_pumps' ? 'Petrol Pump' : activeTab === 'cd_rules' ? 'Cash Discount Rule' : activeTab === 'tds_rules' ? 'TDS Rule' : activeTab === 'oil_tags' ? 'Oil Tag' : activeTab === 'bhada_rates' ? 'Bhada Rate' : activeTab.split('_')[0].charAt(0).toUpperCase() + activeTab.split('_')[0].slice(1)}</span>
+                <span className="hidden md:inline">Add {activeTab === 'customers' ? 'Customer' : activeTab === 'depots' ? 'Depot' : activeTab === 'brokers' ? 'Broker' : activeTab === 'salespersons' ? 'Salesperson' : activeTab === 'sku_details' ? 'Finished Good' : activeTab === 'sku_selling_price' ? 'SKU Pricing' : activeTab === 'transport_master' ? 'Transporter' : activeTab === 'ledger_groups' ? 'Ledger Group' : activeTab === 'stock_groups' ? 'Stock Group' : activeTab === 'units' ? 'Unit' : activeTab === 'raw_materials' ? 'Raw Material' : activeTab === 'semi_finished_goods' ? 'Semi Finished Good' : activeTab === 'conversion_formulas' ? 'Conversion Formula' : activeTab === 'price_levels' ? 'Price Level' : activeTab === 'petrol_pumps' ? 'Petrol Pump' : activeTab === 'cd_rules' ? 'Cash Discount Rule' : activeTab === 'tds_rules' ? 'TDS Rule' : activeTab === 'oil_tags' ? 'Oil Tag' : activeTab === 'departments' ? 'Department' : activeTab === 'bhada_rates' ? 'Bhada Rate' : activeTab.split('_')[0].charAt(0).toUpperCase() + activeTab.split('_')[0].slice(1)}</span>
               </Button>
             </DialogTrigger>
             <DialogContent className={`w-[95vw] ${isUnitCompactForm ? 'min-h-[440px]' : 'min-h-[580px]'} max-h-[90vh] overflow-y-auto`} style={{ maxWidth: isUnitCompactForm ? '820px' : '1250px' }}>
@@ -7314,9 +7386,9 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                 <>
                   <DialogHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                     <div>
-                      <DialogTitle>{editingItem ? "Edit" : "Add New"} {activeTab === "sku_details" ? "Finished Good" : activeTab === "sku_selling_price" ? "SKU Selling Price" : activeTab === "salespersons" ? "Salesperson" : activeTab === "vehicle_master" ? "Vehicle" : activeTab === "driver_master" ? "Driver" : activeTab === "transport_master" ? "Transporter" : activeTab === "ledger_groups" ? "Ledger Group" : activeTab === "stock_groups" ? "Stock Group" : activeTab === "units" ? "Unit" : activeTab === "raw_materials" ? "Raw Material" : activeTab === "semi_finished_goods" ? "Semi-Finished Good" : activeTab === "insurance_details" ? "Insurance Detail" : activeTab === "conversion_formulas" ? "Conversion Formula" : activeTab === "price_levels" ? "Price Level" : activeTab === "petrol_pumps" ? "Petrol Pump" : activeTab === "cd_rules" ? "CD Rule" : activeTab === "tds_rules" ? "TDS Rule" : activeTab === "bhada_rates" ? "Bhada Rate" : activeTab.slice(0, -1)}</DialogTitle>
+                      <DialogTitle>{editingItem ? "Edit" : "Add New"} {activeTab === "sku_details" ? "Finished Good" : activeTab === "sku_selling_price" ? "SKU Selling Price" : activeTab === "salespersons" ? "Salesperson" : activeTab === "vehicle_master" ? "Vehicle" : activeTab === "driver_master" ? "Driver" : activeTab === "transport_master" ? "Transporter" : activeTab === "ledger_groups" ? "Ledger Group" : activeTab === "stock_groups" ? "Stock Group" : activeTab === "units" ? "Unit" : activeTab === "raw_materials" ? "Raw Material" : activeTab === "semi_finished_goods" ? "Semi-Finished Good" : activeTab === "insurance_details" ? "Insurance Detail" : activeTab === "conversion_formulas" ? "Conversion Formula" : activeTab === "price_levels" ? "Price Level" : activeTab === "petrol_pumps" ? "Petrol Pump" : activeTab === "cd_rules" ? "CD Rule" : activeTab === "tds_rules" ? "TDS Rule" : activeTab === "oil_tags" ? "Oil Tag" : activeTab === "departments" ? "Department" : activeTab === "bhada_rates" ? "Bhada Rate" : activeTab.slice(0, -1)}</DialogTitle>
                       <DialogDescription>
-                        Enter the details for the {activeTab === "sku_details" ? "Finished Good" : activeTab === "sku_selling_price" ? "SKU Selling Price" : activeTab === "salespersons" ? "Salesperson" : activeTab === "vehicle_master" ? "Vehicle" : activeTab === "driver_master" ? "Driver" : activeTab === "transport_master" ? "Transporter" : activeTab === "ledger_groups" ? "Ledger Group" : activeTab === "stock_groups" ? "Stock Group" : activeTab === "units" ? "Unit" : activeTab === "raw_materials" ? "Raw Material" : activeTab === "semi_finished_goods" ? "Semi-Finished Good" : activeTab === "insurance_details" ? "Insurance Detail" : activeTab === "conversion_formulas" ? "Conversion Formula" : activeTab === "price_levels" ? "Price Level" : activeTab === "petrol_pumps" ? "Petrol Pump" : activeTab === "cd_rules" ? "CD Rule" : activeTab === "tds_rules" ? "TDS Rule" : activeTab === "bhada_rates" ? "Bhada Rate" : activeTab.slice(0, -1)} record.
+                        Enter the details for the {activeTab === "sku_details" ? "Finished Good" : activeTab === "sku_selling_price" ? "SKU Selling Price" : activeTab === "salespersons" ? "Salesperson" : activeTab === "vehicle_master" ? "Vehicle" : activeTab === "driver_master" ? "Driver" : activeTab === "transport_master" ? "Transporter" : activeTab === "ledger_groups" ? "Ledger Group" : activeTab === "stock_groups" ? "Stock Group" : activeTab === "units" ? "Unit" : activeTab === "raw_materials" ? "Raw Material" : activeTab === "semi_finished_goods" ? "Semi-Finished Good" : activeTab === "insurance_details" ? "Insurance Detail" : activeTab === "conversion_formulas" ? "Conversion Formula" : activeTab === "price_levels" ? "Price Level" : activeTab === "petrol_pumps" ? "Petrol Pump" : activeTab === "cd_rules" ? "CD Rule" : activeTab === "tds_rules" ? "TDS Rule" : activeTab === "oil_tags" ? "Oil Tag" : activeTab === "departments" ? "Department" : activeTab === "bhada_rates" ? "Bhada Rate" : activeTab.slice(0, -1)} record.
                       </DialogDescription>
                     </div>
                     {editingItem?.id && (
@@ -8323,6 +8395,46 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                 codeKey="id"
                 nameKey="name"
                 wefKey="wef_date"
+              />
+            </MasterCardWrapper>
+          </TabsContent>
+        )}
+
+        {visibleTabs.includes("departments") && (
+          <TabsContent value="departments">
+            <MasterCardWrapper
+              icon={Building2}
+              title="Departments"
+              description="Manage company departments"
+              isAdminOrSuper={isAdminOrSuper}
+              subTab={departmentSubTab}
+              setSubTab={setDepartmentSubTab}
+              pendingCount={pendingDepartments.length}
+            >
+              <SimpleMasterTable
+                subTab={departmentSubTab}
+                isLoading={isDepartmentsLoading}
+                items={departmentsList}
+                sortedItems={sortedDepartments}
+                pendingItems={pendingDepartments}
+                sortState={departmentSort}
+                toggleSort={toggleSort}
+                setSortState={setDepartmentSort}
+                endRef={() => {}}
+                isFetchingNext={false}
+                canEditActiveTab={canEditActiveTab}
+                canEditExisting={canEditExisting}
+                isReviewing={isReviewing}
+                openEditDialog={openEditDialog}
+                setDeletingItem={setDeletingItem}
+                setIsDeleteDialogOpen={setIsDeleteDialogOpen}
+                openApprovalModal={(tab, item) => openApprovalModal(tab, item)}
+                setRejectDialogContext={setRejectDialogContext}
+                tabName="departments"
+                codeKey="department_code"
+                codeLabel="ID"
+                nameKey="name"
+                nameLabel="Department Name"
               />
             </MasterCardWrapper>
           </TabsContent>

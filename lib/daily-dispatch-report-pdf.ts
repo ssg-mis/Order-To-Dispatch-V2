@@ -18,20 +18,28 @@ interface DDTransport {
   actual: { cash: number; bank: number; diesel: number }
 }
 interface DDChange {
-  type: "vehicle_change" | "accident"
-  reason: string | null
-  accident_date: string | null
-  accident_location: string | null
-  accident_description: string | null
-  accident_loss: string | null
-  route: string | null
-  return_depot: string | null
-  new_vehicle: string | null
-  new_driver: string | null
-  new_transporter: string | null
+  type: "vehicle_change" | "accident" | "gst_hold" | "traffic_hold"
+  reason?: string | null
+  accident_date?: string | null
+  accident_location?: string | null
+  accident_description?: string | null
+  accident_loss?: string | null
+  route?: string | null
+  return_depot?: string | null
+  new_vehicle?: string | null
+  new_driver?: string | null
+  new_transporter?: string | null
+  hold_type?: string | null
+  hold_location?: string | null
+  halting_charges?: number | null
+  penalty_amount?: number | null
+  other_expenses?: number | null
+  paid_by_transporter?: number | null
 }
 interface DDBlock {
   sn: number
+  is_stock_return?: boolean
+  dispatch_number?: string | null
   customer_name: string
   customer_address: string
   doc_no: string
@@ -89,11 +97,20 @@ const changeText = (c?: DDChange | null) => {
   if (c.type === "vehicle_change") {
     lines.push("VEHICLE CHANGED")
     if (c.reason) lines.push(`Reason: ${c.reason}`)
-  } else {
+  } else if (c.type === "accident") {
     lines.push("ACCIDENT")
     if (c.accident_date) lines.push(`On: ${fmtDate(c.accident_date)}${c.accident_location ? ` at ${c.accident_location}` : ""}`)
     if (c.reason) lines.push(`Cause: ${c.reason}`)
     if (c.accident_loss) lines.push(`Loss: ${c.accident_loss}`)
+  }
+  if (c.type === "gst_hold" || c.type === "traffic_hold" || c.hold_type) {
+    const ht = c.hold_type || c.type
+    lines.push(ht === "gst_hold" ? "GST OFFICER HOLD (CASE IX)" : "TRAFFIC POLICE HOLD (CASE X)")
+    if (c.hold_location) lines.push(`Location: ${c.hold_location}`)
+    if (c.halting_charges) lines.push(`Halting: ${amt(c.halting_charges)}`)
+    if (c.penalty_amount) lines.push(`Penalty: ${amt(c.penalty_amount)}`)
+    if (c.other_expenses) lines.push(`Other exp: ${amt(c.other_expenses)}`)
+    if (c.paid_by_transporter) lines.push(`Paid by transp.: ${amt(c.paid_by_transporter)}`)
   }
   const nv = [c.new_vehicle, c.new_driver && `(${c.new_driver})`].filter(Boolean).join(" ")
   if (nv) lines.push(`New vehicle: ${nv}`)
@@ -120,10 +137,15 @@ export function generateDailyDispatchReportPdf(report: DailyDispatchReport, file
 
   report.blocks.forEach((b) => {
     const H = b.oils.reduce((s, o) => s + 1 + o.items.length + 1, 0) + 1 // bands + items + oil-totals + grand
+    const docLabel = [
+      b.dispatch_number || null,
+      b.is_stock_return ? `[STOCK RETURN]\n${b.doc_no}` : b.doc_no,
+      b.vehicle_no || null,
+    ].filter(Boolean).join("\n")
     const leftCells = [
       { content: String(b.sn), rowSpan: H, styles: { valign: "middle", halign: "center", fillColor: WHITE } },
       { content: `${b.customer_name}\n${b.customer_address}`, rowSpan: H, styles: { valign: "top", halign: "left", fillColor: WHITE } },
-      { content: `${b.doc_no}\n${b.vehicle_no}`, rowSpan: H, styles: { valign: "middle", halign: "center", fillColor: WHITE } },
+      { content: docLabel, rowSpan: H, styles: { valign: "middle", halign: "center", fillColor: WHITE } },
       { content: fmtDate(b.doc_date), rowSpan: H, styles: { valign: "middle", halign: "center", fillColor: WHITE } },
     ]
 

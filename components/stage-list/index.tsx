@@ -666,6 +666,8 @@ export function StageDecisionFooter({
   remarksLabel = "Revert Remarks",
   remarksRequired = true,
   disabled,
+  canRevert,
+  keepRemarksWhenRevertHidden = false,
   revertActions,
   extraActions = [],
   onCancel,
@@ -680,6 +682,10 @@ export function StageDecisionFooter({
   remarksLabel?: string
   remarksRequired?: boolean
   disabled?: boolean
+  /** Override revert authority (defaults to Super Admin or features.can_revert from useAuth). */
+  canRevert?: boolean
+  /** Keep the remarks input visible even when revert buttons are hidden (e.g. Check Invoice optional remarks on Verify). */
+  keepRemarksWhenRevertHidden?: boolean
   /** Revert buttons. The last one is destructive red; earlier ones are amber outline. */
   revertActions: StageFooterAction[]
   /** Neutral actions shown next to Cancel (e.g. Save Draft). */
@@ -689,24 +695,28 @@ export function StageDecisionFooter({
   cancelDisabled?: boolean
   approve: StageFooterAction
 }) {
-  const { isReadOnly } = useAuth()
+  const { isReadOnly, canRevert: authCanRevert } = useAuth()
   useDialogViewOnlyBanner(isReadOnly)
+  const effectiveCanRevert = (canRevert ?? authCanRevert) && revertActions.length > 0
+  const showRemarks = effectiveCanRevert || keepRemarksWhenRevertHidden
   return (
     <div className="flex w-full flex-col gap-4 lg:flex-row lg:items-end lg:gap-6">
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <Label className="ml-1 text-[10px] font-black uppercase tracking-tighter text-red-500">
-          {remarksLabel} {remarksRequired && <span className="text-red-500">*</span>}
-        </Label>
-        <Input
-          className="h-10 w-full rounded-lg border-2 border-red-200 bg-white font-medium transition-colors focus:border-red-400"
-          disabled={disabled}
-          placeholder={remarksPlaceholder}
-          value={remarks}
-          onChange={(e) => onRemarksChange(e.target.value)}
-        />
-      </div>
-      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center lg:shrink-0 lg:flex-nowrap">
-        {revertActions.map((r, i) => {
+      {showRemarks && (
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <Label className="ml-1 text-[10px] font-black uppercase tracking-tighter text-red-500">
+            {remarksLabel} {remarksRequired && effectiveCanRevert && <span className="text-red-500">*</span>}
+          </Label>
+          <Input
+            className="h-10 w-full rounded-lg border-2 border-red-200 bg-white font-medium transition-colors focus:border-red-400"
+            disabled={disabled}
+            placeholder={remarksPlaceholder}
+            value={remarks}
+            onChange={(e) => onRemarksChange(e.target.value)}
+          />
+        </div>
+      )}
+      <div className={cn("flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center lg:shrink-0 lg:flex-nowrap", !showRemarks && "lg:ml-auto")}>
+        {effectiveCanRevert && revertActions.map((r, i) => {
           const isLast = i === revertActions.length - 1
           return (
             <Button
@@ -724,7 +734,7 @@ export function StageDecisionFooter({
             </Button>
           )
         })}
-        <div className="hidden h-8 w-px bg-slate-300 sm:block" aria-hidden />
+        {effectiveCanRevert && <div className="hidden h-8 w-px bg-slate-300 sm:block" aria-hidden />}
         <div className="flex flex-wrap items-center gap-3">
           {extraActions.map((x, i) => (
             <Button

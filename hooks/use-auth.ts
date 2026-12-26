@@ -11,6 +11,7 @@ const URL_TO_PAGE: Record<string, string> = {
   '/commitment-punch': 'Commitment Punch',
   '/order-punch': 'Order Punch',
   '/order-punch/create': 'Order Punch',
+  '/order-punch/modification-history': 'Order Punch',
   '/pre-approval': 'Pre Approval',
   '/approval-of-order': 'Approval of Order',
   '/dispatch-material': 'Dispatch Planning',
@@ -78,12 +79,15 @@ export function useAuth() {
     return user?.features?.[feature] === true
   }
 
+  const canRevert = user?.role === 'super_admin' || isFeatureEnabled('can_revert')
+
   return {
     user,
     isAuthenticated,
     isLoading,
     isReadOnly,
     isAdmin,
+    canRevert,
     role: user?.role,
     getPageAccess,
     currentPageName,

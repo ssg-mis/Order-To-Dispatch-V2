@@ -1817,6 +1817,87 @@ export default function ActualDispatchPage() {
     }
   };
 
+  const handleRevertToPrev = async () => {
+    if (!revertRemarks.trim()) {
+      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" });
+      return;
+    }
+
+    setIsProcessing(true);
+    try {
+      const itemsToRevert = selectedGroups.flatMap(g =>
+        g._allProducts.filter((p: any) => dialogSelectedProducts.includes(p._rowKey))
+      );
+
+      if (itemsToRevert.length === 0) {
+        toast({ title: "Error", description: "No products selected to revert", variant: "destructive" });
+        setIsProcessing(false);
+        return;
+      }
+
+      const successfulReverts: any[] = [];
+      const failedReverts: any[] = [];
+      const targetNames = new Set<string>();
+
+      for (const item of itemsToRevert) {
+        const dispatchId = item.id;
+        const dsrNumber = item.d_sr_number || item.dsrNumber;
+        if (!dispatchId) continue;
+
+        try {
+          const res = await actualDispatchApi.revertToPrev(dispatchId, user?.id || null, revertRemarks.trim());
+          if (res.success) {
+            successfulReverts.push(dsrNumber);
+            if (res.data?.target) targetNames.add(String(res.data.target));
+          } else {
+            failedReverts.push({ dsrNumber, message: res.message });
+          }
+        } catch (err: any) {
+          failedReverts.push({ dsrNumber, message: err.message });
+        }
+      }
+
+      if (successfulReverts.length > 0) {
+        const targetText = Array.from(targetNames).join(" / ") || (itemsToRevert.some((p: any) => p.has_prior_dispatch) ? "Plan Vehicle" : "Gate In");
+        toast({
+          title: "Revert Successful",
+          description: `${successfulReverts.length} item(s) reverted to ${targetText}.`,
+        });
+
+        setIsDialogOpen(false);
+        setSelectedOrders([]);
+        setDialogSelectedProducts([]);
+        setConfirmDetails({});
+        setSelectedGroups([]);
+        setRevertRemarks("");
+
+        await refetchPending();
+        queryClient.invalidateQueries({ queryKey: ["actual-dispatch-history"] });
+      }
+
+      if (failedReverts.length > 0) {
+        const messages = Array.from(new Set(failedReverts.map((f) => f.message).filter(Boolean)));
+        toast({
+          title: successfulReverts.length > 0 ? "Partial Revert Failure" : "Revert Failed",
+          description: messages[0] || `Failed to revert ${failedReverts.length} item(s).`,
+          variant: "destructive",
+        });
+        if (successfulReverts.length === 0) {
+          await refetchPending();
+          queryClient.invalidateQueries({ queryKey: ["actual-dispatch-history"] });
+        }
+      }
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: error?.message || "An unexpected error occurred during revert",
+        variant: "destructive",
+      });
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
   const handleRevertToDispatchPlanning = async () => {
     if (!revertRemarks.trim()) {
       toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" });
@@ -3212,37 +3293,51 @@ export default function ActualDispatchPage() {
           </div>
 
           <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 p-4 md:p-8 sm:flex-col sm:justify-start">
-            <StageDecisionFooter
-              remarks={revertRemarks}
-              onRemarksChange={setRevertRemarks}
-              disabled={isReadOnly}
-              revertActions={[
-                {
-                  label: isProcessing ? "Wait..." : `Revert to Dispatch Planning (${dialogSelectedProducts.length})`,
-                  onClick: handleRevertToDispatchPlanning,
-                  disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
-                },
-                {
-                  label: isProcessing ? "Wait..." : `Revert to Pre-Approval (${dialogSelectedProducts.length})`,
-                  onClick: handleRevert,
-                  disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
-                },
-              ]}
-              extraActions={[
-                {
-                  label: isSavingDraft ? "Saving..." : "Save Draft",
-                  onClick: handleSaveDraft,
-                  disabled: isSavingDraft || isProcessing || (selectedDepoTab?.toUpperCase() === 'BANARI' && (!planVehicleInfo.confirmed || !driverName.trim())),
-                },
-              ]}
-              onCancel={() => setIsDialogOpen(false)}
-              approve={{
-                label: isProcessing ? "Wait..." : `Confirm Dispatch (${dialogSelectedProducts.length})`,
-                onClick: performDispatchConfirmation,
-                disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !gateInData || loadData.checkStatus === "Reject",
-                title: loadData.checkStatus === "Reject" ? "Load is rejected. Dispatch cannot proceed." : !gateInData ? "Gate-In is pending. Complete Gate-In first." : undefined,
-              }}
-            />
+            {(() => {
+              const allProds = selectedGroups.flatMap((g: any) => g._allProducts || [])
+              const chosen = allProds.filter((p: any) => dialogSelectedProducts.includes(p._rowKey))
+              const checkList = chosen.length > 0 ? chosen : allProds
+              const prevStageLabel = checkList.some((p: any) => p.has_prior_dispatch) ? "Plan Vehicle" : "Gate In"
+              return (
+                <StageDecisionFooter
+                  remarks={revertRemarks}
+                  onRemarksChange={setRevertRemarks}
+                  remarksPlaceholder={`Enter reason for reverting to ${prevStageLabel}...`}
+                  disabled={isReadOnly}
+                  revertActions={[
+                    {
+                      label: isProcessing ? "Wait..." : `Revert to ${prevStageLabel} (${dialogSelectedProducts.length})`,
+                      onClick: handleRevertToPrev,
+                      disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
+                    },
+                    {
+                      label: isProcessing ? "Wait..." : `Revert to Dispatch Planning (${dialogSelectedProducts.length})`,
+                      onClick: handleRevertToDispatchPlanning,
+                      disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
+                    },
+                    {
+                      label: isProcessing ? "Wait..." : `Revert to Pre-Approval (${dialogSelectedProducts.length})`,
+                      onClick: handleRevert,
+                      disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
+                    },
+                  ]}
+                  extraActions={[
+                    {
+                      label: isSavingDraft ? "Saving..." : "Save Draft",
+                      onClick: handleSaveDraft,
+                      disabled: isSavingDraft || isProcessing || (selectedDepoTab?.toUpperCase() === 'BANARI' && (!planVehicleInfo.confirmed || !driverName.trim())),
+                    },
+                  ]}
+                  onCancel={() => setIsDialogOpen(false)}
+                  approve={{
+                    label: isProcessing ? "Wait..." : `Confirm Dispatch (${dialogSelectedProducts.length})`,
+                    onClick: performDispatchConfirmation,
+                    disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !gateInData || loadData.checkStatus === "Reject",
+                    title: loadData.checkStatus === "Reject" ? "Load is rejected. Dispatch cannot proceed." : !gateInData ? "Gate-In is pending. Complete Gate-In first." : undefined,
+                  }}
+                />
+              )
+            })()}
           </DialogFooter>
         </DialogContent>
       </Dialog>

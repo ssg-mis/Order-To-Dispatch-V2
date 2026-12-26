@@ -320,6 +320,20 @@ export const orderApi = {
     return request(`/orders/punch-list${buildQuery(params)}`);
   },
 
+  /** Before/after modification history for orders returned to Order Punch. */
+  getModificationHistory: async (params?: {
+    search?: string;
+    order_no?: string;
+    order_id?: number;
+    action?: string;
+    start_date?: string;
+    end_date?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<ApiResponse> => {
+    return request(`/orders/modification-history${buildQuery(params)}`);
+  },
+
   /** One order's full header + line items, by orders.id (numeric PK) - for the detail/Modify view. */
   getById: async (id: number): Promise<ApiResponse> => {
     return request(`/orders/${id}`);
@@ -435,6 +449,13 @@ export const preApprovalApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  revert: async (orderId: number, remarks: string): Promise<ApiResponse> => {
+    return request(`/pre-approval/revert/${orderId}`, {
+      method: 'POST',
+      body: JSON.stringify({ remarks }),
+    });
+  },
 };
 
 export const approvalApi = {
@@ -501,6 +522,13 @@ export const approvalApi = {
       body: JSON.stringify(data || {}),
     });
   },
+
+  revert: async (orderId: number, remarks: string): Promise<ApiResponse> => {
+    return request(`/approval/revert/${orderId}`, {
+      method: 'POST',
+      body: JSON.stringify({ remarks }),
+    });
+  },
 };
 
 export const dispatchPlanningApi = {
@@ -539,6 +567,13 @@ export const dispatchPlanningApi = {
 
   revert: async (id: number, userId: number | null, remarks?: string): Promise<ApiResponse> => {
     return request(`/dispatch-planning/revert/${id}`, {
+      method: 'POST',
+      body: JSON.stringify({ userId, remarks }),
+    });
+  },
+
+  revertToApproval: async (id: number, userId: number | null, remarks?: string): Promise<ApiResponse> => {
+    return request(`/dispatch-planning/revert-to-approval/${id}`, {
       method: 'POST',
       body: JSON.stringify({ userId, remarks }),
     });
@@ -618,6 +653,13 @@ export const actualDispatchApi = {
     });
   },
 
+  revertToPrev: async (id: number, userId: number | null, remarks?: string): Promise<ApiResponse> => {
+    return request(`/actual-dispatch/revert-to-prev/${id}`, {
+      method: 'POST',
+      body: JSON.stringify({ userId, remarks }),
+    });
+  },
+
   getFilters: async (): Promise<ApiResponse> => {
     return request('/actual-dispatch/filters');
   },
@@ -672,6 +714,13 @@ export const reachVehicleApi = {
     return request(`/reach-vehicle/revert/${id}`, {
       method: 'POST',
       body: JSON.stringify({ userId, remarks }),
+    });
+  },
+
+  revertToPrev: async (reachVehicleIds: number[], remarks: string): Promise<ApiResponse> => {
+    return request(`/reach-vehicle/revert-to-prev`, {
+      method: 'POST',
+      body: JSON.stringify({ reachVehicleIds, remarks }),
     });
   },
 };
@@ -748,6 +797,7 @@ export const gateInApi = {
     gatepassPhoto?: string;
     vehicleNumber?: string;
     driverName?: string;
+    holdIncident?: any;
   }): Promise<ApiResponse> =>
     request('/gate-in/submit', { method: 'POST', body: JSON.stringify(data) }),
 
@@ -894,6 +944,13 @@ export const makeInvoiceApi = {
       body: JSON.stringify(data),
     });
   },
+
+  revert: async (invoiceIds: number[], remarks: string): Promise<ApiResponse> => {
+    return request(`/make-invoice/revert`, {
+      method: "POST",
+      body: JSON.stringify({ invoiceIds, remarks }),
+    });
+  },
 };
 
 export const checkInvoiceApi = {
@@ -986,6 +1043,13 @@ export const collectionApi = {
     });
   },
 
+  revert: async (invoiceNo: string, remarks: string): Promise<ApiResponse> => {
+    return request(`/collections/revert`, {
+      method: "POST",
+      body: JSON.stringify({ invoiceNo, remarks }),
+    });
+  },
+
   // CD eligibility exceptions (CD given beyond the payment-condition days)
   getCdExceptions: async (params?: { status?: string; from?: string; to?: string }): Promise<ApiResponse> => {
     return request(`/collections/cd-exceptions${buildQuery(params)}`);
@@ -1032,6 +1096,13 @@ export const finalInvoiceApi = {
       body: JSON.stringify(data),
     });
   },
+
+  revert: async (invoiceIds: number[], remarks: string): Promise<ApiResponse> => {
+    return request(`/final-invoice/revert`, {
+      method: "POST",
+      body: JSON.stringify({ invoiceIds, remarks }),
+    });
+  },
 };
 
 export const gateOutApi = {
@@ -1067,6 +1138,13 @@ export const gateOutApi = {
     return request(`/gate-out/submit/${id}`, {
       method: "POST",
       body: JSON.stringify(data),
+    });
+  },
+
+  revert: async (gateOutIds: number[], remarks: string): Promise<ApiResponse> => {
+    return request(`/gate-out/revert`, {
+      method: "POST",
+      body: JSON.stringify({ gateOutIds, remarks }),
     });
   },
 };
@@ -1114,6 +1192,13 @@ export const unloadingApi = {
     return request(`/unloading/submit/${id}`, {
       method: "POST",
       body: JSON.stringify(data),
+    });
+  },
+
+  revert: async (unloadingIds: number[], remarks: string): Promise<ApiResponse> => {
+    return request(`/unloading/revert`, {
+      method: "POST",
+      body: JSON.stringify({ unloadingIds, remarks }),
     });
   },
 
@@ -1167,6 +1252,8 @@ export const returnApi = {
     request(`/returns/credit-notes/${id}/invoice-options`),
   submitCreditNote: async (id: number | string, data: any): Promise<ApiResponse> =>
     request(`/returns/credit-notes/submit/${id}`, { method: "POST", body: JSON.stringify(data) }),
+  revertCreditNote: async (id: number | string, remarks: string): Promise<ApiResponse> =>
+    request(`/returns/credit-notes/revert/${id}`, { method: "POST", body: JSON.stringify({ remarks }) }),
 
   // Stage 18 - Unload Returned Stock
   getPendingUnloadings: async (params?: Record<string, any>): Promise<ApiResponse> =>
@@ -1175,6 +1262,8 @@ export const returnApi = {
     request(`/returns/unloading/history${buildQuery(params)}`),
   submitUnloading: async (id: number | string, data: any): Promise<ApiResponse> =>
     request(`/returns/unloading/submit/${id}`, { method: "POST", body: JSON.stringify(data) }),
+  revertUnloading: async (id: number | string, remarks: string): Promise<ApiResponse> =>
+    request(`/returns/unloading/revert/${id}`, { method: "POST", body: JSON.stringify({ remarks }) }),
 };
 
 // Stage 20 - Transport Bills
@@ -1191,6 +1280,8 @@ export const transportBillApi = {
     request(`/transport-bills/${id}/approve`, { method: "POST", body: JSON.stringify(data) }),
   recordVoucher: async (id: number | string, data: any): Promise<ApiResponse> =>
     request(`/transport-bills/${id}/voucher`, { method: "POST", body: JSON.stringify(data) }),
+  revert: async (id: number | string, remarks: string): Promise<ApiResponse> =>
+    request(`/transport-bills/${id}/revert`, { method: "POST", body: JSON.stringify({ remarks }) }),
 };
 
 // Stage 21 - Diesel Bills
@@ -1207,6 +1298,8 @@ export const dieselBillApi = {
     request(`/diesel-bills/${id}/approve`, { method: "POST", body: JSON.stringify(data) }),
   createLedger: async (data: any): Promise<ApiResponse> =>
     request(`/diesel-bills/ledger`, { method: "POST", body: JSON.stringify(data) }),
+  revert: async (id: number | string, remarks: string): Promise<ApiResponse> =>
+    request(`/diesel-bills/${id}/revert`, { method: "POST", body: JSON.stringify({ remarks }) }),
 };
 
 export const damageAdjustmentApi = {
@@ -1242,6 +1335,13 @@ export const damageAdjustmentApi = {
     return request(`/damage-adjustment/submit/${id}`, {
       method: "POST",
       body: JSON.stringify(data),
+    });
+  },
+
+  revert: async (damageAdjustmentIds: number[], remarks: string): Promise<ApiResponse> => {
+    return request(`/damage-adjustment/revert`, {
+      method: "POST",
+      body: JSON.stringify({ damageAdjustmentIds, remarks }),
     });
   },
 };
@@ -1776,7 +1876,7 @@ export const skuSellingPriceApi = {
 };
 
 export const commonApi = {
-  getNextId: async (type: 'customer' | 'depot' | 'broker' | 'sku' | 'salesperson' | 'vehicle' | 'driver' | 'transport' | 'state' | 'district' | 'sub_district' | 'ledger_group' | 'stock_group' | 'unit' | 'ledger' | 'raw_material' | 'semi_finished_good' | 'insurance_detail' | 'conversion_formula' | 'price_level' | 'petrol_pump' | 'cd_rule' | 'tds_rule' | 'bhada_rate'): Promise<ApiResponse<{ nextId: string; type: string; prefix: string }>> => {
+  getNextId: async (type: 'customer' | 'depot' | 'broker' | 'sku' | 'salesperson' | 'vehicle' | 'driver' | 'transport' | 'state' | 'district' | 'sub_district' | 'ledger_group' | 'stock_group' | 'unit' | 'ledger' | 'raw_material' | 'semi_finished_good' | 'insurance_detail' | 'conversion_formula' | 'price_level' | 'petrol_pump' | 'cd_rule' | 'tds_rule' | 'bhada_rate' | 'department'): Promise<ApiResponse<{ nextId: string; type: string; prefix: string }>> => {
     return request(`/common/next-id?type=${type}`);
   },
 };
@@ -2123,6 +2223,19 @@ export const oilTagApi = {
   delete: async (id: number | string): Promise<ApiResponse> => request(`/oil-tags/${id}`, { method: 'DELETE' }),
   review: async (id: number | string, data: any): Promise<ApiResponse> => request(`/oil-tags/${id}/action`, { method: 'POST', body: JSON.stringify(data) }),
   bulkImport: async (rows: any[]): Promise<ApiResponse> => request('/oil-tags/bulk-import', { method: 'POST', body: JSON.stringify({ rows }) }),
+};
+
+export const departmentApi = {
+  getAll: async (params?: any): Promise<ApiResponse> => {
+    const queryString = params ? '?' + new URLSearchParams(params as any).toString() : '';
+    return request(`/departments${queryString}`);
+  },
+  getById: async (id: number | string): Promise<ApiResponse> => request(`/departments/${id}`),
+  getPending: async (): Promise<ApiResponse> => request(`/departments/pending`),
+  create: async (data: any): Promise<ApiResponse> => request('/departments', { method: 'POST', body: JSON.stringify(data) }),
+  update: async (id: number | string, data: any): Promise<ApiResponse> => request(`/departments/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  delete: async (id: number | string): Promise<ApiResponse> => request(`/departments/${id}`, { method: 'DELETE' }),
+  review: async (id: number | string, data: any): Promise<ApiResponse> => request(`/departments/${id}/action`, { method: 'POST', body: JSON.stringify(data) }),
 };
 
 

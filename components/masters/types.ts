@@ -20,7 +20,8 @@ import {
   Package,
   Truck,
   User,
-  List
+  List,
+  Building2,
 } from "lucide-react"
 
 // --- Types ---
@@ -412,7 +413,7 @@ export const ALL_MASTER_TABS = [
   "sku_details", "sku_selling_price", "vehicle_master", "driver_master", "transport_master",
   "ledger_groups", "ledgers", "stock_groups", "units", "raw_materials", "semi_finished_goods",
   "insurance_details", "conversion_formulas", "price_levels", "petrol_pumps", "cd_rules",
-  "tds_rules", "oil_tags", "bhada_rates",
+  "tds_rules", "oil_tags", "departments", "bhada_rates",
   "reference_data"
 ]
 
@@ -434,6 +435,7 @@ export const TAB_META: Record<string, { label: string; icon: ComponentType<{ cla
   cd_rules: { label: "Cash Discount", icon: Percent, desc: "Maintain Cash Discount rules by Stock Category" },
   tds_rules: { label: "TDS", icon: Landmark, desc: "Manage statutory TDS rules, threshold limits, rates, guiding rules, and effective dates" },
   oil_tags: { label: "Oil Tags", icon: Droplet, desc: "Manage dynamic oil types and tags" },
+  departments: { label: "Department", icon: Building2, desc: "Manage company departments" },
   bhada_rates: { label: "Bhada Rate", icon: Route, desc: "Freight/Bhada rate placeholder — minimum fields only, pending client scoping" },
   sku_details: { label: "Finished Goods", icon: Package, desc: "Manage your Finished Goods list and product details" },
   sku_selling_price: { label: "Pricing", icon: Package, desc: "Manage SKU selling prices and rates" },

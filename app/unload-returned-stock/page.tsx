@@ -5,7 +5,7 @@ import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
 import { StageDataCard, type StageDataCol } from "@/components/stage-list-extra/stage-data-card"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { StageActionBar, StagePagination, StageActionFooter } from "@/components/stage-list"
+import { StageActionBar, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -79,6 +79,10 @@ const emptyForm = () => ({
   damagedQty: "",
   damagedDisposition: "",
   restockDepotId: "",
+  shortageBorneBy: "Transporter",
+  lossBorneByTransporter: "",
+  lossBorneByCompany: "",
+  lossBorneByCustomer: "",
   batchNo: "",
   expiryDate: "",
   remarks: "",
@@ -109,6 +113,7 @@ export default function UnloadReturnedStockPage() {
   const [isUploading, setIsUploading] = useState(false)
   const [isUploadingSlip, setIsUploadingSlip] = useState(false)
   const [isProcessing, setIsProcessing] = useState(false)
+  const [revertRemarks, setRevertRemarks] = useState("")
   const [pendingPage, setPendingPage] = useState(1)
   const [historyPage, setHistoryPage] = useState(1)
 
@@ -271,6 +276,10 @@ export default function UnloadReturnedStockPage() {
         grossWeight: grossWt || null,
         tareWeight: form.tareWeight === "" ? null : tareWt,
         weightDifferenceReason: form.weightDifferenceReason.trim() || null,
+        shortageBorneBy: (shortage > 0 || damaged > 0) ? form.shortageBorneBy : null,
+        lossBorneByTransporter: (shortage > 0 || damaged > 0) ? (num(form.lossBorneByTransporter) || 0) : 0,
+        lossBorneByCompany: (shortage > 0 || damaged > 0) ? (num(form.lossBorneByCompany) || 0) : 0,
+        lossBorneByCustomer: (shortage > 0 || damaged > 0) ? (num(form.lossBorneByCustomer) || 0) : 0,
       })
       if (res.success) {
         toast({
@@ -292,6 +301,33 @@ export default function UnloadReturnedStockPage() {
         variant: "destructive",
       })
       queryClient.invalidateQueries({ queryKey: ["return-unloading-pending"] })
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
+  const handleRevert = async () => {
+    if (!selected?.gate?.id || isReadOnly) return
+    if (!revertRemarks.trim()) {
+      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
+      return
+    }
+    setIsProcessing(true)
+    try {
+      const res = await returnApi.revertUnloading(selected.gate.id, revertRemarks.trim())
+      if (res.success) {
+        const target = res.data?.target || selected?.revertTarget || "Actual Dispatch"
+        toast({ title: `Reverted to ${target}`, description: res.message || `Returned stock receipt reverted to ${target}.` })
+        setIsDialogOpen(false)
+        setSelectedId(null)
+        setRevertRemarks("")
+        queryClient.invalidateQueries({ queryKey: ["return-unloading-pending"] })
+        queryClient.invalidateQueries({ queryKey: ["return-unloading-history"] })
+      } else {
+        toast({ title: "Revert Failed", description: res.message || "Could not revert", variant: "destructive" })
+      }
+    } catch (e: any) {
+      toast({ title: "Revert Failed", description: e?.message || "Could not revert", variant: "destructive" })
     } finally {
       setIsProcessing(false)
     }
@@ -602,27 +638,78 @@ export default function UnloadReturnedStockPage() {
                       <Input className="h-10" value={form.remarks} onChange={(e) => setForm((f) => ({ ...f, remarks: e.target.value }))} placeholder="Condition, packaging, anything notable" />
                     </div>
                   </div>
+                  {(shortage > 0 || damaged > 0) && (
+                    <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50/50 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                          Loss in Transit / Return Shortage Breakdown (used in Stage 20 Transport Bills)
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Primary Loss Borne By</Label>
+                          <Select value={form.shortageBorneBy} onValueChange={(v) => setForm((f) => ({ ...f, shortageBorneBy: v }))}>
+                            <SelectTrigger className="h-9 bg-white"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="Transporter">Transporter</SelectItem>
+                              <SelectItem value="Company">Company</SelectItem>
+                              <SelectItem value="Customer">Customer</SelectItem>
+                              <SelectItem value="Split">Split (Multiple Parties)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Borne by Transporter (₹)</Label>
+                          <Input type="number" min={0} className="h-9 bg-white" placeholder="0.00" value={form.lossBorneByTransporter} onChange={(e) => setForm((f) => ({ ...f, lossBorneByTransporter: e.target.value }))} />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Borne by Company (₹)</Label>
+                          <Input type="number" min={0} className="h-9 bg-white" placeholder="0.00" value={form.lossBorneByCompany} onChange={(e) => setForm((f) => ({ ...f, lossBorneByCompany: e.target.value }))} />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Borne by Customer (₹)</Label>
+                          <Input type="number" min={0} className="h-9 bg-white" placeholder="0.00" value={form.lossBorneByCustomer} onChange={(e) => setForm((f) => ({ ...f, lossBorneByCustomer: e.target.value }))} />
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   {error && <p className="text-sm font-medium text-red-600">{error}</p>}
                 </div>
               </div>
             )}
 
             <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 -mx-3 sm:-mx-6 -mb-3 sm:-mb-6 px-3 sm:px-6 py-4 sm:flex-col sm:justify-start">
-              <StageActionFooter
-                onCancel={() => setIsDialogOpen(false)}
-                cancelDisabled={isProcessing}
-                actions={[{
-                  label: (
-                    <>
-                      {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                      {isProcessing ? "Processing..." : "Confirm Receipt"}
-                    </>
-                  ),
-                  onClick: handleSubmit,
-                  disabled: !canSave,
-                  className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
-                }]}
-              />
+              {(() => {
+                const target = selected?.revertTarget || (String(selected?.order?.orderCategory || "").toLowerCase() === "sales return" ? "Gate In" : "Actual Dispatch")
+                return (
+                  <StageDecisionFooter
+                    remarks={revertRemarks}
+                    onRemarksChange={setRevertRemarks}
+                    remarksPlaceholder={`Enter reason for reverting to ${target}...`}
+                    disabled={isReadOnly || isProcessing}
+                    revertActions={[
+                      {
+                        label: isProcessing ? "Processing..." : `Revert to ${target}`,
+                        onClick: handleRevert,
+                        disabled: isReadOnly || isProcessing || !revertRemarks.trim(),
+                      },
+                    ]}
+                    onCancel={() => { setIsDialogOpen(false); setRevertRemarks("") }}
+                    cancelDisabled={isProcessing}
+                    approve={{
+                      label: (
+                        <>
+                          {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                          {isProcessing ? "Processing..." : "Confirm Receipt"}
+                        </>
+                      ),
+                      onClick: handleSubmit,
+                      disabled: !canSave,
+                      className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
+                    }}
+                  />
+                )
+              })()}
             </DialogFooter>
           </div>
         </DialogContent>

@@ -79,7 +79,14 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
   const [skuList, setSkuList] = useState<any[]>([])
   const newKey = () => Math.random().toString(36).slice(2, 10)
   const normalizeItems = (rows: ItemRow[]) => JSON.stringify(rows.map((r) => ({ id: r.id ?? null, skuId: r.skuId ?? null, qty: String(r.qty), rate: String(r.rate) })))
-  const itemsChanged = itemRows.length > 0 && normalizeItems(itemRows) !== originalItems
+  const isRegularOrder = String(order?.order_type || "regular").toLowerCase().trim() === "regular"
+  const catLower = String(order?.order_category || "").toLowerCase().trim()
+  const isTransferOrReturn = catLower === "stock transfer" || catLower === "sales return"
+  const hasNonPunchOrSplitItems = (order?.items || []).some(
+    (it: any) => (it.origin && it.origin !== "punch") || it.budget_root_id != null
+  )
+  const canEditItems = isRegularOrder && !isTransferOrReturn && !hasNonPunchOrSplitItems
+  const itemsChanged = canEditItems && itemRows.length > 0 && normalizeItems(itemRows) !== originalItems
   const [chargeRows, setChargeRows] = useState<ChargeRow[]>([])
   const [originalCharges, setOriginalCharges] = useState("")
   const normalizeCharges = (rows: ChargeRow[]) => JSON.stringify(validCharges(rows).map((r) => [r.ledgerId, String(parseFloat(r.amount))]))
@@ -276,7 +283,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
       }
       const res = await orderApi.update(order.id, patch)
       if (res.success) {
-        toast({ title: "Order updated", description: itemsChanged ? `${order.order_no} was modified and sent back to Approval of Order.` : `${order.order_no} has been modified.` })
+        toast({ title: "Order updated", description: `${order.order_no} was modified and sent back to Approval of Order.` })
         onOpenChange(false)
         onSaved()
       } else {
@@ -512,7 +519,9 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                 <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600">{itemRows.length}</span>
               </Label>
               <span className="text-[11px] text-slate-500">
-                {itemsChanged ? "Item changes will send this order back to Approval of Order." : "Change a product, quantity or rate, or add / remove items."}
+                {canEditItems
+                  ? "Saving modifications will move this order forward to Approval of Order."
+                  : "Line items for this order type are read-only here; header and charge changes will still move the order forward to Approval of Order."}
               </span>
             </div>
             <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
@@ -532,6 +541,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                         <AsyncCombobox
                           placeholder="Select product"
                           searchPlaceholder="Search products..."
+                          disabled={!canEditItems}
                           value={r.skuName}
                           onValueChange={() => {}}
                           onSelectOption={(opt: any) => {
@@ -561,6 +571,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                           type="number"
                           min="0"
                           step="any"
+                          disabled={!canEditItems}
                           className="text-right font-mono tabular-nums"
                           value={r.qty}
                           onChange={(e) => setItemRows((rows) => rows.map((x) => (x.key === r.key ? { ...x, qty: e.target.value } : x)))}
@@ -571,6 +582,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                           type="number"
                           min="0"
                           step="any"
+                          disabled={!canEditItems}
                           className="text-right font-mono tabular-nums"
                           value={r.rate}
                           onChange={(e) => setItemRows((rows) => rows.map((x) => (x.key === r.key ? { ...x, rate: e.target.value } : x)))}
@@ -582,8 +594,8 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                           variant="ghost"
                           size="icon"
                           className="h-8 w-8 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                          title={itemRows.length === 1 ? "An order needs at least one item" : "Remove item"}
-                          disabled={itemRows.length === 1}
+                          title={!canEditItems ? "Items locked for this order type" : itemRows.length === 1 ? "An order needs at least one item" : "Remove item"}
+                          disabled={!canEditItems || itemRows.length === 1}
                           onClick={() => setItemRows((rows) => rows.filter((x) => x.key !== r.key))}
                         >
                           <Trash2 className="h-4 w-4" />
@@ -594,16 +606,18 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                 </tbody>
               </table>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 bg-white"
-              onClick={() => setItemRows((rows) => [...rows, { key: newKey(), skuName: "", qty: "", rate: "" }])}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add item
-            </Button>
+            {canEditItems && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 bg-white"
+                onClick={() => setItemRows((rows) => [...rows, { key: newKey(), skuName: "", qty: "", rate: "" }])}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add item
+              </Button>
+            )}
 
             <LedgerChargesEditor rows={chargeRows} onChange={setChargeRows} />
 

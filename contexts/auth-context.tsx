@@ -6,6 +6,25 @@ import { API_CONFIG } from "@/lib/api-config"
 
 type PageAccessMap = Record<string, 'view_only' | 'modify'>
 
+export interface MappedToBucket {
+  enabled: boolean
+  all: boolean
+  ids: number[]
+}
+
+export interface MappedToConfig {
+  all_dos: boolean
+  customer: MappedToBucket
+  broker: MappedToBucket
+  salesperson: MappedToBucket
+  depot: MappedToBucket
+}
+
+export interface DepartmentAccessConfig {
+  all: boolean
+  ids: number[]
+}
+
 export interface AuthUser {
   id: number
   username: string
@@ -13,6 +32,8 @@ export interface AuthUser {
   page_access: string[] | PageAccessMap | null
   depo_access: Record<string, string[]> | null
   features?: Record<string, any>
+  mapped_to?: MappedToConfig | null
+  departments?: DepartmentAccessConfig | null
 }
 
 interface AuthContextType {

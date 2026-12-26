@@ -74,6 +74,7 @@ function base(row: any): Record<string, any> {
   // Order header
   r.order_no = o.orderNo ?? r.order_no ?? null;
   r.so_no = o.orderNo ?? null; // legacy lift_receiving_confirmation name
+  r.dispatch_number = dsp.dispatchNumber ?? r.dispatch_number ?? null;
   r.line_code = row.lineCode ?? null; // readable order-line ID: <order_no>/<sku_code>[-n]
   r.order_type = o.orderType ?? null;
   r.order_category = o.orderCategory ?? null;

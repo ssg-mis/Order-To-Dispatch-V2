@@ -1,6 +1,5 @@
 "use client"
 
-import { matchesSearch } from "@/lib/search-utils"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import { Card, CardContent } from "@/components/ui/card"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
@@ -39,16 +38,15 @@ import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
 import { UnloadingForm, UnloadingFormData } from "@/components/unloading-form"
 import { LossApprovalsDialog } from "@/components/loss-approvals-dialog"
 import { ViewOnlyNotice } from "@/components/view-only-notice"
-import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
 const PAGE_COLUMNS = [
-  { id: "partySoDate",       label: "DO Date" },
-  { id: "doNumber",          label: "DO Number" },
-  { id: "processId",         label: "Manual Sauda No." },
-  { id: "customerName",      label: "Customer Name" },
-  { id: "products",          label: "Products" },
-  { id: "invoiceNo",         label: "Invoice No." },
-  { id: "vehicleNo",         label: "Vehicle No." },
+  { id: "partySoDate", label: "DO Date" },
+  { id: "doNumber", label: "DO Number" },
+  { id: "processId", label: "Manual Sauda No." },
+  { id: "customerName", label: "Customer Name" },
+  { id: "products", label: "Products" },
+  { id: "invoiceNo", label: "Invoice No." },
+  { id: "vehicleNo", label: "Vehicle No." },
   { id: "orderPunchRemarks", label: "Order Punch Remarks" },
 ] as const
 type ColId = typeof PAGE_COLUMNS[number]["id"]
@@ -254,7 +252,7 @@ export default function UnloadingPage() {
     if (statusFilter === "REJECTED" && !r.rejectionNote) return false
     if (statusFilter === "TRANSIT" && r.rejectionNote) return false
     const q = quickSearch.trim().toLowerCase()
-    if (q && !stageColumns.some((c) => matchesSearch(String(c.accessor?.(r) ?? ""), q))) return false
+    if (q && !stageColumns.some((c) => String(c.accessor?.(r) ?? "").toLowerCase().includes(q))) return false
     return true
   }, [customerFilter, statusFilter, quickSearch, stageColumns])
   const table = useStageTable({ rows: displayRows, columns: stageColumns, baseFilter, persistKey: "unloading" })
@@ -423,6 +421,36 @@ export default function UnloadingPage() {
     }
   }
 
+  const handleRevert = async (remarks: string) => {
+    if (!selectedGroup) return
+    const unloadingIds = Array.from(
+      new Set(
+        (selectedGroup._allProducts || [])
+          .map((p: any) => Number(p.id))
+          .filter((id: number) => Number.isFinite(id) && id > 0)
+      )
+    ) as number[]
+    if (unloadingIds.length === 0) return
+    setIsProcessing(true)
+    try {
+      const response = await unloadingApi.revert(unloadingIds, remarks)
+      if (response.success) {
+        toast({ title: "Reverted to Reach Vehicle", description: response.message || "Unloading record sent back to Reach Vehicle." })
+        await refetchPending()
+        queryClient.invalidateQueries({ queryKey: ["unloading-history"] })
+        queryClient.invalidateQueries({ queryKey: ["unloading-approvals-count"] })
+        setIsDialogOpen(false)
+        setSelectedItems([])
+      } else {
+        toast({ title: "Revert Failed", description: extractErrorMessage(response, "Could not revert unloading record"), variant: "destructive" })
+      }
+    } catch (error: any) {
+      toast({ title: "Revert Failed", description: extractErrorMessage(error, "Could not revert unloading record"), variant: "destructive" })
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
   const customerNames = Array.from(new Set(pendingOrders.map((order: any) => order.party_name || "Unknown Customer"))) as string[]
 
   return (
@@ -459,7 +487,7 @@ export default function UnloadingPage() {
           mapStatus={(order: any) =>
             order.approval_status === "pending" ? "Pending Approval"
               : (Number(order.shortage_qty) > 0 || (order.damagedContainers?.length ?? 0) > 0) ? "Approved"
-              : "Received OK"}
+                : "Received OK"}
           mapRemarks={(order: any) => {
             const parts: string[] = []
             if (Number(order.shortage_qty) > 0) parts.push(`Shortage: ${order.shortage_qty}`)
@@ -489,7 +517,7 @@ export default function UnloadingPage() {
               Loss Approvals{approvalsData ? ` (${approvalsData})` : ""}
             </Button>
           )}
-                </StageActionBar>
+        </StageActionBar>
 
         <Card className="border border-slate-200/80 shadow-xs overflow-clip py-0 gap-0 stage-card">
           <StageListHeader
@@ -531,141 +559,141 @@ export default function UnloadingPage() {
             <StageActiveChips chips={filterChips} />
           </StageListHeader>
           <CardContent className="p-0">
-          {/* Desktop Table View */}
-          <div className="hidden overflow-x-auto rounded-b-xl md:block">
-            <Table>
-              <StageTableHeaderRows
-                columns={visibleStageCols}
-                trailingColumns={statusStageCol ? [statusStageCol] : []}
-                table={table}
-                leading={<Checkbox checked={table.rows.length > 0 && table.rows.every(r => selectedItems.includes(r._rowKey))} onCheckedChange={toggleSelectAll} />}
-                onReorder={handleColumnReorder}
-                dragDisabled={!isAdmin && !isFeatureEnabled('can_reorder_columns')}
-              />
-              <TableBody>
-                {isPendingLoading && pendingOrders.length === 0 ? (
-                  [...Array(5)].map((_, i) => (
-                    <TableRow key={i} className="opacity-40 border-b border-slate-50">
-                      <TableCell className="text-center py-4"><div className="h-4 w-4 bg-slate-200 animate-pulse rounded mx-auto" /></TableCell>
-                      {[...Array(visibleStageCols.length)].map((_, k) => (
-                        <TableCell key={k} className="text-center py-4"><div className="h-3 w-24 bg-slate-200 animate-pulse rounded-full mx-auto" /></TableCell>
-                      ))}
-                      <TableCell className="text-center py-4"><div className="h-5 w-16 bg-slate-200 animate-pulse rounded-full mx-auto" /></TableCell>
+            {/* Desktop Table View */}
+            <div className="hidden overflow-x-auto rounded-b-xl md:block">
+              <Table>
+                <StageTableHeaderRows
+                  columns={visibleStageCols}
+                  trailingColumns={statusStageCol ? [statusStageCol] : []}
+                  table={table}
+                  leading={<Checkbox checked={table.rows.length > 0 && table.rows.every(r => selectedItems.includes(r._rowKey))} onCheckedChange={toggleSelectAll} />}
+                  onReorder={handleColumnReorder}
+                  dragDisabled={!isAdmin && !isFeatureEnabled('can_reorder_columns')}
+                />
+                <TableBody>
+                  {isPendingLoading && pendingOrders.length === 0 ? (
+                    [...Array(5)].map((_, i) => (
+                      <TableRow key={i} className="opacity-40 border-b border-slate-50">
+                        <TableCell className="text-center py-4"><div className="h-4 w-4 bg-slate-200 animate-pulse rounded mx-auto" /></TableCell>
+                        {[...Array(visibleStageCols.length)].map((_, k) => (
+                          <TableCell key={k} className="text-center py-4"><div className="h-3 w-24 bg-slate-200 animate-pulse rounded-full mx-auto" /></TableCell>
+                        ))}
+                        <TableCell className="text-center py-4"><div className="h-5 w-16 bg-slate-200 animate-pulse rounded-full mx-auto" /></TableCell>
+                      </TableRow>
+                    ))
+                  ) : sortedDisplayRows.length > 0 ? (
+                    sortedDisplayRows.map((group) => (
+                      <TableRow
+                        key={group._rowKey}
+                        className={cn(
+                          "cursor-pointer transition-colors",
+                          selectedItems.includes(group._rowKey) ? "bg-blue-50/40" : "hover:bg-slate-50/60"
+                        )}
+                        onClick={() => toggleSelectItem(group._rowKey)}
+                      >
+                        <TableCell className="px-4 text-left" onClick={(e) => e.stopPropagation()}>
+                          <Checkbox checked={selectedItems.includes(group._rowKey)} onCheckedChange={() => toggleSelectItem(group._rowKey)} />
+                        </TableCell>
+                        {orderedVisibleIds.map(id => renderCoreCell(group, id as ColId))}
+                        {dynamicColumns.map((colId) => (
+                          <TableCell key={colId} className={bodyCellClass(stageColumns.find(c => c.id === colId), "whitespace-nowrap text-slate-600")}>
+                            {NUMERIC_DYN_COLS.has(colId)
+                              ? (isAmountCol(colId, stageColumns.find(c => c.id === colId)?.label)
+                                ? fmtAmount(getDynamicColumnValue(group, colId), NUM_DECIMALS[colId] ?? 2)
+                                : fmtNum(getDynamicColumnValue(group, colId), numDecimals[colId] ?? 4))
+                              : DATE_DYN_COLS.has(colId)
+                                ? fmtDate(getDynamicColumnValue(group, colId))
+                                : String(getDynamicColumnValue(group, colId))}
+                          </TableCell>
+                        ))}
+                        <TableCell className="px-4 text-left">
+                          {group.rejectionNote ? (
+                            <Badge title={group.rejectionNote} className="bg-red-100 text-red-700 hover:bg-red-100 border-red-200 text-[10px] font-black whitespace-nowrap">Rejected — re-report</Badge>
+                          ) : (
+                            <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-100 border-blue-200 text-[10px] font-black whitespace-nowrap">In Transit</Badge>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={visibleStageCols.length + 2} className="text-center py-12 text-muted-foreground">
+                        {displayRows.length === 0 ? "No orders pending for unloading" : "No matching records found for the filters"}
+                      </TableCell>
                     </TableRow>
-                  ))
-                ) : sortedDisplayRows.length > 0 ? (
-                  sortedDisplayRows.map((group) => (
-                    <TableRow
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+
+            {/* Mobile Card View */}
+            <div className="md:hidden max-h-[600px] overflow-y-auto p-3">
+              {isPendingLoading && pendingOrders.length === 0 ? (
+                <div className="grid grid-cols-1 gap-4">
+                  {[...Array(4)].map((_, i) => (
+                    <Card key={i} className="p-4 space-y-4 border-slate-100 shadow-sm animate-pulse">
+                      <div className="flex justify-between">
+                        <div className="h-4 w-32 bg-slate-200 rounded" />
+                        <div className="h-5 w-20 bg-slate-200 rounded-full" />
+                      </div>
+                      <div className="h-5 w-3/4 bg-slate-100 rounded" />
+                    </Card>
+                  ))}
+                </div>
+              ) : table.rows.length > 0 ? (
+                <div className="grid grid-cols-1 gap-4">
+                  {table.rows.map((group) => (
+                    <Card
                       key={group._rowKey}
                       className={cn(
-                        "cursor-pointer transition-colors",
-                        selectedItems.includes(group._rowKey) ? "bg-blue-50/40" : "hover:bg-slate-50/60"
+                        "p-4 border-2 transition-all shadow-sm bg-white cursor-pointer",
+                        selectedItems.includes(group._rowKey) ? "border-blue-500 bg-blue-50/30 shadow-md" : "border-slate-100 hover:border-blue-200"
                       )}
                       onClick={() => toggleSelectItem(group._rowKey)}
                     >
-                      <TableCell className="px-4 text-left" onClick={(e) => e.stopPropagation()}>
-                        <Checkbox checked={selectedItems.includes(group._rowKey)} onCheckedChange={() => toggleSelectItem(group._rowKey)} />
-                      </TableCell>
-                      {orderedVisibleIds.map(id => renderCoreCell(group, id as ColId))}
-                      {dynamicColumns.map((colId) => (
-                        <TableCell key={colId} className={bodyCellClass(stageColumns.find(c => c.id === colId), "whitespace-nowrap text-slate-600")}>
-                          {NUMERIC_DYN_COLS.has(colId)
-                            ? (isAmountCol(colId, stageColumns.find(c => c.id === colId)?.label)
-                                ? fmtAmount(getDynamicColumnValue(group, colId), NUM_DECIMALS[colId] ?? 2)
-                                : fmtNum(getDynamicColumnValue(group, colId), numDecimals[colId] ?? 4))
-                            : DATE_DYN_COLS.has(colId)
-                              ? fmtDate(getDynamicColumnValue(group, colId))
-                              : String(getDynamicColumnValue(group, colId))}
-                        </TableCell>
-                      ))}
-                      <TableCell className="px-4 text-left">
-                        {group.rejectionNote ? (
-                          <Badge title={group.rejectionNote} className="bg-red-100 text-red-700 hover:bg-red-100 border-red-200 text-[10px] font-black whitespace-nowrap">Rejected — re-report</Badge>
-                        ) : (
-                          <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-100 border-blue-200 text-[10px] font-black whitespace-nowrap">In Transit</Badge>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : (
-                  <TableRow>
-                    <TableCell colSpan={visibleStageCols.length + 2} className="text-center py-12 text-muted-foreground">
-                      {displayRows.length === 0 ? "No orders pending for unloading" : "No matching records found for the filters"}
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
-
-          {/* Mobile Card View */}
-          <div className="md:hidden max-h-[600px] overflow-y-auto p-3">
-            {isPendingLoading && pendingOrders.length === 0 ? (
-              <div className="grid grid-cols-1 gap-4">
-                {[...Array(4)].map((_, i) => (
-                  <Card key={i} className="p-4 space-y-4 border-slate-100 shadow-sm animate-pulse">
-                    <div className="flex justify-between">
-                      <div className="h-4 w-32 bg-slate-200 rounded" />
-                      <div className="h-5 w-20 bg-slate-200 rounded-full" />
-                    </div>
-                    <div className="h-5 w-3/4 bg-slate-100 rounded" />
-                  </Card>
-                ))}
-              </div>
-            ) : table.rows.length > 0 ? (
-              <div className="grid grid-cols-1 gap-4">
-                {table.rows.map((group) => (
-                  <Card
-                    key={group._rowKey}
-                    className={cn(
-                      "p-4 border-2 transition-all shadow-sm bg-white cursor-pointer",
-                      selectedItems.includes(group._rowKey) ? "border-blue-500 bg-blue-50/30 shadow-md" : "border-slate-100 hover:border-blue-200"
-                    )}
-                    onClick={() => toggleSelectItem(group._rowKey)}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 space-y-1">
-                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{group.partySoDate}</p>
-                        <h3 className="text-sm font-bold text-slate-900 leading-tight break-words">{group.customerName}</h3>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{group.partySoDate}</p>
+                          <h3 className="text-sm font-bold text-slate-900 leading-tight break-words">{group.customerName}</h3>
+                        </div>
+                        <Checkbox
+                          checked={selectedItems.includes(group._rowKey)}
+                          onCheckedChange={() => toggleSelectItem(group._rowKey)}
+                          onClick={(e) => e.stopPropagation()}
+                          className="mt-1 h-5 w-5"
+                        />
                       </div>
-                      <Checkbox
-                        checked={selectedItems.includes(group._rowKey)}
-                        onCheckedChange={() => toggleSelectItem(group._rowKey)}
-                        onClick={(e) => e.stopPropagation()}
-                        className="mt-1 h-5 w-5"
-                      />
-                    </div>
-                    <div className="mt-4 flex flex-col gap-1">
-                      <p className="font-mono text-sm font-black text-blue-700 break-all">{group.doNumber}</p>
-                    </div>
-                    <div className="mt-4 grid grid-cols-2 gap-3 border-y border-slate-100 py-3">
-                      <div>
-                        <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Vehicle No.</p>
-                        <p className="text-xs font-bold text-slate-700">{group.vehicleNo}</p>
+                      <div className="mt-4 flex flex-col gap-1">
+                        <p className="font-mono text-sm font-black text-blue-700 break-all">{group.doNumber}</p>
                       </div>
-                      <div>
-                        <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Invoice</p>
-                        <p className="text-xs font-bold text-slate-700 break-words">{group.invoiceNo}</p>
+                      <div className="mt-4 grid grid-cols-2 gap-3 border-y border-slate-100 py-3">
+                        <div>
+                          <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Vehicle No.</p>
+                          <p className="text-xs font-bold text-slate-700">{group.vehicleNo}</p>
+                        </div>
+                        <div>
+                          <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Invoice</p>
+                          <p className="text-xs font-bold text-slate-700 break-words">{group.invoiceNo}</p>
+                        </div>
                       </div>
+                      <div className="mt-4 flex flex-wrap items-center gap-2">
+                        <Badge variant="secondary" className="font-black text-[10px]">Items: {group._productCount}</Badge>
+                        <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-100 border-blue-200 text-[10px] font-black">In Transit</Badge>
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center py-12 text-muted-foreground">
+                  {displayRows.length === 0 ? "No orders pending for unloading" : "No matching records found for the filters"}
+                  {displayRows.length > 0 && (
+                    <div className="mt-3">
+                      <Button variant="outline" size="sm" onClick={resetAllFilters}>Clear Filters</Button>
                     </div>
-                    <div className="mt-4 flex flex-wrap items-center gap-2">
-                      <Badge variant="secondary" className="font-black text-[10px]">Items: {group._productCount}</Badge>
-                      <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-100 border-blue-200 text-[10px] font-black">In Transit</Badge>
-                    </div>
-                  </Card>
-                ))}
-              </div>
-            ) : (
-              <div className="text-center py-12 text-muted-foreground">
-                {displayRows.length === 0 ? "No orders pending for unloading" : "No matching records found for the filters"}
-                {displayRows.length > 0 && (
-                  <div className="mt-3">
-                    <Button variant="outline" size="sm" onClick={resetAllFilters}>Clear Filters</Button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+                  )}
+                </div>
+              )}
+            </div>
           </CardContent>
         </Card>
 
@@ -691,7 +719,6 @@ export default function UnloadingPage() {
                 </DialogTitle>
                 <DialogDescription className="hidden" />
               </DialogHeader>
-              <StageTimestampBar label="Unloading" />
 
               {isReadOnly && <ViewOnlyNotice className="mb-4" />}
 
@@ -723,6 +750,8 @@ export default function UnloadingPage() {
                     lines={selectedGroup._allProducts}
                     invoiceNo={selectedGroup.invoiceNo}
                     onSubmit={handleSubmit}
+                    onRevert={isReadOnly ? undefined : handleRevert}
+                    revertLabel="Revert to Reach Vehicle"
                     onCancel={() => setIsDialogOpen(false)}
                     isSubmitting={isProcessing || isReadOnly}
                   />

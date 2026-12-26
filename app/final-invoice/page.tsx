@@ -18,7 +18,7 @@ import { usePersistedColumns } from "@/hooks/use-persisted-columns"
 import { useColumnOrder } from "@/hooks/use-column-order"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
 import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
-import { StageListHeader, StageToolbar, StageFilterSelect, StageColumnsMenu, StageActiveChips, StageHeadCell, StageTotalsRow, StageActionHead, StagePagination, StageActionFooter } from "@/components/stage-list"
+import { StageListHeader, StageToolbar, StageFilterSelect, StageColumnsMenu, StageActiveChips, StageHeadCell, StageTotalsRow, StageActionHead, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
 import { Printer, CheckCircle, FileText, Receipt, ExternalLink, Package } from "lucide-react"
 import { finalInvoiceApi, orderApi } from "@/lib/api-service"
 import { useAuth } from "@/hooks/use-auth"
@@ -229,6 +229,7 @@ export default function FinalInvoicePage() {
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [selectedRow, setSelectedRow] = useState<any>(null)
   const [isProcessing, setIsProcessing] = useState(false)
+  const [revertRemarks, setRevertRemarks] = useState("")
   const [viewOnly, setViewOnly] = useState(false)
   const [isUploading, setIsUploading] = useState<Record<string, boolean>>({})
   const [formData, setFormData] = useState({
@@ -320,6 +321,35 @@ export default function FinalInvoicePage() {
       }
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" })
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
+  const handleRevert = async () => {
+    if (isReadOnly || !selectedRow) return
+    if (!revertRemarks.trim()) {
+      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
+      return
+    }
+    const invoiceIds = Array.isArray(selectedRow.invoice_ids) && selectedRow.invoice_ids.length > 0
+      ? selectedRow.invoice_ids.map(Number)
+      : (selectedRow.invoice_id ? [Number(selectedRow.invoice_id)] : [])
+    if (invoiceIds.length === 0) return
+    setIsProcessing(true)
+    try {
+      const result = await finalInvoiceApi.revert(invoiceIds, revertRemarks.trim())
+      if (result.success) {
+        toast({ title: "Reverted to Check Invoice", description: result.message || "Invoice sent back to Check Invoice." })
+        setIsDialogOpen(false)
+        setRevertRemarks("")
+        refetchPending()
+        queryClient.invalidateQueries({ queryKey: ["final-invoice-history"] })
+      } else {
+        throw new Error(result.message)
+      }
+    } catch (err: any) {
+      toast({ title: "Revert Failed", description: err.message, variant: "destructive" })
     } finally {
       setIsProcessing(false)
     }
@@ -638,25 +668,48 @@ export default function FinalInvoicePage() {
           )}
 
           <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 -mx-3 sm:-mx-6 -mb-3 sm:-mb-6 px-3 sm:px-6 py-4 sm:flex-col sm:justify-start">
-            <StageActionFooter
-              // Cancel stays inert while a submit is running (it used to be a disabled button).
-              onCancel={() => setIsDialogOpen(false)}
-              cancelDisabled={isProcessing}
-              cancelLabel={viewOnly ? "Close" : "Cancel"}
-              actions={[
-                {
-                  variant: "outline",
-                  label: <><Printer className="h-4 w-4" /> Print</>,
-                  onClick: () => selectedRow && handlePrint(selectedRow),
-                },
-                ...(!viewOnly ? [{
+            {viewOnly ? (
+              <StageActionFooter
+                onCancel={() => setIsDialogOpen(false)}
+                cancelDisabled={isProcessing}
+                cancelLabel="Close"
+                actions={[
+                  {
+                    variant: "outline",
+                    label: <><Printer className="h-4 w-4" /> Print</>,
+                    onClick: () => selectedRow && handlePrint(selectedRow),
+                  },
+                ]}
+              />
+            ) : (
+              <StageDecisionFooter
+                remarks={revertRemarks}
+                onRemarksChange={setRevertRemarks}
+                remarksPlaceholder="Enter reason for reverting to Check Invoice..."
+                disabled={isReadOnly || isProcessing}
+                revertActions={[
+                  {
+                    label: isProcessing ? "Processing..." : "Revert to Check Invoice",
+                    onClick: handleRevert,
+                    disabled: isReadOnly || isProcessing || !revertRemarks.trim(),
+                  },
+                ]}
+                extraActions={[
+                  {
+                    label: <><Printer className="h-4 w-4" /> Print</>,
+                    onClick: () => selectedRow && handlePrint(selectedRow),
+                  },
+                ]}
+                onCancel={() => { setIsDialogOpen(false); setRevertRemarks("") }}
+                cancelDisabled={isProcessing}
+                approve={{
                   label: <>{isProcessing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}{isProcessing ? "Submitting..." : "Submit Documents"}</>,
                   onClick: handleSubmit,
                   disabled: isReadOnly || isProcessing || !formData.eInvoiceFileName || !formData.eWayBillFileName,
                   title: isReadOnly ? "View Only Access" : undefined,
-                }] : []),
-              ]}
-            />
+                }}
+              />
+            )}
           </DialogFooter>
           </div>
         </DialogContent>

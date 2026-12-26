@@ -7,6 +7,7 @@ import { useWeightDecimals } from "@/hooks/use-weight-decimals"
 import { rateWithoutGst, summarizeGst, taxableOf } from "@/lib/gst"
 import { GstTaxRows } from "@/components/workflow/gst-tax-rows"
 import { Button } from "@/components/ui/button"
+import { StageDecisionFooter, StageActionFooter } from "@/components/stage-list"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -129,6 +130,8 @@ export function UnloadingForm({
   onSubmit,
   onCancel,
   isSubmitting,
+  onRevert,
+  revertLabel = "Revert to Reach Vehicle",
 }: {
   /** The invoice's product lines (one unloading record each), straight from the earlier stages / the bill. */
   lines: any[]
@@ -136,8 +139,11 @@ export function UnloadingForm({
   onSubmit: (data: UnloadingFormData) => void
   onCancel: () => void
   isSubmitting: boolean
+  onRevert?: (remarks: string) => void
+  revertLabel?: string
 }) {
   const wd = useWeightDecimals()
+  const [revertRemarks, setRevertRemarks] = useState("")
   const [header, setHeader] = useState({
     receivedDate: today(),
     receivedTime: nowTime(),
@@ -452,19 +458,46 @@ export function UnloadingForm({
 
       {error && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</p>}
 
-      <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" onClick={onCancel} disabled={isSubmitting} className="h-11 sm:h-10">
-          Cancel
-        </Button>
-        <Button
-          type="button"
-          onClick={submit}
-          disabled={isSubmitting || !!error || remarksMissing}
-          className="min-w-37.5 bg-blue-600 hover:bg-blue-700 h-11 sm:h-10"
-        >
-          {isSubmitting ? "Processing..." : "Submit Unloading Report"}
-        </Button>
-      </div>
+      {onRevert ? (
+        <div className="border-t pt-4">
+          <StageDecisionFooter
+            remarks={revertRemarks}
+            onRemarksChange={setRevertRemarks}
+            remarksPlaceholder="Enter reason for reverting to Reach Vehicle..."
+            disabled={isSubmitting}
+            revertActions={[
+              {
+                label: isSubmitting ? "Processing..." : revertLabel,
+                onClick: () => {
+                  if (revertRemarks.trim()) onRevert(revertRemarks.trim())
+                },
+                disabled: isSubmitting || !revertRemarks.trim(),
+              },
+            ]}
+            onCancel={onCancel}
+            cancelDisabled={isSubmitting}
+            approve={{
+              label: isSubmitting ? "Processing..." : "Submit Unloading Report",
+              onClick: submit,
+              disabled: isSubmitting || !!error || remarksMissing,
+              className: "min-w-37.5 bg-blue-600 hover:bg-blue-700",
+            }}
+          />
+        </div>
+      ) : (
+        <StageActionFooter
+          onCancel={onCancel}
+          cancelDisabled={isSubmitting}
+          actions={[
+            {
+              label: isSubmitting ? "Processing..." : "Submit Unloading Report",
+              onClick: submit,
+              disabled: isSubmitting || !!error || remarksMissing,
+              className: "min-w-37.5 bg-blue-600 hover:bg-blue-700",
+            },
+          ]}
+        />
+      )}
     </div>
   )
 }
