@@ -700,9 +700,9 @@ export function StageDecisionFooter({
   const effectiveCanRevert = (canRevert ?? authCanRevert) && revertActions.length > 0
   const showRemarks = effectiveCanRevert || keepRemarksWhenRevertHidden
   return (
-    <div className="flex w-full flex-col gap-4 lg:flex-row lg:items-end lg:gap-6">
+    <div className="flex w-full flex-col gap-3">
       {showRemarks && (
-        <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="w-full space-y-1.5">
           <Label className="ml-1 text-[10px] font-black uppercase tracking-tighter text-red-500">
             {remarksLabel} {remarksRequired && effectiveCanRevert && <span className="text-red-500">*</span>}
           </Label>
@@ -715,7 +715,7 @@ export function StageDecisionFooter({
           />
         </div>
       )}
-      <div className={cn("flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center lg:shrink-0 lg:flex-nowrap", !showRemarks && "lg:ml-auto")}>
+      <div className="flex w-full flex-wrap items-center justify-end gap-2.5">
         {effectiveCanRevert && revertActions.map((r, i) => {
           const isLast = i === revertActions.length - 1
           return (
@@ -726,16 +726,17 @@ export function StageDecisionFooter({
               disabled={r.disabled}
               title={r.title}
               className={cn(
-                "h-10 px-5 font-black uppercase tracking-tight",
-                !isLast && "border-amber-500 text-amber-600 hover:bg-amber-50"
+                "h-10 whitespace-nowrap px-4 font-black uppercase tracking-tight",
+                !isLast && "border-amber-500 text-amber-600 hover:bg-amber-50",
+                r.className
               )}
             >
               {r.label}
             </Button>
           )
         })}
-        {effectiveCanRevert && <div className="hidden h-8 w-px bg-slate-300 sm:block" aria-hidden />}
-        <div className="flex flex-wrap items-center gap-3">
+        {effectiveCanRevert && <div className="hidden h-7 w-px bg-slate-300 sm:block" aria-hidden />}
+        <div className="flex flex-wrap items-center justify-end gap-2.5">
           {extraActions.map((x, i) => (
             <Button
               key={i}
@@ -743,7 +744,7 @@ export function StageDecisionFooter({
               onClick={x.onClick}
               disabled={x.disabled}
               title={x.title}
-              className="h-10 border-amber-300 font-semibold text-amber-700 hover:bg-amber-50"
+              className={cn("h-10 whitespace-nowrap border-amber-300 font-semibold text-amber-700 hover:bg-amber-50", x.className)}
             >
               {x.label}
             </Button>
@@ -755,7 +756,7 @@ export function StageDecisionFooter({
             onClick={approve.onClick}
             disabled={approve.disabled}
             title={approve.title}
-            className={cn("h-10 bg-blue-600 px-6 font-black hover:bg-blue-700", approve.className)}
+            className={cn("h-10 whitespace-nowrap bg-blue-600 px-6 font-black hover:bg-blue-700", approve.className)}
           >
             {approve.label}
           </Button>
