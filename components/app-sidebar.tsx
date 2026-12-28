@@ -35,6 +35,8 @@ import {
   MapPin,
   Fuel,
   Tag,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react"
 import { usePathname } from "next/navigation"
 import { useMemo } from "react"
@@ -55,6 +57,7 @@ import {
   SidebarMenuItem,
   SidebarRail,
   SidebarFooter,
+  useSidebar,
 } from "@/components/ui/sidebar"
 
 const modules = [
@@ -98,6 +101,8 @@ export function AppSidebar() {
   const pathname = usePathname()
   const { user } = useAuth()
   const { toast } = useToast()
+  const { state, isMobile, toggleSidebar } = useSidebar()
+  const isCollapsed = !isMobile && state === "collapsed"
 
   const username = user?.username || ""
   const userRole = user?.role || ""
@@ -133,27 +138,47 @@ export function AppSidebar() {
       {/* Header */}
       <SidebarHeader className="p-0">
         <div
-          className="flex items-center gap-3 px-4 py-5"
+          className={`flex items-center transition-all duration-200 ${
+            isCollapsed ? "flex-col justify-center gap-2 px-1.5 py-3" : "justify-between gap-2.5 px-4 py-4"
+          }`}
           style={{
             background: "linear-gradient(135deg, oklch(0.10 0.05 260) 0%, oklch(0.16 0.06 255) 100%)",
             borderBottom: "1px solid oklch(0.25 0.06 255)",
           }}
         >
-          <div
-            className="flex h-9 w-9 items-center justify-center rounded-xl shadow-lg shrink-0"
-            style={{
-              background: "linear-gradient(135deg, oklch(0.54 0.22 265) 0%, oklch(0.44 0.20 280) 100%)",
-              boxShadow: "0 4px 12px oklch(0.42 0.18 265 / 0.4)",
-            }}
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`flex items-center justify-center rounded-xl shadow-lg shrink-0 transition-all ${
+                isCollapsed ? "h-8 w-8" : "h-9 w-9"
+              }`}
+              style={{
+                background: "linear-gradient(135deg, oklch(0.54 0.22 265) 0%, oklch(0.44 0.20 280) 100%)",
+                boxShadow: "0 4px 12px oklch(0.42 0.18 265 / 0.4)",
+              }}
+            >
+              <PackageCheck className={isCollapsed ? "h-4 w-4 text-white" : "h-5 w-5 text-white"} />
+            </div>
+            <div className="flex flex-col min-w-0 group-data-[collapsible=icon]:hidden">
+              <span className="font-black text-white text-sm tracking-tight leading-tight truncate">OMS Enterprise</span>
+              <span className="text-[10px] font-semibold tracking-widest uppercase truncate" style={{ color: "oklch(0.65 0.12 265)" }}>
+                Order Management
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            aria-label={isCollapsed ? "Open sidebar" : "Close sidebar"}
+            title={isCollapsed ? "Open sidebar" : "Close sidebar"}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-white/6 text-slate-300 transition-all duration-150 hover:border-white/25 hover:bg-white/15 hover:text-white active:scale-95 cursor-pointer"
           >
-            <PackageCheck className="h-5 w-5 text-white" />
-          </div>
-          <div className="flex flex-col min-w-0 group-data-[collapsible=icon]:hidden">
-            <span className="font-black text-white text-sm tracking-tight leading-tight">OMS Enterprise</span>
-            <span className="text-[10px] font-semibold tracking-widest uppercase" style={{ color: "oklch(0.65 0.12 265)" }}>
-              Order Management
-            </span>
-          </div>
+            {isCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </button>
         </div>
       </SidebarHeader>
 
@@ -191,7 +216,7 @@ export function AppSidebar() {
                         color: "oklch(0.70 0.04 250)",
                       }}
                     >
-                      <Link href={item.url} className="flex items-center gap-3 px-3 w-full">
+                      <Link href={item.url} className="flex items-center gap-3 px-3 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
                         {isActive && (
                           <span
                             className="absolute left-0 inset-y-0 w-[3px] rounded-r-full"
