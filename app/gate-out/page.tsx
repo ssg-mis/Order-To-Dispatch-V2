@@ -44,7 +44,7 @@ import { GstTaxRows } from "@/components/workflow/gst-tax-rows"
 import { rateWithoutGstText, summarizeGst, sumTaxable, taxableOf } from "@/lib/gst"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
 import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
-import { StageListHeader, StageToolbar, StageFilterSelect, StageColumnsMenu, StageActiveChips, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
+import { StageListHeader, StageToolbar, StageFilterSelect, StageColumnsMenu, StageActiveChips, StagePagination, StageActionFooter } from "@/components/stage-list"
 import { StageTableHeaderRows, bodyCellClass } from "@/components/stage-table-header-rows"
 import { fmtNum, fmtDate, fmtAmount, isAmountCol } from "@/lib/table-format"
 import { fmtWeight } from "@/lib/weight-format"
@@ -296,7 +296,6 @@ export default function GateOutPage() {
     manualSaudaNo: ""
   })
   const [isProcessing, setIsProcessing] = useState(false)
-  const [revertRemarks, setRevertRemarks] = useState("")
 
   // SKU weight lookup
   const { data: skuDetailsData } = useQuery({
@@ -920,40 +919,6 @@ export default function GateOutPage() {
       setIsProcessing(false)
     }
   }
-
-  const handleRevert = async () => {
-    if (!revertRemarks.trim()) {
-      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
-      return
-    }
-    const productsToRevert = selectedGroups.flatMap(group =>
-      group._allProducts.filter((p: any) => selectedProducts.includes(p._rowKey))
-    )
-    const gateOutIds = Array.from(new Set(productsToRevert.map((p: any) => Number(p.id)).filter((id: number) => Number.isFinite(id) && id > 0)))
-    if (gateOutIds.length === 0) {
-      toast({ title: "Error", description: "Please select at least one item to revert", variant: "destructive" })
-      return
-    }
-    setIsProcessing(true)
-    try {
-      const response = await gateOutApi.revert(gateOutIds, revertRemarks.trim())
-      if (response.success) {
-        toast({ title: "Reverted to Make Final Invoice", description: response.message || `${gateOutIds.length} item(s) reverted to Make Final Invoice.` })
-        setIsDialogOpen(false)
-        setRevertRemarks("")
-        await refetchPending()
-        queryClient.invalidateQueries({ queryKey: ["gate-out-history"] })
-      } else {
-        toast({ title: "Revert Failed", description: extractErrorMessage(response, "Gate Out revert failed"), variant: "destructive" })
-      }
-    } catch (err: any) {
-      toast({ title: "Revert Failed", description: extractErrorMessage(err, "Gate Out revert failed"), variant: "destructive" })
-    } finally {
-      setIsProcessing(false)
-    }
-  }
-
-
 
   const customerNames = Array.from(new Set(pendingOrders.map((order: any) => (order.transfer === 'yes' && order.bill_company_name) ? order.bill_company_name : (order.party_name || order.partyName || "Unknown Customer")))) as string[]
 
@@ -1855,25 +1820,14 @@ export default function GateOutPage() {
             </div>
 
             <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 -mx-4 sm:-mx-6 -mb-4 sm:-mb-6 px-4 sm:px-6 py-4 sm:flex-col sm:justify-start">
-              <StageDecisionFooter
-                remarks={revertRemarks}
-                onRemarksChange={setRevertRemarks}
-                remarksPlaceholder="Enter reason for reverting to Make Final Invoice..."
-                disabled={isReadOnly || isProcessing}
-                revertActions={[
-                  {
-                    label: isProcessing ? "Processing..." : `Revert to Make Final Invoice (${selectedProducts.length})`,
-                    onClick: handleRevert,
-                    disabled: isProcessing || isReadOnly || selectedProducts.length === 0 || !revertRemarks.trim(),
-                  },
-                ]}
-                onCancel={() => { setIsDialogOpen(false); setRevertRemarks("") }}
+              <StageActionFooter
+                onCancel={() => setIsDialogOpen(false)}
                 cancelDisabled={isProcessing}
-                approve={{
+                actions={[{
                   label: isProcessing ? "Processing..." : "Complete Gate Out",
                   onClick: handleSubmit,
                   disabled: isProcessing || isReadOnly || !gateOutData.gatePassFile || !gateOutData.vehicleLoadedImage || selectedProducts.length === 0,
-                }}
+                }]}
               />
             </DialogFooter>
           </div>

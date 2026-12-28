@@ -1728,13 +1728,13 @@ export default function SecurityApprovalPage() {
             <StageDecisionFooter
               remarks={uploadData.remarks || ""}
               onRemarksChange={(v) => setUploadData(p => ({ ...p, remarks: v }))}
-              remarksPlaceholder="Enter reason for rejecting..."
+              remarksPlaceholder="Enter reason for reverting to Actual Dispatch..."
               disabled={isReadOnly}
               revertActions={[{
-                label: isProcessing ? "Wait..." : `Reject & Revert (${selectedProducts.length})`,
+                label: isProcessing ? "Wait..." : `Revert to Actual Dispatch (${selectedProducts.length})`,
                 onClick: () => handleBulkSubmit("REJECT"),
                 disabled: isProcessing || selectedProducts.length === 0 || isReadOnly || !uploadData.remarks?.trim(),
-                title: "Rejects this load and returns it to Actual Dispatch",
+                title: "Reverts this load back to Actual Dispatch",
               }]}
               onCancel={() => setIsDialogOpen(false)}
               approve={{

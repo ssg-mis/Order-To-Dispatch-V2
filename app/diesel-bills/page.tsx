@@ -620,23 +620,21 @@ export default function DieselBillsPage() {
             )}
 
             <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 -mx-3 sm:-mx-6 -mb-3 sm:-mb-6 px-3 sm:px-6 py-4 sm:flex-col sm:justify-start">
-              {detail && !locked ? (() => {
-                const target = detail?.revertTarget || (bill?.status === "Submitted" ? "Pending" : "Unloading")
-                return (
-                  <StageDecisionFooter
-                    remarks={revertRemarks}
-                    onRemarksChange={setRevertRemarks}
-                    remarksPlaceholder={bill?.status === "Submitted" ? "Enter reason to unlock back to Pending..." : `Enter reason for reverting to ${target}...`}
-                    disabled={isProcessing || isReadOnly}
-                    revertActions={[
-                      {
-                        label: isProcessing ? "Processing..." : `Revert to ${target}`,
-                        onClick: handleRevert,
-                        disabled: isProcessing || isReadOnly || !revertRemarks.trim(),
-                      },
-                    ]}
+              {detail && !locked && bill?.status === "Submitted" ? (
+                <StageDecisionFooter
+                  remarks={revertRemarks}
+                  onRemarksChange={setRevertRemarks}
+                  remarksPlaceholder="Enter reason to unlock this bill back to Pending..."
+                  disabled={isProcessing || isReadOnly}
+                  revertActions={[
+                    {
+                      label: isProcessing ? "Processing..." : "Unlock to Pending",
+                      onClick: handleRevert,
+                      disabled: isProcessing || isReadOnly || !revertRemarks.trim(),
+                    },
+                  ]}
                   extraActions={[
-                    ...(bill?.status === "Submitted" && canApprove ? [{
+                    ...(canApprove ? [{
                       label: (
                         <>
                           {isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
@@ -652,7 +650,7 @@ export default function DieselBillsPage() {
                   cancelLabel="Close"
                   cancelDisabled={isProcessing}
                   approve={
-                    bill?.status === "Submitted" && canApprove
+                    canApprove
                       ? {
                           label: (
                             <>
@@ -677,8 +675,24 @@ export default function DieselBillsPage() {
                         }
                   }
                 />
-                )
-              })() : (
+              ) : detail && !locked ? (
+                <StageActionFooter
+                  onCancel={() => setOpenId(null)}
+                  cancelLabel="Close"
+                  cancelDisabled={isProcessing}
+                  actions={[{
+                    label: (
+                      <>
+                        {isProcessing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                        Save Diesel Bill
+                      </>
+                    ),
+                    onClick: handleSave,
+                    disabled: isProcessing || isReadOnly || form.actual === "",
+                    className: "min-w-[150px] bg-blue-600 hover:bg-blue-700",
+                  }]}
+                />
+              ) : (
                 <StageActionFooter
                   onCancel={() => setOpenId(null)}
                   cancelLabel="Close"

@@ -9,7 +9,7 @@ import { useColumnOrder } from "@/hooks/use-column-order"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
 import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
-import { StageListHeader, StageToolbar, StageSegmented, StageFilterSelect, StageDivider, StageColumnsMenu, StageActiveChips, StageHeadCell, StageTotalsRow, StageActionBar, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
+import { StageListHeader, StageToolbar, StageSegmented, StageFilterSelect, StageDivider, StageColumnsMenu, StageActiveChips, StageHeadCell, StageTotalsRow, StageActionBar, StagePagination, StageActionFooter } from "@/components/stage-list"
 import { StageTotalsRowLead, stageColumnChips } from "@/components/stage-list-extras"
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -172,7 +172,6 @@ export default function CollectionPage() {
   })
 
   const [isProcessing, setIsProcessing] = useState(false)
-  const [revertRemarks, setRevertRemarks] = useState("")
   const [selectedItems, setSelectedItems] = useState<number[]>([])
 
   // Receipt dialog
@@ -337,38 +336,6 @@ export default function CollectionPage() {
       }
     } catch (error: any) {
       toast({ title: "Error", description: error.message || "An unexpected error occurred", variant: "destructive" })
-    } finally {
-      setIsProcessing(false)
-    }
-  }
-
-  const canRevertSelectedBill = !!selectedInvoice &&
-    (selectedInvoice.collection_status || "Pending") === "Pending" &&
-    (parseFloat(selectedInvoice.total_received || 0) || 0) === 0 &&
-    (parseFloat(selectedInvoice.total_tds || 0) || 0) === 0 &&
-    (parseFloat(selectedInvoice.total_cd || 0) || 0) === 0
-
-  const handleRevert = async () => {
-    if (isReadOnly || !selectedInvoice?.invoice_no) return
-    if (!revertRemarks.trim()) {
-      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
-      return
-    }
-    setIsProcessing(true)
-    try {
-      const response = await collectionApi.revert(selectedInvoice.invoice_no, revertRemarks.trim())
-      if (response.success) {
-        const target = response.data?.target || (selectedInvoice?.has_damage_adjustment ? "Damage Adjustment" : "Unloading")
-        toast({ title: `Reverted to ${target}`, description: response.message || `Invoice ${selectedInvoice.invoice_no} reverted to ${target}.` })
-        await refreshAll()
-        setIsDialogOpen(false)
-        setSelectedItems([])
-        setRevertRemarks("")
-      } else {
-        toast({ title: "Revert Failed", description: response.message || "Could not revert invoice", variant: "destructive" })
-      }
-    } catch (error: any) {
-      toast({ title: "Revert Failed", description: error?.message || "Could not revert invoice", variant: "destructive" })
     } finally {
       setIsProcessing(false)
     }
@@ -1244,40 +1211,22 @@ export default function CollectionPage() {
             )}
 
             <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 -mx-3 sm:-mx-6 -mb-3 sm:-mb-6 px-3 sm:px-6 py-4 sm:flex-col sm:justify-start">
-              {(() => {
-                const target = selectedInvoice?.has_damage_adjustment ? "Damage Adjustment" : "Unloading"
-                return (
-                  <StageDecisionFooter
-                    remarks={revertRemarks}
-                    onRemarksChange={setRevertRemarks}
-                    remarksPlaceholder={`Enter reason for reverting to ${target}...`}
-                    disabled={isReadOnly || isProcessing}
-                    revertActions={
-                      canRevertSelectedBill
-                        ? [{
-                            label: isProcessing ? "Processing..." : `Revert to ${target}`,
-                            onClick: handleRevert,
-                            disabled: isReadOnly || isProcessing || !revertRemarks.trim(),
-                          }]
-                        : []
-                    }
-                    onCancel={() => { setIsDialogOpen(false); setRevertRemarks("") }}
-                    cancelDisabled={isProcessing}
-                    approve={{
-                      label: (
-                        <>
-                          {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                          {isProcessing ? "Processing..." : "Save Receipt"}
-                        </>
-                      ),
-                      onClick: handleSubmit,
-                      disabled: isReadOnly || !canSave,
-                      title: isReadOnly ? "View Only Access" : undefined,
-                      className: "bg-blue-600 hover:bg-blue-700 min-w-[150px]",
-                    }}
-                  />
-                )
-              })()}
+              <StageActionFooter
+                onCancel={() => setIsDialogOpen(false)}
+                cancelDisabled={isProcessing}
+                actions={[{
+                  label: (
+                    <>
+                      {isProcessing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      {isProcessing ? "Processing..." : "Save Receipt"}
+                    </>
+                  ),
+                  onClick: handleSubmit,
+                  disabled: isReadOnly || !canSave,
+                  title: isReadOnly ? "View Only Access" : undefined,
+                  className: "bg-blue-600 hover:bg-blue-700 min-w-[150px]",
+                }]}
+              />
             </DialogFooter>
           </div>
         </DialogContent>
