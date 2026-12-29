@@ -523,7 +523,7 @@ export function ReferenceDataTab({
     setFormData({
       id: item.id,
       name: source.name || source.state_name || source.district_name || source.sub_district_name || "",
-      description: source.description || "",
+      description: source.description || (["hsn_code", "sac_code"].includes(selectedCategory) ? (source.name || "") : ""),
       code: source.code || source.gst_state_code || source.state_code || source.hsn_code || source.sac_code || "",
       short_name: source.short_name || "",
       country: source.country || "",
