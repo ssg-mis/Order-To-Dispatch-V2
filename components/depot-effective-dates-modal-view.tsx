@@ -34,6 +34,7 @@ import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-h
 import { fmtDate, fmtDateTime } from "@/lib/table-format"
 import { useToast } from "@/hooks/use-toast"
 import { FileLink } from "@/components/file-link"
+import { useAddressLocationMasters } from "@/hooks/use-address-masters"
 
 type DepotSectionType = "basic" | "tags" | "assigned" | "documents"
 
@@ -75,6 +76,7 @@ export function DepotEffectiveDatesModalView({
 
   const queryClient = useQueryClient()
   const { toast } = useToast()
+  const { districts: addrDistricts, subDistricts: addrSubDistricts } = useAddressLocationMasters()
 
   const getTodayStr = () => {
     const d = new Date()
@@ -492,9 +494,52 @@ export function DepotEffectiveDatesModalView({
         <Combobox
           options={activeStates.map((s: any) => ({ value: String(s.id), label: [s.gst_state_code, s.short_name, s.state_name].filter(Boolean).join(" ") }))}
           value={newVersionForm.state_id}
-          onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, state_id: val }))}
+          onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, state_id: val, district: "", sub_district: "" }))}
           placeholder="Select state"
           searchPlaceholder="Search state..."
+          className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+        />
+      )
+    }
+    if (key === "district") {
+      const stId = newVersionForm.state_id ? Number(newVersionForm.state_id) : null
+      const distNames = Array.from(new Set(addrDistricts.filter(d => stId == null || d.state_id == null || d.state_id === stId).map(d => d.name).filter(Boolean))).sort((a, b) => a.localeCompare(b))
+      if (newVersionForm.district && !distNames.includes(newVersionForm.district)) distNames.unshift(newVersionForm.district)
+      const canDist = !!stId || !!newVersionForm.district
+      return (
+        <Combobox
+          options={distNames.map(n => ({ value: n, label: n }))}
+          value={newVersionForm.district || ""}
+          onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, district: val, sub_district: "" }))}
+          placeholder={canDist ? "Select district" : "Select state first"}
+          disabled={!canDist}
+          searchPlaceholder="Search district..."
+          emptyText="No district found."
+          className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+        />
+      )
+    }
+    if (key === "sub_district") {
+      const stId = newVersionForm.state_id ? Number(newVersionForm.state_id) : null
+      const selDist = addrDistricts.find(d => d.name === newVersionForm.district && (stId == null || d.state_id == null || d.state_id === stId))
+      const stateDistIds = new Set(addrDistricts.filter(d => stId == null || d.state_id == null || d.state_id === stId).map(d => d.id))
+      const subNames = Array.from(new Set(
+        addrSubDistricts
+          .filter(sd => selDist ? sd.district_id === selDist.id : stId ? sd.district_id != null && stateDistIds.has(sd.district_id) : true)
+          .map(sd => sd.name)
+          .filter(Boolean)
+      )).sort((a, b) => a.localeCompare(b))
+      if (newVersionForm.sub_district && !subNames.includes(newVersionForm.sub_district)) subNames.unshift(newVersionForm.sub_district)
+      const canSub = !!newVersionForm.district || !!newVersionForm.sub_district
+      return (
+        <Combobox
+          options={subNames.map(n => ({ value: n, label: n }))}
+          value={newVersionForm.sub_district || ""}
+          onValueChange={(val: string) => setNewVersionForm(prev => ({ ...prev, sub_district: val }))}
+          placeholder={canSub ? "Select sub-district" : "Select district first"}
+          disabled={!canSub}
+          searchPlaceholder="Search sub-district..."
+          emptyText="No sub-district found."
           className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
         />
       )
