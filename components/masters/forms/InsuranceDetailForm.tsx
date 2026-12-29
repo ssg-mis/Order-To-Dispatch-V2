@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Search, Shield } from "lucide-react"
+import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-field"
 import { InsuranceDetailSectionalHistoryTable } from "@/components/insurance-detail-sectional-history-table"
 
 export interface InsuranceDetailFormProps {
@@ -16,6 +17,8 @@ export interface InsuranceDetailFormProps {
   setInsuranceDetailForm: React.Dispatch<React.SetStateAction<any>>
   customerOptions: any[]
   editingItem?: any | null
+  handleFileUpload?: (file: File, fieldName: string) => void
+  handleFileRemove?: (fieldName: string) => void
   handleInsuranceDetailFieldChangeAttempt?: (fieldName: string, applyChange: () => void) => void
   setInsuranceDetailEffectiveDatesOpen?: (open: boolean) => void
 }
@@ -25,6 +28,8 @@ export function InsuranceDetailForm({
   setInsuranceDetailForm,
   customerOptions,
   editingItem,
+  handleFileUpload,
+  handleFileRemove,
   handleInsuranceDetailFieldChangeAttempt,
   setInsuranceDetailEffectiveDatesOpen,
 }: InsuranceDetailFormProps) {
@@ -189,6 +194,21 @@ export function InsuranceDetailForm({
             </SelectContent>
           </Select>
         </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <FileUploadField
+          label="Policy Upload"
+          accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf"
+          value={insuranceDetailForm.policy_upload || ""}
+          helperText="Max file size: 20 MB"
+          uploading={false}
+          onBeforeOpen={() => confirmBeforePicker((fn, _sec, cb) => attemptChange(fn, cb), "Policy Upload", "default")}
+          onFilesSelected={(files) => {
+            if (files[0] && handleFileUpload) handleFileUpload(files[0], "policy_upload")
+          }}
+          onRemove={() => attemptChange("Policy Upload", () => handleFileRemove ? handleFileRemove("policy_upload") : setInsuranceDetailForm((prev: any) => ({ ...prev, policy_upload: "" })))}
+        />
       </div>
 
       {insuranceDetailForm.owner_type === 'Customer' && (

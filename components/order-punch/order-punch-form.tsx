@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Calendar } from "@/components/ui/calendar"
 import { resolveStateName, gstSupplyTypeOf } from "@/lib/gst-state"
+import { calcInclusiveLineTaxable, calcOrderGstBreakdown } from "@/lib/gst"
 import { LedgerChargesEditor, incompleteChargeIndex, validCharges, chargesTotal, type ChargeRow } from "@/components/order-punch/ledger-charges-editor"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Save, FileUp, Plus, Trash2, CalendarIcon, Pencil, CheckCircle2 } from "lucide-react"
@@ -1614,31 +1615,25 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   console.log("[GST DEBUG] depoName:", depoName, "| billingDepot:", billingDepot?.depot_name, "| billingState:", billingState, "| shippingState:", shippingState, "| gstSupplyType:", gstSupplyType)
 
   const numericGstRate = parseFloat(gstRatePercent) || 0
-  const halfRate = numericGstRate / 2
-  // Rate is the taxable (GST-exclusive) price - GST is added on top, same model
-  // as Commitment Punch's Process dialog. Previously this divided the rate by
-  // (1 + gst%) to "back out" GST and then re-added the same GST on top, which
-  // always reconstructed the original rate*qty regardless of the entered GST%
-  // (the two operations are exact inverses) - the Total never actually moved
-  // no matter what rate you typed.
-  const totalTaxable = products.reduce((sum, p) => {
+  // Rate is GST-inclusive: back out GST per main UOM (`(rate * nos) / (1 + gst%)`, rounded to 2 dp)
+  // so line TAXABLE AMOUNT, TOTAL TAXABLE AMOUNT, and the GST breakdown all agree.
+  const itemsTaxable = products.reduce((sum, p) => {
     const rate = parseFloat(p.rate) || 0
     const nos = parseFloat(p.nosPerMainUom) || 0
     const qty = parseFloat(p.orderQty) || 0
-    return sum + (rate * nos * qty)
+    return sum + calcInclusiveLineTaxable(rate, nos, qty, numericGstRate)
   }, 0)
 
-  const itemsTaxable = totalTaxable
   const ledgerChargesTotal = chargesTotal(chargeRows)
-  const taxableWithCharges = itemsTaxable + ledgerChargesTotal
-  // Ledger charges add to the taxable value but carry no GST of their own - same rule as Approval of Order.
-  const orderCgst = itemsTaxable * (halfRate / 100)
-  const orderSgst = itemsTaxable * (halfRate / 100)
-  const orderIgst = itemsTaxable * (numericGstRate / 100)
-  const totalGstAmount = gstSupplyType === null ? 0 : gstSupplyType === "INTRA" ? (orderCgst + orderSgst) : orderIgst
-  const orderRawTotal = taxableWithCharges + totalGstAmount
-  const orderRoundedTotal = Math.round(orderRawTotal)
-  const orderRoundOff = orderRoundedTotal - orderRawTotal
+  const {
+    halfRate,
+    taxableWithCharges,
+    orderCgst,
+    orderSgst,
+    orderIgst,
+    orderRoundedTotal,
+    orderRoundOff,
+  } = calcOrderGstBreakdown(itemsTaxable, ledgerChargesTotal, numericGstRate, gstSupplyType)
 
   return (
     <>
@@ -2418,8 +2413,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                             const rate = parseFloat(product.rate) || 0;
                             const nos = parseFloat(product.nosPerMainUom) || 0;
                             const qty = parseFloat(product.orderQty) || 0;
-                            const rateWoGst = parseFloat(((rate * nos) / 1.05).toFixed(2));
-                            return `₹${fmtAmount(rateWoGst * qty, 2)}`;
+                            return `₹${fmtAmount(calcInclusiveLineTaxable(rate, nos, qty, numericGstRate), 2)}`;
                           })()}
                           className="bg-background h-11 min-w-[120px] border-slate-200 font-semibold text-blue-600 text-base px-3"
                         />

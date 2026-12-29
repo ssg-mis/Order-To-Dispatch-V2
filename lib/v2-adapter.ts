@@ -70,6 +70,8 @@ function base(row: any): Record<string, any> {
   const b = row.broker || {};
   const sp = row.salesperson || {};
   const dsp = row.dispatch || {};
+  const vh = row.vehicle || {};
+  const dr = row.driver || {};
 
   // Order header
   r.order_no = o.orderNo ?? r.order_no ?? null;
@@ -128,6 +130,12 @@ function base(row: any): Record<string, any> {
   r.salesperson_name = sp.salespersonName ?? null;
   r.truck_no = r.registration_no ?? null; // legacy name — pages read order.truck_no for Vehicle No.
   r.driver_mobile_no = r.mobile_no ?? null; // legacy name — drivers.mobileNo snakeifies to mobile_no
+  r.driver_contact_no = dr.mobileNo ?? r.mobile_no ?? null;
+  r.driving_license_no = dr.drivingLicenceNo ?? r.driving_licence_no ?? null;
+  const isLmvVehicle = /tempo|erickshaw|ecart|tractor/i.test(String(vh.vehicleType || ''));
+  r.dl_valid_upto = isLmvVehicle
+    ? (dr.lmvValidUpto ?? dr.transValidUpto ?? dr.validUpto ?? null)
+    : (dr.transValidUpto ?? dr.lmvValidUpto ?? dr.validUpto ?? null);
 
   // SKU + line item quantities/rates
   r.sku_name = s.skuName ?? null;

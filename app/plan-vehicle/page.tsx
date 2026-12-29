@@ -18,7 +18,8 @@ import { FileUploadField } from "@/components/file-upload-field"
 import { Truck, Weight, Printer, Download, ChevronLeft, ChevronRight, Calendar as CalendarIconLucide, Pencil, Plus, Search, Clock, Check, ChevronsUpDown, Loader2, Eye, ExternalLink, FileCheck, FileX, FileText, ImageIcon } from "lucide-react"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { planVehicleApi, actualDispatchApi, customerApi, skuApi, orderApi, depotApi, vehicleMasterApi, transportMasterApi, driverMasterApi, commonApi, lookupApi, stateApi } from "@/lib/api-service"
-import { resolveDriverValidUptoField, driverValidUptoLabel } from "@/lib/dropdown-masters"
+import { buildDriverBadgeState, EMPTY_DRIVER_VALIDITY_STATE } from "@/lib/dropdown-masters"
+import { DriverDetailsBadges } from "@/components/workflow/driver-details-badges"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { VehicleForm } from "@/components/masters/forms/VehicleForm"
@@ -300,14 +301,7 @@ export default function PlanVehiclePage() {
   const [transporterMaster, setTransporterMaster] = useState<any[]>([])
   const [transporterAll, setTransporterAll] = useState<any[]>([])
   const [driverName, setDriverName] = useState("")
-  const [driverData, setDriverData] = useState({
-    contact_no: "",
-    license_no: "",
-    license_type: "",
-    valid_upto: "",
-    trans_valid_upto: "",
-    lmv_valid_upto: ""
-  })
+  const [driverData, setDriverData] = useState(() => ({ ...EMPTY_DRIVER_VALIDITY_STATE }))
 
   const vehicleOptions = useMemo(() => (
     vehicleMaster
@@ -1069,19 +1063,12 @@ export default function PlanVehiclePage() {
 
   const applyDriver = (d: any) => {
     setDriverName(d.driver_name)
-    setDriverData({
-      contact_no: d.mobile_no || "",
-      license_no: d.driving_licence_no || "",
-      license_type: d.driving_licence_type || "",
-      valid_upto: d.valid_upto ? new Date(d.valid_upto).toISOString().split('T')[0] : "",
-      trans_valid_upto: d.trans_valid_upto ? new Date(d.trans_valid_upto).toISOString().split('T')[0] : "",
-      lmv_valid_upto: d.lmv_valid_upto ? new Date(d.lmv_valid_upto).toISOString().split('T')[0] : ""
-    })
+    setDriverData(buildDriverBadgeState(d))
   }
 
   const clearDriver = () => {
     setDriverName("")
-    setDriverData({ contact_no: "", license_no: "", license_type: "", valid_upto: "", trans_valid_upto: "", lmv_valid_upto: "" })
+    setDriverData({ ...EMPTY_DRIVER_VALIDITY_STATE })
   }
 
   const handleOpenAddDriverModal = async () => {
@@ -1484,7 +1471,7 @@ export default function PlanVehiclePage() {
       passing_weight: "", road_tax: "", is_lifetime_tax: false, fuel_type: "", gvw: "", ulw: "",
     })
     setDriverName("")
-    setDriverData({ contact_no: "", license_no: "", license_type: "", valid_upto: "", trans_valid_upto: "", lmv_valid_upto: "" })
+    setDriverData({ ...EMPTY_DRIVER_VALIDITY_STATE })
     setFreightData({
       transporterName: "", vehicleNoPlateImage: "", vehicleNoPlateImage_file_name: "",
       overloadRemarks: "", freightRateType: "", freightAmount: "", cdAmount: "", finalRate: "",
@@ -2639,33 +2626,11 @@ export default function PlanVehiclePage() {
                           </div>
                         </div>
                         <div className="space-y-2">
-                          <div className="grid grid-cols-2 gap-2">
-                            <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                              <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Contact</p>
-                              <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{driverData.contact_no || '---'}</p>
-                            </div>
-                            <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                              <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">License No</p>
-                              <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{driverData.license_no || '---'}</p>
-                            </div>
-                            <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                              <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Valid Upto</p>
-                              <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{formatDate(driverData.valid_upto) || '---'}</p>
-                            </div>
-                            {(() => {
-                              const validField = resolveDriverValidUptoField(vehicleData.vehicle_type, vehicleTypeLookups)
-                              return (
-                                <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                                  <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">
-                                    {driverValidUptoLabel(validField)}
-                                  </p>
-                                  <p className="text-[11px] font-black text-slate-700 uppercase leading-none">
-                                    {formatDate(driverData[validField]) || '---'}
-                                  </p>
-                                </div>
-                              )
-                            })()}
-                          </div>
+                          <DriverDetailsBadges
+                            driverData={driverData}
+                            vehicleType={vehicleData.vehicle_type}
+                            vehicleTypeLookups={vehicleTypeLookups}
+                          />
                           {(() => {
                             const dlUrl: string | null = driverName ? (selectedDriverObj?.dl_upload || null) : null
                             const dlIsPdf = !!dlUrl && dlUrl.toLowerCase().split('?')[0].endsWith('.pdf')

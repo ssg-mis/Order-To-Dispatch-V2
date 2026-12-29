@@ -115,14 +115,21 @@ export default function ApprovalOfOrderPage() {
   const setStatusSel = (v: string) => patchListView({ statusSel: v })
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null)
 
-  const [visibleColumns, setVisibleColumns] = usePersistedColumns(STAGE_KEY, PAGE_COLUMNS.filter(c => !c.historyOnly).map((c) => c.id))
-  const [columnOrder, setColumnOrder] = useColumnOrder(STAGE_KEY, PAGE_COLUMNS.map((c) => c.id))
+  const allColumnIds = PAGE_COLUMNS.map((c) => c.id)
+  const [visibleColumns, setVisibleColumns] = usePersistedColumns(
+    STAGE_KEY,
+    PAGE_COLUMNS.filter((c) => !c.historyOnly).map((c) => c.id),
+    [],
+    allColumnIds
+  )
+  const [columnOrder, setColumnOrder] = useColumnOrder(STAGE_KEY, allColumnIds)
 
-  const availableCols = PAGE_COLUMNS.filter(c => activeTab === "history" || !c.historyOnly)
-  
-  const orderedVisibleCols = columnOrder
+  const availableCols = PAGE_COLUMNS.filter((c) => activeTab === "history" || !c.historyOnly)
+
+  const matchedVisibleCols = columnOrder
     .map((id) => availableCols.find((c) => c.id === id))
     .filter((col): col is typeof PAGE_COLUMNS[0] => Boolean(col && (visibleColumns.includes(col.id) || (activeTab === "history" && col.historyOnly))))
+  const orderedVisibleCols = matchedVisibleCols.length > 0 ? matchedVisibleCols : availableCols
     
   const handleColumnReorder = useCallback(
     (newVisibleOrder: string[]) => {

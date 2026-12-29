@@ -881,8 +881,8 @@ export default function MakeInvoicePage() {
           <div class="field"><label>Invoice Date</label><p>${date}</p></div>
           <div class="field"><label>Invoice No.</label><p>${invoiceData.invoiceNo || '—'}</p></div>
           <div class="field"><label>Total Bill Amount</label><p>₹${fmtAmount(parseFloat(invoiceData.billAmount || '0'), 2)}</p></div>
-          <div class="field"><label>Driver Advance (Cash)</label><p>₹${fmtAmount(invoiceData.driverAdvanceCash || 0, 2)}</p></div>
-          <div class="field"><label>Driver Advance (Bank)</label><p>₹${fmtAmount(invoiceData.driverAdvanceBank || 0, 2)}</p></div>
+          <div class="field"><label>Cash Advance</label><p>₹${fmtAmount(invoiceData.driverAdvanceCash || 0, 2)}</p></div>
+          <div class="field"><label>Bank Advance</label><p>₹${fmtAmount(invoiceData.driverAdvanceBank || 0, 2)}</p></div>
           <div class="field"><label>Petrol Pump</label><p>${invoiceData.petrolPumpName || '—'}</p></div>
           <div class="field"><label>Diesel Amount</label><p>₹${fmtAmount(invoiceData.dieselAmount || 0, 2)}</p></div>
           <div class="field"><label>Insurance Details</label><p>${invoiceData.insuranceDetails || '—'}</p></div>
@@ -961,6 +961,13 @@ export default function MakeInvoicePage() {
       const successfulSubmissions: any[] = []
       const failedSubmissions: any[] = []
 
+      const parseOptNum = (val: string) => {
+        const s = String(val ?? "").trim()
+        if (!s) return null
+        const n = parseFloat(s)
+        return Number.isFinite(n) ? n : null
+      }
+
       // Submit each selected product
       for (const product of allProductsToSubmit) {
         const submitData = {
@@ -972,11 +979,11 @@ export default function MakeInvoicePage() {
           invoiceCopy: invoiceData.invoiceFile || null,
           userId: user?.id || null, // Track acting user's login id
           cdAmount: productCdData[product.id]?.isCd === 'yes' ? parseFloat(productCdData[product.id]?.cdAmount || '0') : 0,
-          driverAdvanceCash: invoiceData.driverAdvanceCash ? parseFloat(invoiceData.driverAdvanceCash) : null,
-          driverAdvanceBank: invoiceData.driverAdvanceBank ? parseFloat(invoiceData.driverAdvanceBank) : null,
+          driverAdvanceCash: parseOptNum(invoiceData.driverAdvanceCash),
+          driverAdvanceBank: parseOptNum(invoiceData.driverAdvanceBank),
           dieselParchiFile: invoiceData.dieselParchiFile || null,
           petrolPumpName: invoiceData.petrolPumpName || null,
-          dieselAmount: invoiceData.dieselAmount ? parseFloat(invoiceData.dieselAmount) : null,
+          dieselAmount: parseOptNum(invoiceData.dieselAmount),
           insuranceDetails: invoiceData.insuranceDetails || null
         };
 
@@ -2137,37 +2144,35 @@ export default function MakeInvoicePage() {
                   </div>
                 </div>
 
-                {/* 4. Driver Advance & Diesel Form */}
+                {/* 4. Transporter Advance & Diesel Form */}
                 <div className="space-y-6 border rounded-lg p-4 sm:p-6 bg-white shadow-sm mt-4">
                   <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2 border-b pb-2">
                     <Truck className="h-4 w-4 text-purple-600" />
-                    Driver Advance & Diesel Details
+                    Transporter Advance & Diesel Details
                   </h3>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
                     <div className="space-y-2">
-                      <Label className="flex items-center gap-1.5 text-slate-700">
-                        Driver Advance (Cash)
-                        <span className="text-[10px] font-semibold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">From Actual Dispatch</span>
-                      </Label>
+                      <Label>Cash Advance</Label>
                       <Input
                         type="number"
-                        className="h-10 bg-slate-50 text-slate-700 font-semibold cursor-not-allowed border-slate-200"
+                        step="0.01"
+                        min="0"
+                        className="h-10 bg-white text-slate-900 font-semibold border-slate-200"
                         value={invoiceData.driverAdvanceCash}
-                        readOnly
+                        onChange={(e) => setInvoiceData({ ...invoiceData, driverAdvanceCash: e.target.value })}
                         placeholder="0.00"
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label className="flex items-center gap-1.5 text-slate-700">
-                        Driver Advance (Bank)
-                        <span className="text-[10px] font-semibold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">From Actual Dispatch</span>
-                      </Label>
+                      <Label>Bank Advance</Label>
                       <Input
                         type="number"
-                        className="h-10 bg-slate-50 text-slate-700 font-semibold cursor-not-allowed border-slate-200"
+                        step="0.01"
+                        min="0"
+                        className="h-10 bg-white text-slate-900 font-semibold border-slate-200"
                         value={invoiceData.driverAdvanceBank}
-                        readOnly
+                        onChange={(e) => setInvoiceData({ ...invoiceData, driverAdvanceBank: e.target.value })}
                         placeholder="0.00"
                       />
                     </div>
@@ -2186,15 +2191,14 @@ export default function MakeInvoicePage() {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label className="flex items-center gap-1.5 text-slate-700">
-                        Diesel Amount
-                        <span className="text-[10px] font-semibold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">From Actual Dispatch</span>
-                      </Label>
+                      <Label>Diesel Amount</Label>
                       <Input
                         type="number"
-                        className="h-10 bg-slate-50 text-slate-700 font-semibold cursor-not-allowed border-slate-200"
+                        step="0.01"
+                        min="0"
+                        className="h-10 bg-white text-slate-900 font-semibold border-slate-200"
                         value={invoiceData.dieselAmount}
-                        readOnly
+                        onChange={(e) => setInvoiceData({ ...invoiceData, dieselAmount: e.target.value })}
                         placeholder="0.00"
                       />
                     </div>

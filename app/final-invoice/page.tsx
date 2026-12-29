@@ -380,8 +380,8 @@ export default function FinalInvoicePage() {
           <div class="field"><label>Bill Amount</label><p>₹${fmtAmount(row.bill_amount || 0, 2)}</p></div>
           <div class="field"><label>Insurance</label><p>${row.insurance_details || '—'}</p></div>
           <div class="field"><label>Diesel Amount</label><p>₹${fmtAmount(row.diesel_amount || 0, 2)}</p></div>
-          <div class="field"><label>Driver Advance (Cash)</label><p>₹${fmtAmount(row.driver_advance_cash || 0, 2)}</p></div>
-          <div class="field"><label>Driver Advance (Bank)</label><p>₹${fmtAmount(row.driver_advance_bank || 0, 2)}</p></div>
+          <div class="field"><label>Cash Advance</label><p>₹${fmtAmount(row.driver_advance_cash || 0, 2)}</p></div>
+          <div class="field"><label>Bank Advance</label><p>₹${fmtAmount(row.driver_advance_bank || 0, 2)}</p></div>
         </div>
         ${row.invoice_copy ? `<div class="doc-link">📎 Proforma Invoice: <a href="${row.invoice_copy}" target="_blank">${row.invoice_copy.split('/').pop()}</a></div>` : ''}
         ${row.e_invoice_file ? `<div class="doc-link">✅ eInvoice: <a href="${row.e_invoice_file}" target="_blank">${row.e_invoice_file.split('/').pop()}</a></div>` : '<div class="doc-link" style="color:#c00">⚠️ eInvoice not uploaded</div>'}
@@ -547,7 +547,7 @@ export default function FinalInvoicePage() {
                   <DetailTile label="Invoice Amount" highlight><span className="font-mono text-lg font-black text-emerald-700">₹{fmtAmount(selectedRow.bill_amount || 0, 2)}</span></DetailTile>
                   <DetailTile label="Insurance">{selectedRow.insurance_details || "—"}</DetailTile>
                   <DetailTile label={`Diesel${selectedRow.petrol_pump_name ? ` (${selectedRow.petrol_pump_name})` : ""}`}><span className="font-mono">₹{fmtAmount(selectedRow.diesel_amount || 0, 2)}</span></DetailTile>
-                  <DetailTile label="Driver Advance (Cash / Bank)"><span className="font-mono">₹{fmtAmount(selectedRow.driver_advance_cash || 0, 2)} / ₹{fmtAmount(selectedRow.driver_advance_bank || 0, 2)}</span></DetailTile>
+                  <DetailTile label="Transporter Advance (Cash / Bank)"><span className="font-mono">₹{fmtAmount(selectedRow.driver_advance_cash || 0, 2)} / ₹{fmtAmount(selectedRow.driver_advance_bank || 0, 2)}</span></DetailTile>
                 </div>
               </div>
 
