@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
+import { useAuth } from "@/hooks/use-auth"
 import { ledgerApi, ledgerGroupApi, masterHistoryApi } from "@/lib/api-service"
 import { clearDraftHistory, getDraftVersionsForMaster } from "@/lib/draft-history-store"
 import { invalidateAllHistoryQueries } from "@/lib/history-version-submit"
@@ -40,6 +41,7 @@ interface Props {
   isAdminOrSuper: boolean
   isReadOnly: boolean
   canEditExisting: boolean
+  canMasterImportExport?: boolean
 }
 
 type SortCol = "ledger_code" | "ledger_name" | "group" | "status" | ""
@@ -49,8 +51,10 @@ const EMPTY_FORM = { ledger_name: "", ledger_group_id: "", status: "Active" }
 // Everything else in the app that lists ledgers reads from one of these keys.
 const LEDGER_QUERY_KEYS = [["ledgers-for-order-charges"], ["ledgers-for-approval-charges"], ["ledger-options"]]
 
-export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }: Props) {
+export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting, canMasterImportExport }: Props) {
   const { toast } = useToast()
+  const { canMasterImportExport: authCanMasterImportExport } = useAuth()
+  const allowImportExport = canMasterImportExport ?? authCanMasterImportExport
   const queryClient = useQueryClient()
 
   const [subTab, setSubTab] = useState<"active" | "pending">("active")
@@ -326,27 +330,31 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
         pendingCount={pending.length}
         headerActions={
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 rounded-xl border-emerald-200 bg-emerald-50/60 px-3 font-bold text-emerald-800 hover:bg-emerald-100/80 md:h-9"
-              disabled={isReadOnly}
-              onClick={() => setImportOpen(true)}
-              title={isReadOnly ? "View Only Access" : "Import ledgers from CSV / Excel"}
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
-              Import CSV
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 rounded-xl border-blue-200 bg-blue-50/60 px-3 font-bold text-blue-800 hover:bg-blue-100/80 md:h-9"
-              onClick={exportCsv}
-              title="Export the ledgers shown to CSV"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export CSV
-            </Button>
+            {allowImportExport && (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 rounded-xl border-emerald-200 bg-emerald-50/60 px-3 font-bold text-emerald-800 hover:bg-emerald-100/80 md:h-9"
+                  disabled={isReadOnly}
+                  onClick={() => setImportOpen(true)}
+                  title={isReadOnly ? "View Only Access" : "Import ledgers from CSV / Excel"}
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+                  Import CSV
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 rounded-xl border-blue-200 bg-blue-50/60 px-3 font-bold text-blue-800 hover:bg-blue-100/80 md:h-9"
+                  onClick={exportCsv}
+                  title="Export the ledgers shown to CSV"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export CSV
+                </Button>
+              </>
+            )}
             <Button size="sm" className="h-8 gap-1.5 rounded-xl px-3 md:h-9" disabled={isReadOnly} onClick={openAdd} title={isReadOnly ? "View Only Access" : "Add a new ledger"}>
               <Plus className="h-4 w-4" />
               Add Ledger
@@ -811,13 +819,15 @@ export function LedgerMasterTab({ isAdminOrSuper, isReadOnly, canEditExisting }:
         </DialogContent>
       </Dialog>
 
-      <LedgerBulkImportModal
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        existingNames={[...ledgers, ...pending].map((l: any) => String(l.ledger_name || "").trim().toLowerCase())}
-        groupNames={groups.map((g: any) => ({ name: String(g.group_name || ""), active: !g.status || g.status === "Active" }))}
-        onSuccess={refreshAll}
-      />
+      {allowImportExport && (
+        <LedgerBulkImportModal
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          existingNames={[...ledgers, ...pending].map((l: any) => String(l.ledger_name || "").trim().toLowerCase())}
+          groupNames={groups.map((g: any) => ({ name: String(g.group_name || ""), active: !g.status || g.status === "Active" }))}
+          onSuccess={refreshAll}
+        />
+      )}
     </>
   )
 }

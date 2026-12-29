@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Combobox } from "@/components/ui/combobox"
 import { useToast } from "@/hooks/use-toast"
+import { useAuth } from "@/hooks/use-auth"
 import {
   Dialog,
   DialogContent,
@@ -125,6 +126,7 @@ export interface ReferenceDataTabProps {
   activeStates?: Array<{ id: number | string; state_name: string; status?: string; gst_state_code?: string; short_name?: string }>
   isAdminOrSuper?: boolean
   isMasterTabReadOnly?: boolean
+  canMasterImportExport?: boolean
   onImportOilTags?: () => void
   onExportOilTags?: () => void
   isExportingOilTags?: boolean
@@ -201,12 +203,15 @@ export function ReferenceDataTab({
   activeStates = [],
   isAdminOrSuper = false,
   isMasterTabReadOnly = false,
+  canMasterImportExport,
   onImportOilTags,
   onExportOilTags,
   isExportingOilTags = false,
 }: ReferenceDataTabProps) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
+  const { canMasterImportExport: authCanMasterImportExport } = useAuth()
+  const allowImportExport = canMasterImportExport ?? authCanMasterImportExport
 
   // Primary navigation & UI state
   const [selectedCategory, setSelectedCategory] = useState<LookupType>("state")
@@ -1847,44 +1852,48 @@ export function ReferenceDataTab({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-9 border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/80 text-emerald-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
-                  disabled={isMasterTabReadOnly}
-                  onClick={() => {
-                    if (selectedCategory === "oil_type" && onImportOilTags) {
-                      onImportOilTags()
-                    } else {
-                      setBulkImportOpen(true)
-                    }
-                  }}
-                  title={isMasterTabReadOnly ? "View Only Access" : `Import ${selectedCategoryMeta.label} via CSV/Excel`}
-                >
-                  <Upload className="w-3.5 h-3.5 mr-1" />
-                  Import CSV
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-9 border-blue-200 bg-blue-50/60 hover:bg-blue-100/80 text-blue-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
-                  disabled={selectedCategory === "oil_type" && onExportOilTags ? isExportingOilTags : isExportingCsv}
-                  onClick={() => {
-                    if (selectedCategory === "oil_type" && onExportOilTags) {
-                      onExportOilTags()
-                    } else {
-                      handleExportCsv()
-                    }
-                  }}
-                  title={`Export ${selectedCategoryMeta.label} to CSV`}
-                >
-                  {(selectedCategory === "oil_type" && onExportOilTags ? isExportingOilTags : isExportingCsv) ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
-                  ) : (
-                    <Download className="w-3.5 h-3.5 mr-1" />
-                  )}
-                  Export CSV
-                </Button>
+                {allowImportExport && (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-9 border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/80 text-emerald-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
+                      disabled={isMasterTabReadOnly}
+                      onClick={() => {
+                        if (selectedCategory === "oil_type" && onImportOilTags) {
+                          onImportOilTags()
+                        } else {
+                          setBulkImportOpen(true)
+                        }
+                      }}
+                      title={isMasterTabReadOnly ? "View Only Access" : `Import ${selectedCategoryMeta.label} via CSV/Excel`}
+                    >
+                      <Upload className="w-3.5 h-3.5 mr-1" />
+                      Import CSV
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-9 border-blue-200 bg-blue-50/60 hover:bg-blue-100/80 text-blue-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
+                      disabled={selectedCategory === "oil_type" && onExportOilTags ? isExportingOilTags : isExportingCsv}
+                      onClick={() => {
+                        if (selectedCategory === "oil_type" && onExportOilTags) {
+                          onExportOilTags()
+                        } else {
+                          handleExportCsv()
+                        }
+                      }}
+                      title={`Export ${selectedCategoryMeta.label} to CSV`}
+                    >
+                      {(selectedCategory === "oil_type" && onExportOilTags ? isExportingOilTags : isExportingCsv) ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5 mr-1" />
+                      )}
+                      Export CSV
+                    </Button>
+                  </>
+                )}
                 <Button
                   onClick={handleOpenAddDialog}
                   disabled={isMasterTabReadOnly}
@@ -3236,26 +3245,28 @@ export function ReferenceDataTab({
         </AlertDialogContent>
       </AlertDialog>
 
-      <ReferenceDataBulkImportModal
-        open={bulkImportOpen}
-        onOpenChange={setBulkImportOpen}
-        category={selectedCategory}
-        categoryLabel={selectedCategoryMeta.label}
-        lookups={{
-          allStates,
-          allDistricts,
-          allSubDistricts,
-          allCities,
-          allPosts,
-          stateNameById,
-          districtMapById,
-        }}
-        existingRecords={masterRecords}
-        onSuccess={() => {
-          queryClient.invalidateQueries({ queryKey: ["small-masters", selectedCategory] })
-          queryClient.invalidateQueries({ queryKey: ["small-masters-pending", selectedCategory] })
-        }}
-      />
+      {allowImportExport && (
+        <ReferenceDataBulkImportModal
+          open={bulkImportOpen}
+          onOpenChange={setBulkImportOpen}
+          category={selectedCategory}
+          categoryLabel={selectedCategoryMeta.label}
+          lookups={{
+            allStates,
+            allDistricts,
+            allSubDistricts,
+            allCities,
+            allPosts,
+            stateNameById,
+            districtMapById,
+          }}
+          existingRecords={masterRecords}
+          onSuccess={() => {
+            queryClient.invalidateQueries({ queryKey: ["small-masters", selectedCategory] })
+            queryClient.invalidateQueries({ queryKey: ["small-masters-pending", selectedCategory] })
+          }}
+        />
+      )}
     </Card>
   )
 }
