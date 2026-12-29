@@ -9,6 +9,7 @@ import { StageListHeader, StageToolbar, StageSegmented, StageFilterSelect, Stage
 import { WorkflowStageShell } from "@/components/workflow/workflow-stage-shell"
 import { cn } from "@/lib/utils"
 import { matchesAccept } from "@/lib/file-accept"
+import { compressImageForUpload } from "@/lib/image-compression"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -44,57 +45,6 @@ import { SortableTableHead } from "@/components/ui/sortable-table-head"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
 import { fmtNum, fmtDate, fmtAmount, isAmountCol } from "@/lib/table-format"
-
-const MAX_COMPRESSED_IMAGE_BYTES = 850 * 1024
-const MAX_COMPRESSED_IMAGE_DIMENSION = 1600
-
-async function compressImageForUpload(file: File): Promise<File> {
-  if (!file.type.startsWith("image/")) return file
-
-  const bitmap = await createImageBitmap(file)
-  const canvas = document.createElement("canvas")
-  const context = canvas.getContext("2d")
-
-  if (!context) {
-    bitmap.close()
-    return file
-  }
-
-  const toBlob = (quality: number) =>
-    new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", quality))
-
-  let maxDimension = Math.min(MAX_COMPRESSED_IMAGE_DIMENSION, Math.max(bitmap.width, bitmap.height))
-  let blob: Blob | null = null
-
-  while (maxDimension >= 320) {
-    const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height))
-    const width = Math.max(1, Math.round(bitmap.width * scale))
-    const height = Math.max(1, Math.round(bitmap.height * scale))
-
-    canvas.width = width
-    canvas.height = height
-    context.clearRect(0, 0, width, height)
-    context.drawImage(bitmap, 0, 0, width, height)
-
-    let quality = 0.82
-    blob = await toBlob(quality)
-
-    while (blob && blob.size > MAX_COMPRESSED_IMAGE_BYTES && quality > 0.34) {
-      quality -= 0.08
-      blob = await toBlob(quality)
-    }
-
-    if (blob && blob.size <= MAX_COMPRESSED_IMAGE_BYTES) break
-    maxDimension -= 250
-  }
-
-  bitmap.close()
-
-  if (!blob || blob.size > MAX_COMPRESSED_IMAGE_BYTES) return file
-
-  const cleanName = file.name.replace(/\.[^.]+$/, "")
-  return new File([blob], `${cleanName}.jpg`, { type: "image/jpeg", lastModified: Date.now() })
-}
 
 const PAGE_COLUMNS = [
   { id: "dispatchNumber", label: "Dispatch No." },

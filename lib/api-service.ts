@@ -6,6 +6,7 @@
 import { sortDepotsBanariFirst } from "./depot-sort"
 import { notifyDataChanged, CLIENT_ID } from './data-refresh';
 import { API_CONFIG, API_ENDPOINTS } from './api-config';
+import { compressImageForUpload } from './image-compression';
 import { toast as showToast } from '@/hooks/use-toast';
 import {
   adaptList,
@@ -277,15 +278,71 @@ export const orderApi = {
 
   // `original` (optional): untouched file when `file` was already compressed client-side;
   // the backend keeps it in S3 (under originals/) so it can be retrieved later.
+  // Images without an explicit `original` are compressed client-side to <= 750 KB so
+  // uploads stay fast and below strict reverse-proxy limits; any > 750 KB payload
+  // (e.g. large PDFs or originals) streams via 650 KB chunks so up to 20 MB works
+  // cleanly behind a 1 MB Nginx / Vercel proxy limit.
   uploadFile: async (file: File, original?: File): Promise<ApiResponse<{ url: string; original_url?: string }>> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    if (original && original !== file) formData.append('original', original);
+    const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+    if (file.size > MAX_UPLOAD_BYTES || (original && original.size > MAX_UPLOAD_BYTES)) {
+      throw { success: false, message: 'File size must be 20 MB or less' };
+    }
 
-    return request(API_ENDPOINTS.orders.upload, {
-      method: 'POST',
-      body: formData,
-    });
+    const mainFile = !original && file.type?.startsWith('image/')
+      ? await compressImageForUpload(file)
+      : file;
+
+    const SINGLE_REQUEST_LIMIT = 750 * 1024;
+    const CHUNK_SIZE = 650 * 1024;
+    const totalBytes = mainFile.size + (original && original !== mainFile ? original.size : 0);
+
+    const sendSingle = () => {
+      const formData = new FormData();
+      formData.append('file', mainFile);
+      if (original && original !== mainFile) formData.append('original', original);
+      return request(API_ENDPOINTS.orders.upload, {
+        method: 'POST',
+        body: formData,
+      });
+    };
+
+    if (totalBytes <= SINGLE_REQUEST_LIMIT) {
+      return sendSingle();
+    }
+
+    const uploadId = `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    const uploadChunks = async (target: File, role: 'file' | 'original') => {
+      const total = Math.max(1, Math.ceil(target.size / CHUNK_SIZE));
+      for (let index = 0; index < total; index++) {
+        const slice = target.slice(index * CHUNK_SIZE, Math.min(target.size, (index + 1) * CHUNK_SIZE));
+        const fd = new FormData();
+        fd.append('uploadId', uploadId);
+        fd.append('role', role);
+        fd.append('index', String(index));
+        fd.append('total', String(total));
+        fd.append('chunk', slice, target.name);
+        await request(`${API_ENDPOINTS.orders.upload}/chunk`, { method: 'POST', body: fd });
+      }
+      return { name: target.name, type: target.type || 'application/octet-stream', total };
+    };
+
+    try {
+      const fileMeta = await uploadChunks(mainFile, 'file');
+      const originalMeta = original && original !== mainFile
+        ? await uploadChunks(original, 'original')
+        : null;
+
+      return await request(`${API_ENDPOINTS.orders.upload}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({ uploadId, file: fileMeta, original: originalMeta }),
+      });
+    } catch (err: any) {
+      // Fallback if backend hasn't deployed chunk routes yet
+      if (String(err?.message || '').includes('(404')) {
+        return sendSingle();
+      }
+      throw err;
+    }
   },
 
   getAll: async (params?: {

@@ -48,66 +48,12 @@ function formatDate(dateStr: string) {
   }
 }
 
+import { compressImageForUpload } from "@/lib/image-compression"
+
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]
 const ALLOWED_IMAGE_EXTENSIONS = /\.(jpe?g|png|webp|heic|heif)$/i
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
-const MAX_UPLOAD_FILE_BYTES = 15 * 1024 * 1024
-const MAX_COMPRESSED_IMAGE_BYTES = 850 * 1024
-const MAX_COMPRESSED_IMAGE_DIMENSION = 1600
-
-async function compressImageForUpload(file: File): Promise<File> {
-  if (!file.type.startsWith("image/")) return file
-
-  // Browsers that can't decode the format (e.g. HEIC outside Safari) upload the original file.
-  let bitmap: ImageBitmap
-  try {
-    bitmap = await createImageBitmap(file)
-  } catch {
-    return file
-  }
-  const canvas = document.createElement("canvas")
-
-  const context = canvas.getContext("2d")
-  if (!context) {
-    bitmap.close()
-    return file
-  }
-
-  const toBlob = (quality: number) =>
-    new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", quality))
-
-  let maxDimension = Math.min(MAX_COMPRESSED_IMAGE_DIMENSION, Math.max(bitmap.width, bitmap.height))
-  let blob: Blob | null = null
-
-  while (maxDimension >= 320) {
-    const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height))
-    const width = Math.max(1, Math.round(bitmap.width * scale))
-    const height = Math.max(1, Math.round(bitmap.height * scale))
-
-    canvas.width = width
-    canvas.height = height
-    context.clearRect(0, 0, width, height)
-    context.drawImage(bitmap, 0, 0, width, height)
-
-    let quality = 0.82
-    blob = await toBlob(quality)
-
-    while (blob && blob.size > MAX_COMPRESSED_IMAGE_BYTES && quality > 0.34) {
-      quality -= 0.08
-      blob = await toBlob(quality)
-    }
-
-    if (blob && blob.size <= MAX_COMPRESSED_IMAGE_BYTES) break
-    maxDimension -= 250
-  }
-
-  bitmap.close()
-
-  if (!blob || blob.size > MAX_COMPRESSED_IMAGE_BYTES) return file
-
-  const cleanName = file.name.replace(/\.[^.]+$/, "")
-  return new File([blob], `${cleanName}.jpg`, { type: "image/jpeg", lastModified: Date.now() })
-}
+const MAX_UPLOAD_FILE_BYTES = 20 * 1024 * 1024
 
 // ─── Camera Upload Card ──────────────────────────────────────────────────────
 
