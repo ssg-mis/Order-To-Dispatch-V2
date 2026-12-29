@@ -133,6 +133,24 @@ function writeToStorage(stageKey: string, columns: string[]): void {
   }
 }
 
+function reconcileVisible(
+  stageKey: string,
+  saved: string[],
+  defaultColumns: string[],
+  newColumns: string[],
+  validColumns?: string[]
+): string[] {
+  let base = mergeVisible(saved)
+  if (validColumns && validColumns.length > 0) {
+    const validSet = new Set(validColumns)
+    const validOnly = base.filter((id) => validSet.has(id))
+    // If all saved IDs are obsolete (e.g. legacy V1 camelCase names after a V2 column rename),
+    // restore defaults so the table never renders with 0 columns and invisible rows.
+    base = validOnly.length > 0 ? validOnly : [...defaultColumns]
+  }
+  return withNewColumns(stageKey, base, newColumns)
+}
+
 /**
  * usePersistedColumns
  *
@@ -140,19 +158,21 @@ function writeToStorage(stageKey: string, columns: string[]): void {
  *                       This becomes the localStorage key suffix.
  * @param defaultColumns The columns to show on first visit (or if preferences are lost).
  * @param newColumns     Ids introduced after users may have saved prefs; auto-enabled once per browser.
+ * @param validColumns   Optional complete list of valid column IDs; drops obsolete IDs and restores defaults if none match.
  * @returns              [visibleColumns, setVisibleColumns] — a drop-in replacement
  *                       for useState<string[]>.
  */
 export function usePersistedColumns(
   stageKey: string,
   defaultColumns: string[],
-  newColumns: string[] = []
+  newColumns: string[] = [],
+  validColumns?: string[]
 ): [string[], Dispatch<SetStateAction<string[]>>] {
   const [visibleColumns, setVisibleColumnsInternal] = useState<string[]>(() => {
     // localStorage acts as an instant cache so there's no flash of defaults
     // before the per-user server value hydrates.
     const saved = readFromStorage(stageKey)
-    return saved ? withNewColumns(stageKey, mergeVisible(saved), newColumns) : defaultColumns
+    return saved ? reconcileVisible(stageKey, saved, defaultColumns, newColumns, validColumns) : defaultColumns
   })
 
   // ── Hydrate from the logged-in user's server-saved prefs (once) ──────────
@@ -164,11 +184,11 @@ export function usePersistedColumns(
     hydratedRef.current = true
     const serverVisible = prefs?.[stageKey]?.visible
     if (Array.isArray(serverVisible) && serverVisible.length > 0) {
-      const base = mergeVisible(serverVisible)
-      const merged = withNewColumns(stageKey, base, newColumns)
+      const merged = reconcileVisible(stageKey, serverVisible, defaultColumns, newColumns, validColumns)
       setVisibleColumnsInternal(merged)
       writeToStorage(stageKey, merged) // refresh the cache to match the server
-      if (userId && merged.length !== base.length) debouncedSaveColumnPref(userId, stageKey, "visible", merged)
+      const changed = merged.length !== serverVisible.length || merged.some((id, i) => id !== serverVisible[i])
+      if (userId && changed) debouncedSaveColumnPref(userId, stageKey, "visible", merged)
     }
     // defaultColumns is conceptually constant per stage; hydration runs once.
     // eslint-disable-next-line react-hooks/exhaustive-deps

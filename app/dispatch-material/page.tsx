@@ -847,6 +847,9 @@ export default function DispatchMaterialPage() {
 
         await refetchPending();
         queryClient.invalidateQueries({ queryKey: ["dispatch-history"] });
+        queryClient.invalidateQueries({ queryKey: ["approval-pending"] });
+        queryClient.invalidateQueries({ queryKey: ["approval-history"] });
+        queryClient.invalidateQueries({ queryKey: ["approval-order-detail"] });
         // Stay on Dispatch Planning after saving - no automatic jump to Plan Vehicle.
       }
 
@@ -937,6 +940,9 @@ export default function DispatchMaterialPage() {
 
         await refetchPending();
         queryClient.invalidateQueries({ queryKey: ["dispatch-history"] });
+        queryClient.invalidateQueries({ queryKey: ["approval-pending"] });
+        queryClient.invalidateQueries({ queryKey: ["approval-history"] });
+        queryClient.invalidateQueries({ queryKey: ["approval-order-detail"] });
       }
 
       if (failedReverts.length > 0) {
@@ -1071,6 +1077,9 @@ export default function DispatchMaterialPage() {
 
         await refetchPending();
         queryClient.invalidateQueries({ queryKey: ["dispatch-history"] });
+        queryClient.invalidateQueries({ queryKey: ["approval-pending"] });
+        queryClient.invalidateQueries({ queryKey: ["approval-history"] });
+        queryClient.invalidateQueries({ queryKey: ["approval-order-detail"] });
       } else {
         toast({ title: "Error", description: extractErrorMessage(res, "Failed to preclose"), variant: "destructive" });
       }
