@@ -1,7 +1,6 @@
 "use client"
 
 import type React from "react"
-import { Geist, Geist_Mono, Inter } from "next/font/google"
 import { Analytics } from "@vercel/analytics/next"
 import "./globals.css"
 import { SidebarProvider } from "@/components/ui/sidebar"
@@ -9,10 +8,6 @@ import { AppSidebar } from "@/components/app-sidebar"
 import { usePathname, useRouter } from "next/navigation"
 import { Toaster } from "@/components/ui/toaster"
 import { useEffect, useState } from "react"
-
-const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" })
-const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" })
-const inter = Inter({ subsets: ["latin"], variable: "--font-sans", weight: ["400", "500", "600", "700", "800", "900"] })
 
 import { QueryProvider } from "@/components/query-provider"
 import { AuthProvider, useAuthContext } from "@/contexts/auth-context"
@@ -28,8 +23,14 @@ export default function RootLayout({
       <head>
         <title>Enterprise Order Management</title>
         <meta name="description" content="Professional multi-stage order tracking system" />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..700&family=Geist:wght@400..700&family=Inter:wght@400;500;600;700;800;900&display=swap"
+        />
       </head>
-      <body className={`${inter.variable} ${geistSans.variable} ${geistMono.variable} font-sans antialiased`}>
+      <body className="font-sans antialiased">
         <QueryProvider>
           <AuthProvider>
             <ViewOnlyApiGuard />
