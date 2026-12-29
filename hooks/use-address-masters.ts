@@ -38,12 +38,9 @@ const q = (type: "district" | "sub_district" | "city" | "post" | "thana") => ({
   staleTime: 0,
 })
 
-export function useAddressMasters() {
+export function useAddressLocationMasters() {
   const { data: d } = useQuery(q("district"))
   const { data: sd } = useQuery(q("sub_district"))
-  const { data: c } = useQuery(q("city"))
-  const { data: p } = useQuery(q("post"))
-  const { data: t } = useQuery(q("thana"))
 
   return useMemo(() => {
     const districts: DistrictOpt[] = (d || []).filter(isActive).map((r: any) => ({
@@ -52,6 +49,17 @@ export function useAddressMasters() {
     const subDistricts: SubDistrictOpt[] = (sd || []).filter(isActive).map((r: any) => ({
       id: Number(r.id), name: r.sub_district_name || r.name, district_id: num(r.district_id),
     }))
+    return { districts, subDistricts }
+  }, [d, sd])
+}
+
+export function useAddressMasters() {
+  const { districts, subDistricts } = useAddressLocationMasters()
+  const { data: c } = useQuery(q("city"))
+  const { data: p } = useQuery(q("post"))
+  const { data: t } = useQuery(q("thana"))
+
+  return useMemo(() => {
     const cities: CityOpt[] = (c || []).filter(isActive).map((r: any) => ({
       id: Number(r.id), name: r.name, state_id: num(r.state_id), district_id: num(r.district_id), sub_district_id: num(r.sub_district_id),
     }))
@@ -64,5 +72,5 @@ export function useAddressMasters() {
       sub_district_id: num(r.sub_district_id), city_id: num(r.city_id), post_id: num(r.post_id),
     }))
     return { districts, subDistricts, cities, posts, thanas }
-  }, [d, sd, c, p, t])
+  }, [districts, subDistricts, c, p, t])
 }
