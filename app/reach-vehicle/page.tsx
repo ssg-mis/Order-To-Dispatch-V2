@@ -37,7 +37,7 @@ import { useColumnOrder } from "@/hooks/use-column-order"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
 import { usePersistedFilters } from "@/hooks/use-persisted-filters"
 import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
-import { StageListHeader, StageToolbar, StageFilterSelect, StageDivider, StageColumnsMenu, StageActiveChips, StageActionBar, StagePagination, StageActionFooter, StageDecisionFooter } from "@/components/stage-list"
+import { StageListHeader, StageToolbar, StageFilterSelect, StageDivider, StageColumnsMenu, StageActiveChips, StageActionBar, StagePagination, StageActionFooter } from "@/components/stage-list"
 import { stageColumnChips } from "@/components/stage-list-extras"
 import { StageTableHeaderRows } from "@/components/stage-table-header-rows"
 import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
@@ -203,7 +203,6 @@ export default function ReachVehiclePage() {
   const limit = 20
   const [selectedGroup, setSelectedGroup] = useState<any | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
-  const [revertRemarks, setRevertRemarks] = useState("")
   const [isDialogOpen, setIsDialogOpen] = useState(false)
 
   // Master Data
@@ -338,35 +337,6 @@ export default function ReachVehiclePage() {
       if (depRes.success) setDepots(depRes.data.depots || [])
     } catch (err) {
       console.error(err)
-    }
-  }
-
-  const handleRevertToPrev = async () => {
-    if (!selectedGroup) return
-    if (!revertRemarks.trim()) {
-      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" })
-      return
-    }
-    const ids = (selectedGroup.reachVehicleIds || []).map(Number).filter((id: number) => Number.isFinite(id) && id > 0)
-    if (ids.length === 0) return
-    setIsProcessing(true)
-    try {
-      const response = await reachVehicleApi.revertToPrev(ids, revertRemarks.trim())
-      if (response.success) {
-        const target = response.data?.target || (String(selectedGroup?.rows?.[0]?.depot?.depotName || "").trim().toUpperCase() === "BANARI" ? "Gate Out" : "Make Final Invoice")
-        toast({ title: `Reverted to ${target}`, description: response.message || `Vehicle arrival reverted to ${target}.` })
-        setIsDialogOpen(false)
-        setSelectedGroup(null)
-        setRevertRemarks("")
-        await refetchPending()
-        queryClient.invalidateQueries({ queryKey: ["reach-vehicle-history"] })
-      } else {
-        throw new Error(response.message || "Revert failed")
-      }
-    } catch (error: any) {
-      toast({ title: "Revert Failed", description: error?.message || "Failed to revert.", variant: "destructive" })
-    } finally {
-      setIsProcessing(false)
     }
   }
 
@@ -1055,33 +1025,15 @@ export default function ReachVehiclePage() {
             </div>
 
             <DialogFooter className="mt-8 w-full border-t bg-slate-50/50 pt-4 sm:flex-col sm:justify-start">
-              {(() => {
-                const reachTarget = String(selectedGroup?.rows?.[0]?.depot?.depotName || "").trim().toUpperCase() === "BANARI"
-                  ? "Gate Out"
-                  : "Make Final Invoice"
-                return (
-                  <StageDecisionFooter
-                    remarks={revertRemarks}
-                    onRemarksChange={setRevertRemarks}
-                    remarksPlaceholder={`Enter reason for reverting to ${reachTarget}...`}
-                    disabled={isReadOnly || isProcessing}
-                    revertActions={[
-                      {
-                        label: isProcessing ? "Processing..." : `Revert to ${reachTarget}`,
-                        onClick: handleRevertToPrev,
-                        disabled: isProcessing || isReadOnly || !revertRemarks.trim(),
-                      },
-                    ]}
-                    onCancel={() => { setIsDialogOpen(false); setSelectedGroup(null); setRevertRemarks("") }}
-                    cancelDisabled={isProcessing}
-                    approve={{
-                      label: isProcessing ? "Processing..." : "Confirm & Save",
-                      onClick: handleSubmit,
-                      disabled: isProcessing || isReadOnly,
-                    }}
-                  />
-                )
-              })()}
+              <StageActionFooter
+                onCancel={() => { setIsDialogOpen(false); setSelectedGroup(null) }}
+                cancelDisabled={isProcessing}
+                actions={[{
+                  label: isProcessing ? "Processing..." : "Confirm & Save",
+                  onClick: handleSubmit,
+                  disabled: isProcessing || isReadOnly,
+                }]}
+              />
             </DialogFooter>
           </div>
         </DialogContent>

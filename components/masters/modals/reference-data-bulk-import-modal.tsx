@@ -118,7 +118,7 @@ export function ReferenceDataBulkImportModal({
     const failed: Array<{ name: string; error: string }> = []
     for (const row of validRows) {
       try {
-        const res = await lookupApi.create(category, row.payload)
+        const res = await lookupApi.create(category, { ...row.payload, is_bulk_import: true })
         if (res && res.success === false) throw new Error(res.message || "Failed to save")
         imported++
       } catch (err: any) {

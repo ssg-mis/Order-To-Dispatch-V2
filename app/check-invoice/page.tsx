@@ -1675,14 +1675,14 @@ export default function CheckInvoicePage() {
                     onRemarksChange={(v) => setCheckData({ ...checkData, remarks: v })}
                     remarksLabel="Remarks"
                     remarksRequired={false}
-                    remarksPlaceholder="Enter remarks..."
+                    remarksPlaceholder="Enter remarks (mandatory to revert to Make Invoice (Proforma))..."
                     keepRemarksWhenRevertHidden
                     disabled={isProcessing || isReadOnly}
                     revertActions={[{
-                      label: "Issue",
+                      label: "Revert to Make Invoice (Proforma)",
                       onClick: () => handleSubmit("Issue"),
                       disabled: isProcessing || isReadOnly || !checkData.remarks.trim(),
-                      title: isReadOnly ? "View Only Access" : !checkData.remarks.trim() ? "Remarks are required to report an issue" : "Report issue — sends back to Make Invoice",
+                      title: isReadOnly ? "View Only Access" : !checkData.remarks.trim() ? "Remarks are required to revert to Make Invoice (Proforma)" : "Report issue — reverts back to Make Invoice (Proforma)",
                     }]}
                     extraActions={[printAction]}
                     onCancel={() => setIsDialogOpen(false)}

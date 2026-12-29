@@ -184,7 +184,7 @@ export function MasterView({ fixedTab }: { fixedTab?: string } = {}) {
   }); // Runs on every render, but only does something if savedScroll exists
 
   const { toast } = useToast()
-  const { user } = useAuth()
+  const { user, canMasterImportExport } = useAuth()
   const queryClient = useQueryClient()
   const isRefetchingAny = useIsFetching() > 0
   const [activeTab, setActiveTab] = useState(fixedTab ?? "customers")
@@ -7448,49 +7448,55 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setCustomerSubTab}
               pendingCount={pendingCustomers.length}
               headerActions={
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 md:h-9 border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/80 text-emerald-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
-                    disabled={isMasterTabReadOnly}
-                    onClick={() => setCustomerBulkImportOpen(true)}
-                    title={isMasterTabReadOnly ? "View Only Access" : "Import Customers via CSV/Excel"}
-                  >
-                    <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
-                    <span>Import CSV</span>
-                  </Button>
-
-                  {isAdminOrSuper && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8 md:h-9 border-violet-200 bg-violet-50/60 hover:bg-violet-100/80 text-violet-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5"
-                      disabled={isMasterTabReadOnly}
-                      onClick={() => setCustomerGodownTagOpen(true)}
-                      title="Tag many existing customers to a godown (depot) at once"
-                    >
-                      <FileSpreadsheet className="h-3.5 w-3.5 text-violet-600" />
-                      <span>Tag Godown</span>
-                    </Button>
-                  )}
-
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 md:h-9 border-blue-200 bg-blue-50/60 hover:bg-blue-100/80 text-blue-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
-                    disabled={isExportingCustomers}
-                    onClick={handleExportCustomersCsv}
-                    title="Export all Customer records as CSV"
-                  >
-                    {isExportingCustomers ? (
-                      <Loader2 className="h-3.5 w-3.5 text-blue-600 animate-spin" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5 text-blue-600" />
+                (canMasterImportExport || isAdminOrSuper) ? (
+                  <div className="flex items-center gap-2">
+                    {canMasterImportExport && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 md:h-9 border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/80 text-emerald-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
+                        disabled={isMasterTabReadOnly}
+                        onClick={() => setCustomerBulkImportOpen(true)}
+                        title={isMasterTabReadOnly ? "View Only Access" : "Import Customers via CSV/Excel"}
+                      >
+                        <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+                        <span>Import CSV</span>
+                      </Button>
                     )}
-                    <span>Export CSV</span>
-                  </Button>
-                </div>
+
+                    {isAdminOrSuper && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 md:h-9 border-violet-200 bg-violet-50/60 hover:bg-violet-100/80 text-violet-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5"
+                        disabled={isMasterTabReadOnly}
+                        onClick={() => setCustomerGodownTagOpen(true)}
+                        title="Tag many existing customers to a godown (depot) at once"
+                      >
+                        <FileSpreadsheet className="h-3.5 w-3.5 text-violet-600" />
+                        <span>Tag Godown</span>
+                      </Button>
+                    )}
+
+                    {canMasterImportExport && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 md:h-9 border-blue-200 bg-blue-50/60 hover:bg-blue-100/80 text-blue-800 shadow-2xs px-3 rounded-xl font-bold flex items-center gap-1.5 transition-all text-xs"
+                        disabled={isExportingCustomers}
+                        onClick={handleExportCustomersCsv}
+                        title="Export all Customer records as CSV"
+                      >
+                        {isExportingCustomers ? (
+                          <Loader2 className="h-3.5 w-3.5 text-blue-600 animate-spin" />
+                        ) : (
+                          <Download className="h-3.5 w-3.5 text-blue-600" />
+                        )}
+                        <span>Export CSV</span>
+                      </Button>
+                    )}
+                  </div>
+                ) : undefined
               }
             >
               <CustomerMasterTable
@@ -7528,6 +7534,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setDepotSubTab}
               pendingCount={pendingDepots.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -7557,6 +7564,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     <span>Export CSV</span>
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <DepotMasterTable
@@ -7594,6 +7602,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setBrokerSubTab}
               pendingCount={pendingBrokers.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -7623,6 +7632,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     <span>Export CSV</span>
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <BrokerMasterTable
@@ -7660,6 +7670,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setSalespersonSubTab}
               pendingCount={pendingSalespersons.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -7689,6 +7700,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     <span>Export CSV</span>
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <SalespersonMasterTable
@@ -7726,6 +7738,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setLedgerGroupSubTab}
               pendingCount={pendingLedgerGroups.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -7754,6 +7767,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <SimpleMasterTable
@@ -7785,7 +7799,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
 
         {visibleTabs.includes("ledgers") && (
           <TabsContent value="ledgers">
-            <LedgerMasterTab isAdminOrSuper={isAdminOrSuper} isReadOnly={isMasterTabReadOnly} canEditExisting={canEditExisting} />
+            <LedgerMasterTab isAdminOrSuper={isAdminOrSuper} isReadOnly={isMasterTabReadOnly} canEditExisting={canEditExisting} canMasterImportExport={canMasterImportExport} />
           </TabsContent>
         )}
 
@@ -7800,6 +7814,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setStockGroupSubTab}
               pendingCount={pendingStockGroups.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -7828,6 +7843,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <SimpleMasterTable
@@ -7868,6 +7884,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setUnitSubTab}
               pendingCount={pendingUnits.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -7896,6 +7913,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <SimpleMasterTable
@@ -7954,6 +7972,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setRawMaterialSubTab}
               pendingCount={pendingRawMaterials.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -7982,6 +8001,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <RawMaterialMasterTable
@@ -8019,6 +8039,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               subTab={semiFinishedGoodSubTab}
               setSubTab={setSemiFinishedGoodSubTab}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8047,6 +8068,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <SemiFinishedGoodMasterTable
@@ -8085,6 +8107,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setPetrolPumpSubTab}
               pendingCount={pendingPetrolPumps.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8113,6 +8136,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <SimpleMasterTable
@@ -8209,6 +8233,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setCdRuleSubTab}
               pendingCount={pendingCdRules.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8237,6 +8262,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
 
@@ -8276,6 +8302,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setTdsRuleSubTab}
               pendingCount={pendingTdsRules.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8304,6 +8331,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
 
@@ -8342,6 +8370,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setOilTagSubTab}
               pendingCount={pendingOilTags.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8370,6 +8399,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <SimpleMasterTable
@@ -8451,6 +8481,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setBhadaRateSubTab}
               pendingCount={pendingBhadaRates.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8479,6 +8510,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <SimpleMasterTable
@@ -8518,6 +8550,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               subTab={insuranceDetailSubTab}
               setSubTab={setInsuranceDetailSubTab}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8546,6 +8579,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <InsuranceDetailMasterTable
@@ -8583,6 +8617,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setConversionFormulaSubTab}
               pendingCount={pendingConversionFormulas.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8611,6 +8646,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <ConversionFormulaMasterTable
@@ -8649,6 +8685,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setPriceLevelSubTab}
               pendingCount={pendingPriceLevels.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8677,6 +8714,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <PriceLevelMasterTable
@@ -8714,6 +8752,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setSkuSubTab}
               pendingCount={pendingSkus.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8743,6 +8782,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     <span>Export CSV</span>
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <SkuDetailsMasterTable
@@ -8780,6 +8820,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setSkuSellingPriceSubTab}
               pendingCount={pendingSkuSellingPrices.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8808,6 +8849,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <SkuSellingPriceMasterTable
@@ -8846,6 +8888,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setVehicleSubTab}
               pendingCount={pendingVehicles.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8874,6 +8917,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <VehicleMasterTable
@@ -8913,6 +8957,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setDriverSubTab}
               pendingCount={pendingDrivers.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -8941,6 +8986,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <DriverMasterTable
@@ -8978,6 +9024,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
               setSubTab={setTransportSubTab}
               pendingCount={pendingTransporters.length}
               headerActions={
+                canMasterImportExport ? (
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -9006,6 +9053,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                     Export CSV
                   </Button>
                 </div>
+                ) : undefined
               }
             >
               <TransportMasterTable
@@ -9038,6 +9086,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
             activeStates={activeStates}
             isAdminOrSuper={isAdminOrSuper}
             isMasterTabReadOnly={isMasterTabReadOnly}
+            canMasterImportExport={canMasterImportExport}
             onImportOilTags={() => setOilTagBulkImportOpen(true)}
             onExportOilTags={handleExportOilTagsCsv}
             isExportingOilTags={isExportingOilTags}
@@ -9500,201 +9549,205 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
         }}
       />
 
-      <CustomerBulkImportModal
-        open={customerBulkImportOpen}
-        onOpenChange={setCustomerBulkImportOpen}
-        onSuccess={() => {
-          refetchCustomer()
-          refetchPendingCustomers()
-        }}
-      />
+      {canMasterImportExport && (
+        <>
+          <CustomerBulkImportModal
+            open={customerBulkImportOpen}
+            onOpenChange={setCustomerBulkImportOpen}
+            onSuccess={() => {
+              refetchCustomer()
+              refetchPendingCustomers()
+            }}
+          />
 
-      <DepotBulkImportModal
-        open={depotBulkImportOpen}
-        onOpenChange={setDepotBulkImportOpen}
-        onSuccess={() => {
-          refetchDepot()
-          refetchPendingDepots()
-        }}
-      />
+          <DepotBulkImportModal
+            open={depotBulkImportOpen}
+            onOpenChange={setDepotBulkImportOpen}
+            onSuccess={() => {
+              refetchDepot()
+              refetchPendingDepots()
+            }}
+          />
 
-      <BrokerBulkImportModal
-        open={brokerBulkImportOpen}
-        onOpenChange={setBrokerBulkImportOpen}
-        onSuccess={() => {
-          refetchBroker()
-          refetchPendingBrokers()
-        }}
-      />
+          <BrokerBulkImportModal
+            open={brokerBulkImportOpen}
+            onOpenChange={setBrokerBulkImportOpen}
+            onSuccess={() => {
+              refetchBroker()
+              refetchPendingBrokers()
+            }}
+          />
 
-      <SalespersonBulkImportModal
-        open={salespersonBulkImportOpen}
-        onOpenChange={setSalespersonBulkImportOpen}
-        onSuccess={() => {
-          refetchSalesperson()
-          refetchPendingSalespersons()
-        }}
-      />
+          <SalespersonBulkImportModal
+            open={salespersonBulkImportOpen}
+            onOpenChange={setSalespersonBulkImportOpen}
+            onSuccess={() => {
+              refetchSalesperson()
+              refetchPendingSalespersons()
+            }}
+          />
 
-      <FinishedGoodsBulkImportModal
-        open={finishedGoodsBulkImportOpen}
-        onOpenChange={setFinishedGoodsBulkImportOpen}
-        onSuccess={() => {
-          refetchSku()
-          refetchPendingSku()
-        }}
-      />
+          <FinishedGoodsBulkImportModal
+            open={finishedGoodsBulkImportOpen}
+            onOpenChange={setFinishedGoodsBulkImportOpen}
+            onSuccess={() => {
+              refetchSku()
+              refetchPendingSku()
+            }}
+          />
 
-      <PricingBulkImportModal
-        open={pricingBulkImportOpen}
-        onOpenChange={setPricingBulkImportOpen}
-        onSuccess={() => {
-          refetchSkuSellingPrice()
-        }}
-      />
+          <PricingBulkImportModal
+            open={pricingBulkImportOpen}
+            onOpenChange={setPricingBulkImportOpen}
+            onSuccess={() => {
+              refetchSkuSellingPrice()
+            }}
+          />
 
-      <VehicleBulkImportModal
-        open={vehicleBulkImportOpen}
-        onOpenChange={setVehicleBulkImportOpen}
-        onSuccess={() => {
-          refetchVehicle()
-          refetchPendingVehicles()
-        }}
-      />
+          <VehicleBulkImportModal
+            open={vehicleBulkImportOpen}
+            onOpenChange={setVehicleBulkImportOpen}
+            onSuccess={() => {
+              refetchVehicle()
+              refetchPendingVehicles()
+            }}
+          />
 
-      <DriverBulkImportModal
-        open={driverBulkImportOpen}
-        onOpenChange={setDriverBulkImportOpen}
-        onSuccess={() => {
-          refetchDriver()
-          refetchPendingDrivers()
-        }}
-      />
+          <DriverBulkImportModal
+            open={driverBulkImportOpen}
+            onOpenChange={setDriverBulkImportOpen}
+            onSuccess={() => {
+              refetchDriver()
+              refetchPendingDrivers()
+            }}
+          />
 
-      <TransporterBulkImportModal
-        open={transporterBulkImportOpen}
-        onOpenChange={setTransporterBulkImportOpen}
-        onSuccess={() => {
-          refetchTransport()
-          refetchPendingTransport()
-        }}
-      />
+          <TransporterBulkImportModal
+            open={transporterBulkImportOpen}
+            onOpenChange={setTransporterBulkImportOpen}
+            onSuccess={() => {
+              refetchTransport()
+              refetchPendingTransport()
+            }}
+          />
 
-      <LedgerGroupBulkImportModal
-        open={ledgerGroupBulkImportOpen}
-        onOpenChange={setLedgerGroupBulkImportOpen}
-        onSuccess={() => {
-          refetchLedgerGroup()
-          refetchPendingLedgerGroups()
-        }}
-      />
+          <LedgerGroupBulkImportModal
+            open={ledgerGroupBulkImportOpen}
+            onOpenChange={setLedgerGroupBulkImportOpen}
+            onSuccess={() => {
+              refetchLedgerGroup()
+              refetchPendingLedgerGroups()
+            }}
+          />
 
-      <StockGroupBulkImportModal
-        open={stockGroupBulkImportOpen}
-        onOpenChange={setStockGroupBulkImportOpen}
-        onSuccess={() => {
-          refetchStockGroup()
-          refetchPendingStockGroups()
-        }}
-      />
+          <StockGroupBulkImportModal
+            open={stockGroupBulkImportOpen}
+            onOpenChange={setStockGroupBulkImportOpen}
+            onSuccess={() => {
+              refetchStockGroup()
+              refetchPendingStockGroups()
+            }}
+          />
 
-      <UnitBulkImportModal
-        open={unitBulkImportOpen}
-        onOpenChange={setUnitBulkImportOpen}
-        onSuccess={() => {
-          refetchUnit()
-          refetchPendingUnits()
-        }}
-      />
+          <UnitBulkImportModal
+            open={unitBulkImportOpen}
+            onOpenChange={setUnitBulkImportOpen}
+            onSuccess={() => {
+              refetchUnit()
+              refetchPendingUnits()
+            }}
+          />
 
-      <RawMaterialBulkImportModal
-        open={rawMaterialBulkImportOpen}
-        onOpenChange={setRawMaterialBulkImportOpen}
-        onSuccess={() => {
-          refetchRawMaterial()
-          refetchPendingRawMaterials()
-        }}
-      />
+          <RawMaterialBulkImportModal
+            open={rawMaterialBulkImportOpen}
+            onOpenChange={setRawMaterialBulkImportOpen}
+            onSuccess={() => {
+              refetchRawMaterial()
+              refetchPendingRawMaterials()
+            }}
+          />
 
-      <SemiFinishedGoodBulkImportModal
-        open={semiFinishedGoodBulkImportOpen}
-        onOpenChange={setSemiFinishedGoodBulkImportOpen}
-        onSuccess={() => {
-          refetchSemiFinishedGood()
-          refetchPendingSemiFinishedGoods()
-        }}
-      />
+          <SemiFinishedGoodBulkImportModal
+            open={semiFinishedGoodBulkImportOpen}
+            onOpenChange={setSemiFinishedGoodBulkImportOpen}
+            onSuccess={() => {
+              refetchSemiFinishedGood()
+              refetchPendingSemiFinishedGoods()
+            }}
+          />
 
-      <InsuranceDetailBulkImportModal
-        open={insuranceDetailBulkImportOpen}
-        onOpenChange={setInsuranceDetailBulkImportOpen}
-        onSuccess={() => {
-          refetchInsuranceDetail()
-          refetchPendingInsuranceDetails()
-        }}
-      />
+          <InsuranceDetailBulkImportModal
+            open={insuranceDetailBulkImportOpen}
+            onOpenChange={setInsuranceDetailBulkImportOpen}
+            onSuccess={() => {
+              refetchInsuranceDetail()
+              refetchPendingInsuranceDetails()
+            }}
+          />
 
-      <ConversionFormulaBulkImportModal
-        open={conversionFormulaBulkImportOpen}
-        onOpenChange={setConversionFormulaBulkImportOpen}
-        onSuccess={() => {
-          refetchConversionFormula()
-          refetchPendingConversionFormulas()
-        }}
-      />
+          <ConversionFormulaBulkImportModal
+            open={conversionFormulaBulkImportOpen}
+            onOpenChange={setConversionFormulaBulkImportOpen}
+            onSuccess={() => {
+              refetchConversionFormula()
+              refetchPendingConversionFormulas()
+            }}
+          />
 
-      <PriceLevelBulkImportModal
-        open={priceLevelBulkImportOpen}
-        onOpenChange={setPriceLevelBulkImportOpen}
-        onSuccess={() => {
-          refetchPriceLevel()
-          refetchPendingPriceLevels()
-        }}
-      />
+          <PriceLevelBulkImportModal
+            open={priceLevelBulkImportOpen}
+            onOpenChange={setPriceLevelBulkImportOpen}
+            onSuccess={() => {
+              refetchPriceLevel()
+              refetchPendingPriceLevels()
+            }}
+          />
 
-      <PetrolPumpBulkImportModal
-        open={petrolPumpBulkImportOpen}
-        onOpenChange={setPetrolPumpBulkImportOpen}
-        onSuccess={() => {
-          refetchPetrolPump()
-          refetchPendingPetrolPumps()
-        }}
-      />
+          <PetrolPumpBulkImportModal
+            open={petrolPumpBulkImportOpen}
+            onOpenChange={setPetrolPumpBulkImportOpen}
+            onSuccess={() => {
+              refetchPetrolPump()
+              refetchPendingPetrolPumps()
+            }}
+          />
 
-      <CdRuleBulkImportModal
-        open={cdRuleBulkImportOpen}
-        onOpenChange={setCdRuleBulkImportOpen}
-        onSuccess={() => {
-          refetchCdRule()
-          refetchPendingCdRules()
-        }}
-      />
+          <CdRuleBulkImportModal
+            open={cdRuleBulkImportOpen}
+            onOpenChange={setCdRuleBulkImportOpen}
+            onSuccess={() => {
+              refetchCdRule()
+              refetchPendingCdRules()
+            }}
+          />
 
-      <TdsRuleBulkImportModal
-        open={tdsRuleBulkImportOpen}
-        onOpenChange={setTdsRuleBulkImportOpen}
-        onSuccess={() => {
-          refetchTdsRule()
-          refetchPendingTdsRules()
-        }}
-      />
+          <TdsRuleBulkImportModal
+            open={tdsRuleBulkImportOpen}
+            onOpenChange={setTdsRuleBulkImportOpen}
+            onSuccess={() => {
+              refetchTdsRule()
+              refetchPendingTdsRules()
+            }}
+          />
 
-      <OilTagBulkImportModal
-        open={oilTagBulkImportOpen}
-        onOpenChange={setOilTagBulkImportOpen}
-        onSuccess={() => {
-          queryClient.invalidateQueries({ queryKey: ["small-masters", "oil_tag"] })
-        }}
-      />
+          <OilTagBulkImportModal
+            open={oilTagBulkImportOpen}
+            onOpenChange={setOilTagBulkImportOpen}
+            onSuccess={() => {
+              queryClient.invalidateQueries({ queryKey: ["small-masters", "oil_tag"] })
+            }}
+          />
 
-      <BhadaRateBulkImportModal
-        open={bhadaRateBulkImportOpen}
-        onOpenChange={setBhadaRateBulkImportOpen}
-        onSuccess={() => {
-          refetchBhadaRate()
-          refetchPendingBhadaRates()
-        }}
-      />
+          <BhadaRateBulkImportModal
+            open={bhadaRateBulkImportOpen}
+            onOpenChange={setBhadaRateBulkImportOpen}
+            onSuccess={() => {
+              refetchBhadaRate()
+              refetchPendingBhadaRates()
+            }}
+          />
+        </>
+      )}
 
 
 

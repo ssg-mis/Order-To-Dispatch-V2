@@ -888,90 +888,6 @@ export default function DispatchMaterialPage() {
     }
   }
 
-  const handleRevert = async () => {
-    if (!revertRemarks.trim()) {
-      toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" });
-      return;
-    }
-
-    setIsProcessing(true);
-    try {
-      const itemsToRevert = allProductsFromSelectedGroups.filter((p: any) => dialogSelectedProducts.includes(p._rowKey));
-
-      if (itemsToRevert.length === 0) {
-        toast({ title: "Error", description: "No products selected to revert", variant: "destructive" });
-        setIsProcessing(false);
-        return;
-      }
-
-      const successfulReverts: any[] = [];
-      const failedReverts: any[] = [];
-      let splitCount = 0;
-
-      for (const item of itemsToRevert) {
-        const orderId = item.id;
-        if (!orderId) continue;
-
-        try {
-          const res = await dispatchPlanningApi.revert(orderId, user?.id || null, revertRemarks.trim());
-          if (res.success) {
-            successfulReverts.push(orderId);
-            // Backend splits when the line already has shipments: the shipped boxes
-            // stay on the original (now-completed) line and only the un-dispatched
-            // remainder moves to Pre-Approval. Flag it so the toast can explain.
-            if ((res as any).split) splitCount++;
-          } else {
-            failedReverts.push({ orderId, message: extractErrorMessage(res, "Failed to revert item") });
-          }
-        } catch (err: any) {
-          failedReverts.push({ orderId, message: extractErrorMessage(err, "Failed to revert item") });
-        }
-      }
-
-      if (successfulReverts.length > 0) {
-        toast({
-          title: "Revert Successful",
-          description: splitCount > 0
-            ? `${successfulReverts.length} item(s) reverted. Already-dispatched quantity was kept on the original line; only the un-dispatched remainder moved to Pre-Approval — change the product there.`
-            : `${successfulReverts.length} item(s) reverted to Pre-Approval.`,
-        });
-
-        setIsDialogOpen(false);
-        setSelectedItems([]);
-        setDialogSelectedProducts([]);
-        setDispatchDetails({});
-        setRevertRemarks("");
-
-        await refetchPending();
-        queryClient.invalidateQueries({ queryKey: ["dispatch-history"] });
-      }
-
-      if (failedReverts.length > 0) {
-        // Surface the real reason (e.g. a stale-write conflict from another user)
-        // instead of a generic count, so the user knows to refresh.
-        const messages = Array.from(new Set(failedReverts.map((f) => f.message).filter(Boolean)));
-        toast({
-          title: successfulReverts.length > 0 ? "Partial Revert Failure" : "Revert Failed",
-          description: messages[0] || `Failed to revert ${failedReverts.length} item(s).`,
-          variant: "destructive",
-        });
-        // Refresh so rows already reverted/moved by another user drop off the stale list.
-        if (successfulReverts.length === 0) {
-          await refetchPending();
-          queryClient.invalidateQueries({ queryKey: ["dispatch-history"] });
-        }
-      }
-    } catch (error: any) {
-      toast({
-        title: "Error",
-        description: extractErrorMessage(error, "An unexpected error occurred during revert"),
-        variant: "destructive",
-      });
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
   const handleRevertToApproval = async () => {
     if (!revertRemarks.trim()) {
       toast({ title: "Validation Error", description: "Revert remarks are required", variant: "destructive" });
@@ -2336,26 +2252,25 @@ export default function DispatchMaterialPage() {
             <StageDecisionFooter
               remarks={revertRemarks}
               onRemarksChange={setRevertRemarks}
-              remarksPlaceholder="Enter reason for reverting or cancelling..."
+              remarksPlaceholder="Enter reason for reverting to Approval of Order..."
+              keepRemarksWhenRevertHidden={role === 'super_admin'}
               revertActions={[
-                ...(role === 'super_admin'
-                  ? [{
-                      label: isProcessing ? "Processing..." : `Cancel Order (${dialogSelectedProducts.length})`,
-                      onClick: handleCancel,
-                      disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
-                    }]
-                  : []),
                 {
                   label: isProcessing ? "Processing..." : `Revert to Approval of Order (${dialogSelectedProducts.length})`,
                   onClick: handleRevertToApproval,
                   disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
                 },
-                {
-                  label: isProcessing ? "Processing..." : `Revert to Pre-Approval (${dialogSelectedProducts.length})`,
-                  onClick: handleRevert,
-                  disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
-                },
               ]}
+              extraActions={
+                role === 'super_admin'
+                  ? [{
+                      label: isProcessing ? "Processing..." : `Cancel Order (${dialogSelectedProducts.length})`,
+                      onClick: handleCancel,
+                      disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
+                      className: "border-red-300 text-red-700 hover:bg-red-50",
+                    }]
+                  : []
+              }
               onCancel={() => setIsDialogOpen(false)}
               approve={{
                 label: isProcessing ? "Processing..." : `Proceed to Plan Vehicle (${dialogSelectedProducts.length})`,
