@@ -80,6 +80,7 @@ export function useAuth() {
   }
 
   const canRevert = user?.role === 'super_admin' || isFeatureEnabled('can_revert')
+  const canMasterImportExport = user?.role === 'super_admin' || isFeatureEnabled('can_master_import_export')
 
   return {
     user,
@@ -88,6 +89,7 @@ export function useAuth() {
     isReadOnly,
     isAdmin,
     canRevert,
+    canMasterImportExport,
     role: user?.role,
     getPageAccess,
     currentPageName,

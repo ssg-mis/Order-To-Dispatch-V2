@@ -1718,6 +1718,24 @@ export default function SettingsPage() {
                     {!isSuperAdmin && <span className="ml-1 text-[10px] text-slate-400">(Super Admin only)</span>}
                   </Label>
                 </div>
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="feature-can_master_import_export"
+                    checked={formData.role === "super_admin" || !!formData.features.can_master_import_export}
+                    disabled={!isSuperAdmin || formData.role === "super_admin"}
+                    onCheckedChange={(checked) =>
+                      setFormData(prev => ({ ...prev, features: { ...prev.features, can_master_import_export: !!checked } }))
+                    }
+                  />
+                  <Label
+                    htmlFor="feature-can_master_import_export"
+                    className={`text-sm font-normal ${!isSuperAdmin ? "text-slate-400 cursor-not-allowed" : "cursor-pointer"}`}
+                    title={!isSuperAdmin ? "Only Super Admin can grant or revoke Master Import/Export access" : undefined}
+                  >
+                    Can import &amp; export in Masters
+                    {!isSuperAdmin && <span className="ml-1 text-[10px] text-slate-400">(Super Admin only)</span>}
+                  </Label>
+                </div>
               </div>
             </div>
 
