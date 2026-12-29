@@ -1635,8 +1635,8 @@ export default function CheckInvoicePage() {
                         <div class="field"><label>Invoice Date</label><p>${allProducts[0]?.invoice_date || '—'}</p></div>
                         <div class="field"><label>Bill Amount</label><p>₹${fmtAmount(allProducts[0]?.bill_amount || 0, 2)}</p></div>
                         <div class="field"><label>Insurance</label><p>${allProducts[0]?.insurance_details || '—'}</p></div>
-                        <div class="field"><label>Driver Advance (Cash)</label><p>₹${fmtAmount(allProducts[0]?.driver_advance_cash || 0, 2)}</p></div>
-                        <div class="field"><label>Driver Advance (Bank)</label><p>₹${fmtAmount(allProducts[0]?.driver_advance_bank || 0, 2)}</p></div>
+                        <div class="field"><label>Cash Advance</label><p>₹${fmtAmount(allProducts[0]?.driver_advance_cash || 0, 2)}</p></div>
+                        <div class="field"><label>Bank Advance</label><p>₹${fmtAmount(allProducts[0]?.driver_advance_bank || 0, 2)}</p></div>
                         <div class="field"><label>Diesel Amount</label><p>₹${fmtAmount(allProducts[0]?.diesel_amount || 0, 2)}</p></div>
                       </div>
                       ${invoiceCopy ? `<div class="inv-link">📎 Invoice Copy attached: <a href="${invoiceCopy}" target="_blank">${invoiceCopy.split('/').pop()}</a></div>` : '<div class="inv-link" style="color:#c00">⚠️ No Invoice Copy attached</div>'}
