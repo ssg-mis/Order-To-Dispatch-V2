@@ -344,6 +344,70 @@ export function resolveDriverValidUptoField(vehicleTypeName?: string | null, veh
   return normalizeDriverValidUptoField(configured, target);
 }
 
+/** Extracts YYYY-MM-DD from a DB date string or ISO timestamp without timezone off-by-one shifts. */
+export function toDateOnlyStr(val: any): string {
+  if (!val) return '';
+  const s = String(val).trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/^\d{4}-\d{2}-\d{2}T00:00:00/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return s;
+  // Convert UTC timestamps (e.g. PG midnight in IST serialized as T18:30:00.000Z) to IST date.
+  const ist = new Date(d.getTime() + 5.5 * 3600 * 1000);
+  return ist.toISOString().slice(0, 10);
+}
+
+export interface DriverStageValidityState {
+  contact_no: string;
+  license_no: string;
+  trans_valid_upto: string;
+  lmv_valid_upto: string;
+  legacy_valid_upto: string;
+}
+
+export const EMPTY_DRIVER_VALIDITY_STATE: DriverStageValidityState = {
+  contact_no: '',
+  license_no: '',
+  trans_valid_upto: '',
+  lmv_valid_upto: '',
+  legacy_valid_upto: '',
+};
+
+/**
+ * Builds the driver summary state for Plan Vehicle / Actual Dispatch.
+ * Uses authoritative `trans_valid_upto` / `lmv_valid_upto` when present; only falls back
+ * to legacy `valid_upto` + `driving_licence_type` when neither new column is populated.
+ */
+export function buildDriverBadgeState(d: any): DriverStageValidityState {
+  if (!d) return { ...EMPTY_DRIVER_VALIDITY_STATE };
+  let trans = toDateOnlyStr(d.trans_valid_upto ?? d.transValidUpto);
+  let lmv = toDateOnlyStr(d.lmv_valid_upto ?? d.lmvValidUpto);
+  let legacyValid = '';
+
+  if (!trans && !lmv) {
+    const rawLegacy = toDateOnlyStr(d.valid_upto ?? d.validUpto);
+    if (rawLegacy) {
+      const legacyType = String(d.driving_licence_type ?? d.drivingLicenceType ?? '').trim().toLowerCase();
+      if (/^(trans|tran|hmv|htv|hgv|mgv|transport)/.test(legacyType)) {
+        trans = rawLegacy;
+      } else if (/lmv/.test(legacyType)) {
+        lmv = rawLegacy;
+      } else {
+        legacyValid = rawLegacy;
+      }
+    }
+  }
+
+  return {
+    contact_no: d.mobile_no ?? d.mobileNo ?? '',
+    license_no: d.driving_licence_no ?? d.drivingLicenceNo ?? '',
+    trans_valid_upto: trans,
+    lmv_valid_upto: lmv,
+    legacy_valid_upto: legacyValid,
+  };
+}
+
 /**
  * Fetch and format active dropdown options for any of the 20 small masters
  */

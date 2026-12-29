@@ -26,7 +26,8 @@ import { Separator } from "@/components/ui/separator"
 import { Settings2, ChevronDown, ChevronUp, Truck, Weight, CheckCircle2, XCircle, FileText, ExternalLink, Printer, Download, ArrowUpDown, ArrowUp, ArrowDown, Info, Eye, Image as ImageIcon } from "lucide-react"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { actualDispatchApi, skuApi, orderApi, depotApi, vehicleMasterApi, transportMasterApi, driverMasterApi, draftApi, gateInApi, lookupApi } from "@/lib/api-service"
-import { resolveDriverValidUptoField, driverValidUptoLabel } from "@/lib/dropdown-masters"
+import { buildDriverBadgeState, EMPTY_DRIVER_VALIDITY_STATE } from "@/lib/dropdown-masters"
+import { DriverDetailsBadges } from "@/components/workflow/driver-details-badges"
 import { isStaleWriteError } from "@/lib/stale-write"
 import { generateDispatchSlipPdf } from "@/lib/dispatch-slip-pdf-lazy"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -298,14 +299,7 @@ export default function ActualDispatchPage() {
   const [driverMaster, setDriverMaster] = useState<any[]>([])
   const [transporterMaster, setTransporterMaster] = useState<any[]>([])
   const [driverName, setDriverName] = useState("")
-  const [driverData, setDriverData] = useState({
-    contact_no: "",
-    license_no: "",
-    license_type: "",
-    valid_upto: "",
-    trans_valid_upto: "",
-    lmv_valid_upto: ""
-  })
+  const [driverData, setDriverData] = useState(() => ({ ...EMPTY_DRIVER_VALIDITY_STATE }))
 
   const driverOptions = useMemo(() => (
     driverMaster
@@ -1106,21 +1100,7 @@ export default function ActualDispatchPage() {
       const planDriver = planInfo.plan_vehicle_driver_name
         ? freshDrivers.find((drv: any) => drv.driver_name === planInfo.plan_vehicle_driver_name)
         : null;
-      setDriverData(planDriver ? {
-        contact_no: planDriver.mobile_no || "",
-        license_no: planDriver.driving_licence_no || "",
-        license_type: planDriver.driving_licence_type || "",
-        valid_upto: planDriver.valid_upto ? new Date(planDriver.valid_upto).toISOString().split('T')[0] : "",
-        trans_valid_upto: planDriver.trans_valid_upto ? new Date(planDriver.trans_valid_upto).toISOString().split('T')[0] : "",
-        lmv_valid_upto: planDriver.lmv_valid_upto ? new Date(planDriver.lmv_valid_upto).toISOString().split('T')[0] : ""
-      } : {
-        contact_no: "",
-        license_no: "",
-        license_type: "",
-        valid_upto: "",
-        trans_valid_upto: "",
-        lmv_valid_upto: ""
-      })
+      setDriverData(buildDriverBadgeState(planDriver))
       setLoadData({
         actualQty: String(targetGroups.flatMap(g => g._allProducts).reduce((sum, p) => sum + parseFloat(p.qtyToDispatch || "0"), 0)),
         weightmentSlip: "",
@@ -1163,14 +1143,7 @@ export default function ActualDispatchPage() {
               setDriverName(d.driverName);
               const draftDriver = freshDrivers.find((drv: any) => drv.driver_name === d.driverName);
               if (draftDriver) {
-                setDriverData({
-                  contact_no: draftDriver.mobile_no || "",
-                  license_no: draftDriver.driving_licence_no || "",
-                  license_type: draftDriver.driving_licence_type || "",
-                  valid_upto: draftDriver.valid_upto ? new Date(draftDriver.valid_upto).toISOString().split('T')[0] : "",
-                  trans_valid_upto: draftDriver.trans_valid_upto ? new Date(draftDriver.trans_valid_upto).toISOString().split('T')[0] : "",
-                  lmv_valid_upto: draftDriver.lmv_valid_upto ? new Date(draftDriver.lmv_valid_upto).toISOString().split('T')[0] : ""
-                });
+                setDriverData(buildDriverBadgeState(draftDriver));
               }
             }
             if (d.confirmDetails) setConfirmDetails(prev => ({ ...prev, ...d.confirmDetails }));
@@ -2742,23 +2715,9 @@ export default function ActualDispatchPage() {
                               setDriverName(v);
                               const selectedD = driverMaster.find(d => d.driver_name === v);
                               if (selectedD) {
-                                setDriverData({
-                                  contact_no: selectedD.mobile_no || "",
-                                  license_no: selectedD.driving_licence_no || "",
-                                  license_type: selectedD.driving_licence_type || "",
-                                  valid_upto: selectedD.valid_upto ? new Date(selectedD.valid_upto).toISOString().split('T')[0] : "",
-                                  trans_valid_upto: selectedD.trans_valid_upto ? new Date(selectedD.trans_valid_upto).toISOString().split('T')[0] : "",
-                                  lmv_valid_upto: selectedD.lmv_valid_upto ? new Date(selectedD.lmv_valid_upto).toISOString().split('T')[0] : ""
-                                });
+                                setDriverData(buildDriverBadgeState(selectedD));
                               } else if (!v) {
-                                setDriverData({
-                                  contact_no: "",
-                                  license_no: "",
-                                  license_type: "",
-                                  valid_upto: "",
-                                  trans_valid_upto: "",
-                                  lmv_valid_upto: ""
-                                });
+                                setDriverData({ ...EMPTY_DRIVER_VALIDITY_STATE });
                               }
                             }}
                             options={driverOptions}
@@ -2770,37 +2729,13 @@ export default function ActualDispatchPage() {
                         </div>
 
                         {/* Driver Details Badges */}
-                        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2">
-                          <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                            <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Contact</p>
-                            <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{driverData.contact_no || '---'}</p>
-                          </div>
-                          <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                            <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">License No</p>
-                            <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{driverData.license_no || '---'}</p>
-                          </div>
-                          <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                            <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">License Type</p>
-                            <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{driverData.license_type || '---'}</p>
-                          </div>
-                          <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                            <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">Valid Upto</p>
-                            <p className="text-[11px] font-black text-slate-700 uppercase leading-none">{formatDate(driverData.valid_upto) || '---'}</p>
-                          </div>
-                          {(() => {
-                            const validField = resolveDriverValidUptoField(planVehicleType, vehicleTypeLookups)
-                            return (
-                              <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
-                                <p className="text-[8px] font-black uppercase text-slate-400 leading-none mb-1">
-                                  {driverValidUptoLabel(validField)}
-                                </p>
-                                <p className="text-[11px] font-black text-slate-700 uppercase leading-none">
-                                  {formatDate(driverData[validField]) || '---'}
-                                </p>
-                              </div>
-                            )
-                          })()}
-                          {/* Driver licence photo sits in the empty cell to the right of Trans/LMV Valid Upto */}
+                        <div className="space-y-2">
+                          <DriverDetailsBadges
+                            driverData={driverData}
+                            vehicleType={planVehicleType}
+                            vehicleTypeLookups={vehicleTypeLookups}
+                          />
+                          {/* Driver licence photo */}
                           {(() => {
                             const selectedDriverObj = driverName ? driverMaster.find((d: any) => d.driver_name === driverName) : null
                             const dlUrl: string | null = selectedDriverObj?.dl_upload || null
