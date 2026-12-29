@@ -6,7 +6,7 @@ import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/compon
 import { MasterDataTable } from "./MasterDataTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Pencil, Trash2, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react"
+import { Pencil, Trash2, ArrowUp, ArrowDown, ArrowUpDown, FileText } from "lucide-react"
 import { PendingEditBadge } from "@/components/masters/PendingEditBadge"
 import { PendingApprovalTable } from "@/components/masters/PendingApprovalTable"
 
@@ -126,7 +126,22 @@ export const InsuranceDetailMasterTable: React.FC<InsuranceDetailMasterTableProp
                   <TableRow key={item.insurance_code} className="hover:bg-slate-50/30 transition-colors border-b border-slate-50 h-16">
                     <TableCell className="font-medium pl-6">{item.insurance_code}</TableCell>
                     <TableCell className="font-semibold text-slate-900">{item.insurance_company_name}</TableCell>
-                    <TableCell>{item.policy_number || "—"}</TableCell>
+                    <TableCell>
+                      <div className="flex flex-col gap-0.5">
+                        <span>{item.policy_number || "—"}</span>
+                        {item.policy_upload && (
+                          <button
+                            type="button"
+                            onClick={() => window.open(item.policy_upload, "_blank")}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-800 hover:underline w-fit"
+                            title="View uploaded policy document"
+                          >
+                            <FileText className="h-3 w-3" />
+                            <span>View Policy</span>
+                          </button>
+                        )}
+                      </div>
+                    </TableCell>
                     <TableCell>{formatDocDate(item.valid_upto)}</TableCell>
                     <TableCell>{item.sum_insured ? `₹${fmtAmount(item.sum_insured)}` : "—"}</TableCell>
                     <TableCell>

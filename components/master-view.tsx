@@ -3728,6 +3728,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
     type_of_policy: '',
     sum_insured: '',
     owner_type: 'Company',
+    policy_upload: '',
     customer_ids: [] as number[],
   })
 
@@ -4167,7 +4168,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
     setNewAdditionalUom({ uom_id: '', conversion_ratio: '' })
     setShowAdditionalUomSection(false)
     setSemiFinishedGoodForm({ semi_finished_good_code: "", name: "", main_uom_id: "", stock_group_id: "", additional_uoms: [], opening_stocks: [], opening_stock_wef_date: "", type_of_supply: "", gst_rate_id: "", hsn_code_id: "", sac_code_id: "", default_accounting_ledger_id: "", batch_tracking_enabled: false, oil_tag_id: "", oil_filling_per_unit: "", filling_unit_id: "", converted_kg: "", packing_weight_per_main_unit: "", packing_weight_unit_id: "", weight_difference: "", standard_weight: "", standard_weight_unit_id: "", status: "Active" })
-    setInsuranceDetailForm({ insurance_code: "", status: "Active", insurance_company_name: "", short_name: "", policy_number: "", valid_from: "", valid_upto: "", type_of_policy: "", sum_insured: "", owner_type: "Company", customer_ids: [] })
+    setInsuranceDetailForm({ insurance_code: "", status: "Active", insurance_company_name: "", short_name: "", policy_number: "", valid_from: "", valid_upto: "", type_of_policy: "", sum_insured: "", owner_type: "Company", policy_upload: "", customer_ids: [] })
     setConversionFormulaForm({ conversion_formula_code: "", base_item_id: "", child_item_id: "", status: "Active", tolerance_rate_pre_approval: "", steps: [] })
     setNewFormulaStep({ operation: 'subtract', operand_type: 'literal', operand_value: '' })
     setPriceLevelForm({ price_level_code: "", effective_date: "", status: "Active", items: [] })
@@ -5505,7 +5506,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
           setNewAdditionalUom={setNewAdditionalUom}
         />
       )
-      case 'insurance_details': return <InsuranceDetailForm insuranceDetailForm={insuranceDetailForm} setInsuranceDetailForm={setInsuranceDetailForm} customerOptions={customerOptions} editingItem={editingItem} handleInsuranceDetailFieldChangeAttempt={handleInsuranceDetailFieldChangeAttempt} setInsuranceDetailEffectiveDatesOpen={setInsuranceDetailEffectiveDatesOpen} />
+      case 'insurance_details': return <InsuranceDetailForm insuranceDetailForm={insuranceDetailForm} setInsuranceDetailForm={setInsuranceDetailForm} customerOptions={customerOptions} editingItem={editingItem} handleFileUpload={handleFileUpload} handleFileRemove={handleFileRemove} handleInsuranceDetailFieldChangeAttempt={handleInsuranceDetailFieldChangeAttempt} setInsuranceDetailEffectiveDatesOpen={setInsuranceDetailEffectiveDatesOpen} />
       case 'conversion_formulas': return <ConversionFormulaForm conversionFormulaForm={conversionFormulaForm} setConversionFormulaForm={setConversionFormulaForm} skuOptions={skuOptions.length > 0 ? skuOptions : skuDetails} newFormulaStep={newFormulaStep} setNewFormulaStep={setNewFormulaStep} editingItem={editingItem} handleConversionFormulaFieldChangeAttempt={handleConversionFormulaFieldChangeAttempt} setConversionFormulaEffectiveDatesOpen={setConversionFormulaEffectiveDatesOpen} />
       case 'price_levels': return <PriceLevelForm priceLevelForm={priceLevelForm} setPriceLevelForm={setPriceLevelForm} skuOptions={skuOptions.length > 0 ? skuOptions : skuDetails} newPriceLevelItem={newPriceLevelItem} setNewPriceLevelItem={setNewPriceLevelItem} editingItem={editingItem} handlePriceLevelFieldChangeAttempt={handlePriceLevelFieldChangeAttempt} setPriceLevelEffectiveDatesOpen={setPriceLevelEffectiveDatesOpen} />
       case 'petrol_pumps': return <PetrolPumpForm petrolPumpForm={petrolPumpForm} setPetrolPumpForm={setPetrolPumpForm} editingItem={editingItem} handlePetrolPumpFieldChangeAttempt={handlePetrolPumpFieldChangeAttempt} setPetrolPumpEffectiveDatesSection={setPetrolPumpEffectiveDatesSection} ledgerGroupOptions={ledgerGroupOptions} activeStates={activeStates} activeGstRegStatuses={activeGstRegStatuses} activeGstRegTypes={activeGstRegTypes} activeMsmeRegTypes={activeMsmeRegTypes} activeMsmeActivityTypes={activeMsmeActivityTypes} activeFssaiLicenceTypes={activeFssaiLicenceTypes} activeBankNames={activeBankNames} handlePartyPanBlur={handlePartyPanBlur} handlePartyGstinBlur={handlePartyGstinBlur} partyFormErrors={partyFormErrors} handleFileUpload={handleFileUpload} handleFileRemove={handleFileRemove} />
@@ -5586,6 +5587,9 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
     payment_condition_days: 'Payment Condition (Days)', discount_rate_per_main_uom: 'Discount Rate / Primary UOM',
     cd_from_date_field: 'CD From Date', cd_to_date_field: 'CD To Date',
     threshold_limit: 'Threshold Limit', guiding_rule: 'Guiding Rule',
+    insurance_company_name: 'Insurance Company Name', short_name: 'Short Name', policy_number: 'Policy Number',
+    valid_from: 'Valid From', type_of_policy: 'Type of Policy', sum_insured: 'Sum Insured',
+    owner_type: 'Owner of Policy', policy_upload: 'Policy Upload',
   }
 
 
@@ -5871,6 +5875,8 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
           setCustomerForm((prev: any) => ({ ...prev, [field]: res.data.url }))
         } else if (activeTab === 'depots') {
           setDepotForm((prev: any) => ({ ...prev, [field]: res.data.url }))
+        } else if (activeTab === 'insurance_details') {
+          setInsuranceDetailForm((prev: any) => ({ ...prev, [field]: res.data.url }))
         } else if (activeTab === 'brokers' || activeTab === 'salespersons' || activeTab === 'transport_master' || activeTab === 'petrol_pumps') {
           setPartyForm({ [field]: res.data.url })
         }
@@ -5898,6 +5904,8 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
       setCustomerForm((prev: any) => ({ ...prev, [field]: '' }))
     } else if (activeTab === 'depots') {
       setDepotForm((prev: any) => ({ ...prev, [field]: '' }))
+    } else if (activeTab === 'insurance_details') {
+      setInsuranceDetailForm((prev: any) => ({ ...prev, [field]: '' }))
     } else if (activeTab === 'brokers' || activeTab === 'salespersons' || activeTab === 'transport_master' || activeTab === 'petrol_pumps') {
       setPartyForm({ [field]: '' })
     }

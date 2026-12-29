@@ -44,6 +44,7 @@ export const SINGLE_SECTION_HISTORY_COLUMNS = {
     "Sum Insured",
     "Owner of Policy",
     "Status",
+    "Policy Upload",
     "Linked Customers",
   ],
   ledger_groups: ["Group Name", "Under (Parent Group)", "Nature of Group", "Status"],

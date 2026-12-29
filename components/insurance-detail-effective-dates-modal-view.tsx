@@ -23,7 +23,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { MultiCombobox } from "@/components/ui/multi-combobox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { masterHistoryApi, insuranceDetailApi } from "@/lib/api-service"
+import { masterHistoryApi, insuranceDetailApi, orderApi } from "@/lib/api-service"
+import { FileUploadField } from "@/components/file-upload-field"
+import { FileLink, isFileUrl } from "@/components/file-link"
+import { extractErrorMessage } from "@/lib/error-message"
 import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
 import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
 import { useDraftHistoryRows, computeMergedDraftMasterData } from "@/lib/draft-history-store"
@@ -39,7 +42,7 @@ const isDateLabel = (l: string) => /(valid|upto|w\.e\.f|effective date|expiry)/i
 // This form has no natural sub-sections (every field describes the one
 // policy), so it's treated as one flat section - same pattern used for
 // SKU Selling Price/Pricing, Ledger Group, Stock Group, and Units Master.
-const DEDICATED_COLUMNS = ["Insurance Company Name", "Short Name", "Policy Number", "Valid From", "Valid Upto", "Type of Policy", "Sum Insured", "Owner of Policy", "Status", "Linked Customers"]
+const DEDICATED_COLUMNS = ["Insurance Company Name", "Short Name", "Policy Number", "Valid From", "Valid Upto", "Type of Policy", "Sum Insured", "Owner of Policy", "Status", "Policy Upload", "Linked Customers"]
 
 const FIELD_LABEL_TO_KEY: Record<string, string> = {
   "Insurance Company Name": "insurance_company_name",
@@ -51,6 +54,7 @@ const FIELD_LABEL_TO_KEY: Record<string, string> = {
   "Sum Insured": "sum_insured",
   "Owner of Policy": "owner_type",
   "Status": "status",
+  "Policy Upload": "policy_upload",
   "Linked Customers": "customer_ids",
 }
 
@@ -110,10 +114,29 @@ export function InsuranceDetailEffectiveDatesModalView({
     sum_insured: insuranceDetailForm.sum_insured ?? "",
     owner_type: insuranceDetailForm.owner_type || "Company",
     status: insuranceDetailForm.status || "Active",
+    policy_upload: insuranceDetailForm.policy_upload || "",
     customer_ids: Array.isArray(insuranceDetailForm.customer_ids) ? [...insuranceDetailForm.customer_ids] : [],
   })
 
   const [newVersionForm, setNewVersionForm] = useState<Record<string, any>>(getInitialFormState())
+  const [uploadingPolicy, setUploadingPolicy] = useState(false)
+
+  const handlePolicyUpload = async (file: File) => {
+    try {
+      setUploadingPolicy(true)
+      const res = await orderApi.uploadFile(file)
+      if (res?.success && res.data?.url) {
+        setNewVersionForm((prev) => ({ ...prev, policy_upload: res.data.url }))
+        toast({ title: "Success", description: "Policy file uploaded successfully" })
+      } else {
+        throw new Error(extractErrorMessage(res, "Upload failed"))
+      }
+    } catch (err: any) {
+      toast({ title: "Error", description: extractErrorMessage(err, "Failed to upload policy file"), variant: "destructive" })
+    } finally {
+      setUploadingPolicy(false)
+    }
+  }
 
   useEffect(() => {
     setNewVersionForm(getInitialFormState())
@@ -287,6 +310,7 @@ export function InsuranceDetailEffectiveDatesModalView({
               sum_insured: newVersionForm.sum_insured,
               owner_type: newVersionForm.owner_type,
               status: newVersionForm.status,
+              policy_upload: newVersionForm.policy_upload || "",
               customer_ids: newVersionForm.owner_type === "Customer" ? newVersionForm.customer_ids : [],
             }
           : undefined
@@ -595,6 +619,20 @@ export function InsuranceDetailEffectiveDatesModalView({
               </Select>
             </div>
 
+            <div className="space-y-1.5">
+              <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Policy Upload</Label>
+              <FileUploadField
+                accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif,.pdf"
+                value={newVersionForm.policy_upload}
+                uploading={uploadingPolicy}
+                helperText="Max file size: 20 MB"
+                className="space-y-1.5"
+                triggerClassName="h-9"
+                onFilesSelected={(files) => { if (files[0]) handlePolicyUpload(files[0]) }}
+                onRemove={() => setNewVersionForm((prev) => ({ ...prev, policy_upload: "" }))}
+              />
+            </div>
+
             {newVersionForm.owner_type === "Customer" && (
               <div className="sm:col-span-2 lg:col-span-3 space-y-1.5">
                 <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Linked Customers</Label>
@@ -690,11 +728,16 @@ export function InsuranceDetailEffectiveDatesModalView({
                       </div>
                     </td>
 
-                    {visibleColumns.map((label) => (
-                      <td key={label} className={`py-2.5 px-2 border-r border-slate-200 text-slate-700 font-medium break-words ${isDateLabel(label) ? "text-right" : ""}`}>
-                        {dispVal((fmtHistoryAmount(label, getSnapshotValue(version, label)) ?? getSnapshotValue(version, label)))}
-                      </td>
-                    ))}
+                    {visibleColumns.map((label) => {
+                      const val = getSnapshotValue(version, label)
+                      return (
+                        <td key={label} className={`py-2.5 px-2 border-r border-slate-200 text-slate-700 font-medium break-words ${isDateLabel(label) ? "text-right" : ""}`}>
+                          {isFileUrl(val)
+                            ? <FileLink url={val} />
+                            : dispVal((fmtHistoryAmount(label, val) ?? val))}
+                        </td>
+                      )
+                    })}
 
                     <td className="py-2.5 px-3 text-left border-r border-slate-200 whitespace-nowrap text-[11px] text-slate-600">
                       <div className="flex items-center justify-start gap-1 font-medium">
