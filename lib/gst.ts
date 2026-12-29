@@ -56,6 +56,58 @@ export const sumTaxable = (rows: { rate: number; qty: number; product: any }[]):
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 
+/**
+ * Compute per-line taxable amount from a GST-inclusive selling rate:
+ * rate w/o GST = round2((rate * nosPerMainUom) / (1 + gstPercent / 100)),
+ * line taxable = round2(rateWoGst * qty).
+ */
+export function calcInclusiveLineTaxable(
+  rate: number,
+  nosPerMainUom: number,
+  qty: number,
+  gstPercent: number,
+): number {
+  if (!Number.isFinite(rate) || !Number.isFinite(nosPerMainUom) || !Number.isFinite(qty) || rate <= 0 || nosPerMainUom <= 0 || qty <= 0) {
+    return 0
+  }
+  const pct = Number.isFinite(gstPercent) && gstPercent > 0 ? gstPercent : 0
+  const rateWoGst = round2((rate * nosPerMainUom) / (1 + pct / 100))
+  return round2(rateWoGst * qty)
+}
+
+/**
+ * Indicative Order Punch / Modify Order GST breakdown.
+ * Additional ledger charges increase taxable value without carrying GST of their own.
+ */
+export function calcOrderGstBreakdown(
+  itemsTaxable: number,
+  ledgerChargesTotal: number,
+  gstPercent: number,
+  gstSupplyType: "INTRA" | "INTER" | null,
+) {
+  const pct = Number.isFinite(gstPercent) && gstPercent > 0 ? gstPercent : 0
+  const halfRate = pct / 2
+  const taxableWithCharges = round2(itemsTaxable + ledgerChargesTotal)
+  const orderCgst = round2(itemsTaxable * (halfRate / 100))
+  const orderSgst = round2(itemsTaxable * (halfRate / 100))
+  const orderIgst = round2(itemsTaxable * (pct / 100))
+  const totalGstAmount = gstSupplyType === null ? 0 : gstSupplyType === "INTRA" ? round2(orderCgst + orderSgst) : orderIgst
+  const orderRawTotal = round2(taxableWithCharges + totalGstAmount)
+  const orderRoundedTotal = Math.round(orderRawTotal)
+  const orderRoundOff = round2(orderRoundedTotal - orderRawTotal)
+  return {
+    halfRate,
+    taxableWithCharges,
+    orderCgst,
+    orderSgst,
+    orderIgst,
+    totalGstAmount,
+    orderRawTotal,
+    orderRoundedTotal,
+    orderRoundOff,
+  }
+}
+
 export interface GstRateGroup {
   pct: number
   taxable: number

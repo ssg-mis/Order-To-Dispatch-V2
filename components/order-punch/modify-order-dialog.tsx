@@ -31,6 +31,7 @@ import { useToast } from "@/hooks/use-toast"
 import { orderApi, customerApi, depotApi, brokerApi, skuApi } from "@/lib/api-service"
 import { fetchCustomerDropdownOptions, fetchDepotDropdownOptions } from "@/components/order-punch/customer-dropdown"
 import { useStatesMap } from "@/hooks/use-states-map"
+import { calcInclusiveLineTaxable, calcOrderGstBreakdown } from "@/lib/gst"
 import { useCustomerAddresses, formatCustomerAddress, type CustomerAddressOption } from "@/hooks/use-customer-addresses"
 import { cn } from "@/lib/utils"
 import { fmtNum, fmtAmount } from "@/lib/table-format"
@@ -95,7 +96,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
   const statesById = useStatesMap()
   const { addresses: addressOptions, hasMultiple: hasMultipleAddresses } = useCustomerAddresses(customerRecord?.id ?? null, statesById)
 
-  // GST breakdown (indicative, same maths as Add Order): taxable = rate x nos-per-main-uom x qty.
+  // GST breakdown (indicative, same maths as Add Order): rate is GST-inclusive.
   const [gstRatePercent, setGstRatePercent] = useState("5")
   const skuOf = (skuId?: number) => skuList.find((s: any) => s.id === skuId)
   const billingState = resolveStateName(depotRecord, statesById)
@@ -107,22 +108,21 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
   // Nothing to detect yet (no customer / depot picked) is not a master-data problem.
   const gstWaitingFor = !(customerRecord) ? "customer" : !(depotRecord) ? "depot" : null
   const numericGstRate = parseFloat(gstRatePercent) || 0
-  const halfRate = numericGstRate / 2
   const totalQty = itemRows.reduce((n, r) => n + (parseFloat(r.qty) || 0), 0)
   const totalWeight = itemRows.reduce((n, r) => n + (parseFloat(skuOf(r.skuId)?.sku_weight) || 0) * (parseFloat(r.qty) || 0), 0)
   const totalTaxable = itemRows.reduce(
-    (n, r) => n + (parseFloat(r.rate) || 0) * (parseFloat(skuOf(r.skuId)?.nos_per_main_uom) || 0) * (parseFloat(r.qty) || 0),
+    (n, r) => n + calcInclusiveLineTaxable(parseFloat(r.rate) || 0, parseFloat(skuOf(r.skuId)?.nos_per_main_uom) || 0, parseFloat(r.qty) || 0, numericGstRate),
     0
   )
-  const taxableWithCharges = totalTaxable + chargesTotal(chargeRows)
-  // Ledger charges add to the taxable value but carry no GST of their own - same rule as Approval of Order.
-  const orderCgst = totalTaxable * (halfRate / 100)
-  const orderSgst = totalTaxable * (halfRate / 100)
-  const orderIgst = totalTaxable * (numericGstRate / 100)
-  const totalGstAmount = gstSupplyType === null ? 0 : gstSupplyType === "INTRA" ? orderCgst + orderSgst : orderIgst
-  const orderRawTotal = taxableWithCharges + totalGstAmount
-  const orderRoundedTotal = Math.round(orderRawTotal)
-  const orderRoundOff = orderRoundedTotal - orderRawTotal
+  const {
+    halfRate,
+    taxableWithCharges,
+    orderCgst,
+    orderSgst,
+    orderIgst,
+    orderRoundedTotal,
+    orderRoundOff,
+  } = calcOrderGstBreakdown(totalTaxable, chargesTotal(chargeRows), numericGstRate, gstSupplyType)
 
 
   // Initialize every field from the order whenever the dialog opens.
