@@ -20,6 +20,14 @@ export interface MappedToConfig {
   depot: MappedToBucket
 }
 
+/** Which records a user may pick in dropdowns. `all: true` = no limit. */
+export interface DropdownAccessBucket {
+  all: boolean
+  ids: number[]
+}
+
+export type DropdownAccessConfig = Record<"customer" | "broker" | "salesperson" | "depot", DropdownAccessBucket>
+
 export interface DepartmentAccessConfig {
   all: boolean
   ids: number[]

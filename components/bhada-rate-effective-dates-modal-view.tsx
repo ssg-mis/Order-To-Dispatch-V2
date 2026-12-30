@@ -115,7 +115,6 @@ export function BhadaRateEffectiveDatesModalView({
   const { toast } = useToast()
   const { cities, posts } = useAddressMasters()
 
-  const { lockState, isLocked } = useHistoryLockStatus("bhada_rates", bhadaRateId)
 
   const getTodayStr = () => {
     const d = new Date()
@@ -123,6 +122,7 @@ export function BhadaRateEffectiveDatesModalView({
   }
 
   const [activeSection, setActiveSection] = useState<BhadaRateSectionType>(initialSection)
+  const { lockState, isLocked } = useHistoryLockStatus("bhada_rates", bhadaRateId, activeSection)
   const [isAdding, setIsAdding] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [editingVersion, setEditingVersion] = useState<{ ids: number[]; wefDate: string } | null>(null)

@@ -205,6 +205,7 @@ export interface SkuDetail {
   alternate_uom: string
   nos_per_main_uom: number | string
   units: string
+  additional_uoms?: RawMaterialAdditionalUom[]
   oil_filling_per_unit: number | string
   filling_units: string
   converted_kg: number | string

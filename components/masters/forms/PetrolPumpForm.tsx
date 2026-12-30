@@ -7,13 +7,13 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-field"
 import { Button } from "@/components/ui/button"
 import { Fuel, Receipt, Building2, ShieldCheck, FileText, MapPin, Plus } from "lucide-react"
 import { STATUS_OPTIONS, blankCustomerAddress, blankCustomerBankAccount, IFSC_REGEX, type CustomerAddress, type CustomerBankAccount } from "../types"
 import { BankDetailsSection } from "./BankDetailsSection"
 import { AddressLocationFields } from "@/components/masters/forms/AddressLocationFields"
-import { DEFAULT_MASTER_RECORDS } from "@/lib/dropdown-masters"
 import { PetrolPumpSectionalHistoryTable } from "@/components/petrol-pump-sectional-history-table"
 
 export interface PetrolPumpFormProps {
@@ -339,9 +339,11 @@ export function PetrolPumpForm({
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-800">GST Registration Status</Label>
-            <Combobox
-              options={activeGstRegStatuses.map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="is_gst_registered"
+              valueKey="name"
               value={petrolPumpForm.gst_registered ?? ""}
+              legacyValue={petrolPumpForm.gst_registered ?? ""}
               onValueChange={val => handlePetrolPumpFieldChangeAttempt('GST Registration Status', 'gst', () => setPetrolPumpForm((prev: any) => ({
                 ...prev,
                 gst_registered: val,
@@ -356,9 +358,11 @@ export function PetrolPumpForm({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold text-slate-800">GST Registration Type</Label>
-              <Combobox
-                options={activeGstRegTypes.map((r: any) => ({ value: r.name, label: r.name }))}
+              <ReferenceLookupSelect
+                type="gst_registration_type"
+                valueKey="name"
                 value={petrolPumpForm.gst_registration_type ?? ""}
+                legacyValue={petrolPumpForm.gst_registration_type ?? ""}
                 onValueChange={val => handlePetrolPumpFieldChangeAttempt('GST Registration Type', 'gst', () => setPetrolPumpForm((prev: any) => ({ ...prev, gst_registration_type: val })))}
                 placeholder="Select type"
                 searchPlaceholder="Search..."
@@ -401,9 +405,11 @@ export function PetrolPumpForm({
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-800">MSME Enterprise Type</Label>
-            <Combobox
-              options={activeMsmeRegTypes.map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="msme_registration_type"
+              valueKey="name"
               value={petrolPumpForm.msme_registration_type ?? ""}
+              legacyValue={petrolPumpForm.msme_registration_type ?? ""}
               onValueChange={val => handlePetrolPumpFieldChangeAttempt('MSME Enterprise Type', 'msme', () => setPetrolPumpForm((prev: any) => ({ ...prev, msme_registration_type: val })))}
               placeholder="Select type"
               searchPlaceholder="Search..."
@@ -411,9 +417,11 @@ export function PetrolPumpForm({
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-800">MSME Activity Type</Label>
-            <Combobox
-              options={(activeMsmeActivityTypes && activeMsmeActivityTypes.length > 0 ? activeMsmeActivityTypes : DEFAULT_MASTER_RECORDS.msme_activity_type).map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="msme_activity_type"
+              valueKey="name"
               value={petrolPumpForm.msme_activity_type ?? ""}
+              legacyValue={petrolPumpForm.msme_activity_type ?? ""}
               onValueChange={val => handlePetrolPumpFieldChangeAttempt('MSME Activity Type', 'msme', () => setPetrolPumpForm((prev: any) => ({ ...prev, msme_activity_type: val })))}
               placeholder="Select activity type"
               searchPlaceholder="Search..."
@@ -455,9 +463,11 @@ export function PetrolPumpForm({
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-800">FSSAI Licence Type</Label>
-            <Combobox
-              options={activeFssaiLicenceTypes.map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="fssai_licence_type"
+              valueKey="name"
               value={petrolPumpForm.fssai_licence_type ?? ""}
+              legacyValue={petrolPumpForm.fssai_licence_type ?? ""}
               onValueChange={val => handlePetrolPumpFieldChangeAttempt('FSSAI Licence Type', 'fssai', () => setPetrolPumpForm((prev: any) => ({ ...prev, fssai_licence_type: val })))}
               placeholder="Select licence type"
               searchPlaceholder="Search..."

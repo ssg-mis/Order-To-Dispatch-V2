@@ -22,7 +22,8 @@ import { Input } from "@/components/ui/input"
 import { FileUploadField } from "@/components/file-upload-field"
 import { Upload, CheckCircle, Settings2, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, CheckSquare, Eye, FileText, ExternalLink, ArrowUpDown, ArrowUp, ArrowDown, Printer, Download } from "lucide-react"
 import { generateGatePassPdf } from "@/lib/gate-pass-pdf-lazy"
-import { isIncomingGatePassCategory } from "@/lib/dispatch-slip-pdf"
+import { isIncomingGatePassCategory, pickLatestAuditTrail } from "@/lib/dispatch-slip-pdf"
+import { dedupeAddressText } from "@/lib/address"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { WORKFLOW_STAGE_COLUMNS as ALL_COLUMNS } from "@/lib/workflow-columns"
 import { ColumnToggleContent } from "@/components/ui/column-toggle-content"
@@ -425,10 +426,10 @@ export default function GateOutPage() {
       const doNumber = rawDoNumber.replace(/(?<=\d)[A-Z].*$/, "")
       // Extract only date part (YYYY-MM-DD) robustly from LRC actual_1, matched by so_no
       const actualDateVal = order.lrc_actual_1 || order.actual_1
-      const actual1Str = actualDateVal ? (() => { 
-        const d = new Date(actualDateVal); 
-        if (isNaN(d.getTime())) return String(actualDateVal).split(/[T ]/)[0].trim(); 
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; 
+      const actual1Str = actualDateVal ? (() => {
+        const d = new Date(actualDateVal);
+        if (isNaN(d.getTime())) return String(actualDateVal).split(/[T ]/)[0].trim();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
       })() : "no-date"
       const vehicleNo = (order.truck_no || "—").trim().toUpperCase().replace(/\s+/g, "")
 
@@ -707,6 +708,7 @@ export default function GateOutPage() {
         : orderThrough === "Salesperson"
           ? (firstProd.salesperson_name || "—")
           : "Direct";
+      const { punchBy, punchAt, preApproveBy, preApproveAt, approveBy, approveAt } = pickLatestAuditTrail(partyProducts);
       return {
         party,
         incoming: isIncomingGatePassCategory(firstProd.order_category ?? firstProd.orderCategory),
@@ -714,16 +716,16 @@ export default function GateOutPage() {
         date: new Date().toLocaleDateString('en-GB'),
         referenceLabel,
         referenceValue,
-        place: firstProd.customer_address || firstProd.customerAddress || "—",
+        place: dedupeAddressText(firstProd.customer_address || firstProd.customerAddress) || "—",
         partyMo: firstProd.customer_contact_person_whatsapp_no || firstProd.whatsapp || "—",
         status: "Original",
         processId: firstProd.processid || "—",
-        punchBy: firstProd.order_punch_user || "—",
-        punchAt: firstProd.order_punch_at || null,
-        preApproveBy: firstProd.pre_approval_user || "—",
-        preApproveAt: firstProd.pre_approval_at || null,
-        approveBy: firstProd.order_approval_user || "—",
-        approveAt: firstProd.order_approval_at || null,
+        punchBy,
+        punchAt,
+        preApproveBy,
+        preApproveAt,
+        approveBy,
+        approveAt,
         vehicleNo: firstProd.vehicle_no || firstProd.truck_no || firstProd.truckNo || firstProd.registration_no || "",
         driverName: firstProd.driver_name || firstProd.driverName || "",
         tareWt: firstProd.tareWeight || firstProd.tare_weight || "",
@@ -952,226 +954,226 @@ export default function GateOutPage() {
             />
           </StageListHeader>
           <CardContent className="p-0">
-          {/* Desktop Table View */}
-          <div className="hidden overflow-x-auto md:block">
-            <Table>
-              <StageTableHeaderRows
-                columns={orderedCols}
-                table={table}
-                decimals={numDecimals}
-                onReorder={handleColumnReorder}
-                dragDisabled={!isAdmin && !isFeatureEnabled('can_reorder_columns')}
-              />
-              <TableBody>
-                {isPendingLoading && pendingOrders.length === 0 ? (
-                  [...Array(5)].map((_, i) => (
-                    <TableRow key={i} className="opacity-40 border-b border-slate-50">
-                      {orderedVisible.map(id => (
-                        <TableCell key={id} className={cn("px-4 py-4", colOf(id)?.type === "number" || colOf(id)?.type === "date" ? "text-right" : "text-left")}>
-                          <div className={cn("h-3 bg-slate-200 animate-pulse rounded-full", (colOf(id)?.type === "number" || colOf(id)?.type === "date") && "ml-auto",id === "status" ? "h-5 w-16" : id === "products" ? "w-12" : id === "customerName" ? "w-32" : id === "orderNo" || id === "invoiceNo" || id === "vehicleNo" ? "w-24" : "w-20")} />
-                        </TableCell>
-                      ))}
+            {/* Desktop Table View */}
+            <div className="hidden overflow-x-auto md:block">
+              <Table>
+                <StageTableHeaderRows
+                  columns={orderedCols}
+                  table={table}
+                  decimals={numDecimals}
+                  onReorder={handleColumnReorder}
+                  dragDisabled={!isAdmin && !isFeatureEnabled('can_reorder_columns')}
+                />
+                <TableBody>
+                  {isPendingLoading && pendingOrders.length === 0 ? (
+                    [...Array(5)].map((_, i) => (
+                      <TableRow key={i} className="opacity-40 border-b border-slate-50">
+                        {orderedVisible.map(id => (
+                          <TableCell key={id} className={cn("px-4 py-4", colOf(id)?.type === "number" || colOf(id)?.type === "date" ? "text-right" : "text-left")}>
+                            <div className={cn("h-3 bg-slate-200 animate-pulse rounded-full", (colOf(id)?.type === "number" || colOf(id)?.type === "date") && "ml-auto", id === "status" ? "h-5 w-16" : id === "products" ? "w-12" : id === "customerName" ? "w-32" : id === "orderNo" || id === "invoiceNo" || id === "vehicleNo" ? "w-24" : "w-20")} />
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                    ))
+                  ) : table.rows.length > 0 ? (
+                    table.rows.map((group) => (
+                      <TableRow
+                        key={group._rowKey}
+                        className="cursor-pointer transition-colors hover:bg-slate-50/60"
+                        onClick={() => handleRowClick(group)}
+                        title="Click to complete gate out"
+                      >
+                        {orderedVisible.map(id => {
+                          if (id === "partySoDate") return <TableCell key={id} className={bodyCellClass(colOf(id), "text-slate-600 whitespace-nowrap")}>{group.partySoDate}</TableCell>
+                          if (id === "customerName") return (
+                            <TableCell key={id} className="px-4 text-left text-xs text-slate-600">
+                              <div className="flex flex-col gap-1">
+                                {(group.customerNames && group.customerNames.length > 0 ? group.customerNames : [group.customerName]).map((name: string, idx: number) => (
+                                  <span key={`${name}-${idx}`} className="font-medium text-slate-700">{name}</span>
+                                ))}
+                              </div>
+                            </TableCell>
+                          )
+                          if (id === "orderNo") return (
+                            <TableCell key={id} className="px-4 text-left text-xs">
+                              <div className="flex flex-col gap-1.5">
+                                {String(group.doNumber || "—").split(", ").map((doNo: string) => (
+                                  <span key={doNo} className="text-blue-700 font-bold whitespace-nowrap">{doNo}</span>
+                                ))}
+                              </div>
+                            </TableCell>
+                          )
+                          if (id === "actual1Date") return <TableCell key={id} className={bodyCellClass(colOf(id), "text-slate-600 whitespace-nowrap")}>{group.actual1Date}</TableCell>
+                          if (id === "processid") return <TableCell key={id} className="px-4 text-left text-xs text-slate-600">{group.processId}</TableCell>
+                          if (id === "invoiceNo") return (
+                            <TableCell key={id} className="px-4 text-left text-xs text-slate-600">
+                              {group.invoiceList?.length ? group.invoiceList.map((inv: any, i: number) => (
+                                <span key={inv.no}>
+                                  {i > 0 && ", "}
+                                  {inv.copy ? (
+                                    <a href={inv.copy} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-blue-600 hover:underline font-bold">{inv.no}</a>
+                                  ) : inv.no}
+                                </span>
+                              )) : group.invoiceNo}
+                            </TableCell>
+                          )
+                          if (id === "vehicleNo") return <TableCell key={id} className="px-4 text-left text-xs text-slate-600 whitespace-nowrap">{group.vehicleNo}</TableCell>
+                          if (id === "orderPunchRemarks") return <TableCell key={id} className="px-4 text-left text-xs text-slate-600">{group.orderPunchRemarks}</TableCell>
+                          if (id === "status") return (
+                            <TableCell key={id} className="px-4 text-left">
+                              <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-100 border-blue-200 text-[10px] font-black whitespace-nowrap">Ready</Badge>
+                            </TableCell>
+                          )
+                          if (id === "products") return (
+                            <TableCell key={id} className={bodyCellClass(colOf(id))}>{fmtNum(group._productCount, 0)}</TableCell>
+                          )
+                          if (NUMERIC_DYN_COLS.has(id)) {
+                            const val = getDynamicColumnValue(group, id)
+                            const d = numDecimals[id] ?? 4
+                            const formatted = isAmountCol(id, colOf(id)?.label) ? fmtAmount(val, d) : fmtNum(val, d)
+                            return <TableCell key={id} className={bodyCellClass(colOf(id), "text-slate-600")}>{formatted}</TableCell>
+                          }
+                          if (DATE_DYN_COLS.has(id)) return <TableCell key={id} className={bodyCellClass(colOf(id), "text-slate-600 whitespace-nowrap")}>{fmtDate(getDynamicColumnValue(group, id) === "—" ? null : getDynamicColumnValue(group, id))}</TableCell>
+                          return <TableCell key={id} className="px-4 text-left text-xs text-slate-600">{String(getDynamicColumnValue(group, id))}</TableCell>
+                        })}
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={orderedVisible.length} className="text-center py-12 text-muted-foreground">
+                        {displayRows.length > 0 ? (
+                          <div className="flex flex-col items-center gap-1">
+                            <p className="font-medium text-slate-500">No matching records found for the filters</p>
+                            <button onClick={resetAllFilters} className="text-xs text-blue-600 hover:underline font-semibold">Clear Filters</button>
+                          </div>
+                        ) : "No orders pending for gate out"}
+                      </TableCell>
                     </TableRow>
-                  ))
-                ) : table.rows.length > 0 ? (
-                  table.rows.map((group) => (
-                    <TableRow
-                      key={group._rowKey}
-                      className="cursor-pointer transition-colors hover:bg-slate-50/60"
-                      onClick={() => handleRowClick(group)}
-                      title="Click to complete gate out"
-                    >
-                      {orderedVisible.map(id => {
-                        if (id === "partySoDate") return <TableCell key={id} className={bodyCellClass(colOf(id), "text-slate-600 whitespace-nowrap")}>{group.partySoDate}</TableCell>
-                        if (id === "customerName") return (
-                          <TableCell key={id} className="px-4 text-left text-xs text-slate-600">
-                            <div className="flex flex-col gap-1">
-                              {(group.customerNames && group.customerNames.length > 0 ? group.customerNames : [group.customerName]).map((name: string, idx: number) => (
-                                <span key={`${name}-${idx}`} className="font-medium text-slate-700">{name}</span>
-                              ))}
-                            </div>
-                          </TableCell>
-                        )
-                        if (id === "orderNo") return (
-                          <TableCell key={id} className="px-4 text-left text-xs">
-                            <div className="flex flex-col gap-1.5">
-                              {String(group.doNumber || "—").split(", ").map((doNo: string) => (
-                                <span key={doNo} className="text-blue-700 font-bold whitespace-nowrap">{doNo}</span>
-                              ))}
-                            </div>
-                          </TableCell>
-                        )
-                        if (id === "actual1Date") return <TableCell key={id} className={bodyCellClass(colOf(id), "text-slate-600 whitespace-nowrap")}>{group.actual1Date}</TableCell>
-                        if (id === "processid") return <TableCell key={id} className="px-4 text-left text-xs text-slate-600">{group.processId}</TableCell>
-                        if (id === "invoiceNo") return (
-                          <TableCell key={id} className="px-4 text-left text-xs text-slate-600">
-                            {group.invoiceList?.length ? group.invoiceList.map((inv: any, i: number) => (
-                              <span key={inv.no}>
-                                {i > 0 && ", "}
-                                {inv.copy ? (
-                                  <a href={inv.copy} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-blue-600 hover:underline font-bold">{inv.no}</a>
-                                ) : inv.no}
-                              </span>
-                            )) : group.invoiceNo}
-                          </TableCell>
-                        )
-                        if (id === "vehicleNo") return <TableCell key={id} className="px-4 text-left text-xs text-slate-600 whitespace-nowrap">{group.vehicleNo}</TableCell>
-                        if (id === "orderPunchRemarks") return <TableCell key={id} className="px-4 text-left text-xs text-slate-600">{group.orderPunchRemarks}</TableCell>
-                        if (id === "status") return (
-                          <TableCell key={id} className="px-4 text-left">
-                            <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-100 border-blue-200 text-[10px] font-black whitespace-nowrap">Ready</Badge>
-                          </TableCell>
-                        )
-                        if (id === "products") return (
-                          <TableCell key={id} className={bodyCellClass(colOf(id))}>{fmtNum(group._productCount, 0)}</TableCell>
-                        )
-                        if (NUMERIC_DYN_COLS.has(id)) {
-                          const val = getDynamicColumnValue(group, id)
-                          const d = numDecimals[id] ?? 4
-                          const formatted = isAmountCol(id, colOf(id)?.label) ? fmtAmount(val, d) : fmtNum(val, d)
-                          return <TableCell key={id} className={bodyCellClass(colOf(id), "text-slate-600")}>{formatted}</TableCell>
-                        }
-                        if (DATE_DYN_COLS.has(id)) return <TableCell key={id} className={bodyCellClass(colOf(id), "text-slate-600 whitespace-nowrap")}>{fmtDate(getDynamicColumnValue(group, id) === "—" ? null : getDynamicColumnValue(group, id))}</TableCell>
-                        return <TableCell key={id} className="px-4 text-left text-xs text-slate-600">{String(getDynamicColumnValue(group, id))}</TableCell>
-                      })}
-                    </TableRow>
-                  ))
-                ) : (
-                  <TableRow>
-                    <TableCell colSpan={orderedVisible.length} className="text-center py-12 text-muted-foreground">
-                      {displayRows.length > 0 ? (
-                        <div className="flex flex-col items-center gap-1">
-                          <p className="font-medium text-slate-500">No matching records found for the filters</p>
-                          <button onClick={resetAllFilters} className="text-xs text-blue-600 hover:underline font-semibold">Clear Filters</button>
-                        </div>
-                      ) : "No orders pending for gate out"}
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
 
-          {/* Mobile Card View */}
-          <div className="md:hidden max-h-[600px] overflow-y-auto p-3">
-            {isPendingLoading && pendingOrders.length === 0 ? (
-              <div className="grid grid-cols-1 gap-4">
-                {[...Array(4)].map((_, i) => (
-                  <Card key={i} className="p-4 space-y-4 border-slate-100 shadow-sm animate-pulse">
-                    <div className="flex justify-between">
-                      <div className="h-4 w-32 bg-slate-200 rounded" />
-                      <div className="h-5 w-20 bg-slate-200 rounded-full" />
-                    </div>
-                    <div className="h-5 w-3/4 bg-slate-100 rounded" />
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="h-12 bg-slate-100 rounded-lg" />
-                      <div className="h-12 bg-slate-100 rounded-lg" />
-                    </div>
-                  </Card>
-                ))}
-              </div>
-            ) : table.rows.length > 0 ? (
-              <div className="grid grid-cols-1 gap-4">
-                {table.rows.map((group) => (
-                  <Card
-                    key={group._rowKey}
-                    onClick={() => handleRowClick(group)}
-                    className="p-4 border transition-all shadow-sm bg-white cursor-pointer border-slate-200 hover:border-blue-400 hover:shadow-md active:bg-slate-50"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 space-y-1">
-                        {visibleColumns.includes("partySoDate") && <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{group.partySoDate}</p>}
-                        {visibleColumns.includes("customerName") && (
-                          <div className="flex flex-col gap-0.5">
-                            {(group.customerNames && group.customerNames.length > 0 ? group.customerNames : [group.customerName]).map((name: string, idx: number) => (
-                              <h3 key={`${name}-${idx}`} className="text-sm font-bold text-slate-900 leading-tight break-words">{name}</h3>
-                            ))}
+            {/* Mobile Card View */}
+            <div className="md:hidden max-h-[600px] overflow-y-auto p-3">
+              {isPendingLoading && pendingOrders.length === 0 ? (
+                <div className="grid grid-cols-1 gap-4">
+                  {[...Array(4)].map((_, i) => (
+                    <Card key={i} className="p-4 space-y-4 border-slate-100 shadow-sm animate-pulse">
+                      <div className="flex justify-between">
+                        <div className="h-4 w-32 bg-slate-200 rounded" />
+                        <div className="h-5 w-20 bg-slate-200 rounded-full" />
+                      </div>
+                      <div className="h-5 w-3/4 bg-slate-100 rounded" />
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="h-12 bg-slate-100 rounded-lg" />
+                        <div className="h-12 bg-slate-100 rounded-lg" />
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+              ) : table.rows.length > 0 ? (
+                <div className="grid grid-cols-1 gap-4">
+                  {table.rows.map((group) => (
+                    <Card
+                      key={group._rowKey}
+                      onClick={() => handleRowClick(group)}
+                      className="p-4 border transition-all shadow-sm bg-white cursor-pointer border-slate-200 hover:border-blue-400 hover:shadow-md active:bg-slate-50"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          {visibleColumns.includes("partySoDate") && <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{group.partySoDate}</p>}
+                          {visibleColumns.includes("customerName") && (
+                            <div className="flex flex-col gap-0.5">
+                              {(group.customerNames && group.customerNames.length > 0 ? group.customerNames : [group.customerName]).map((name: string, idx: number) => (
+                                <h3 key={`${name}-${idx}`} className="text-sm font-bold text-slate-900 leading-tight break-words">{name}</h3>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-100 border-blue-200 text-[10px] font-black whitespace-nowrap shrink-0">Ready</Badge>
+                      </div>
+
+                      {visibleColumns.includes("orderNo") && (
+                        <div className="mt-4 flex flex-col gap-1">
+                          {String(group.doNumber || "—").split(", ").map((doNo: string) => (
+                            <p key={doNo} className="font-mono text-sm font-black text-blue-700 break-all">{doNo}</p>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="mt-4 grid grid-cols-2 gap-3 border-y border-slate-100 py-3">
+                        {visibleColumns.includes("actual1Date") && (
+                          <div>
+                            <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Dispatched Date</p>
+                            <p className="text-xs font-bold text-slate-700">{group.actual1Date}</p>
+                          </div>
+                        )}
+                        {visibleColumns.includes("processid") && (
+                          <div>
+                            <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Manual Sauda No.</p>
+                            <p className="text-xs font-bold text-slate-700 break-words">{group.processId}</p>
+                          </div>
+                        )}
+                        {visibleColumns.includes("invoiceNo") && (
+                          <div>
+                            <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Invoice No.</p>
+                            {group._allProducts?.[0]?.invoice_copy ? (
+                              <a href={group._allProducts[0].invoice_copy} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-xs font-black text-blue-600 hover:underline break-words">
+                                {group.invoiceNo}
+                              </a>
+                            ) : (
+                              <p className="text-xs font-bold text-slate-700 break-words">{group.invoiceNo}</p>
+                            )}
+                          </div>
+                        )}
+                        {visibleColumns.includes("vehicleNo") && (
+                          <div>
+                            <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Vehicle No.</p>
+                            <p className="text-xs font-bold text-slate-700">{group.vehicleNo}</p>
                           </div>
                         )}
                       </div>
-                      <Badge className="bg-blue-100 text-blue-700 hover:bg-blue-100 border-blue-200 text-[10px] font-black whitespace-nowrap shrink-0">Ready</Badge>
-                    </div>
 
-                    {visibleColumns.includes("orderNo") && (
-                      <div className="mt-4 flex flex-col gap-1">
-                        {String(group.doNumber || "—").split(", ").map((doNo: string) => (
-                          <p key={doNo} className="font-mono text-sm font-black text-blue-700 break-all">{doNo}</p>
-                        ))}
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                        <Badge variant="secondary" className="font-black">{group._productCount} items</Badge>
+                        <span className="text-xs font-semibold text-blue-600">Click to complete gate out →</span>
                       </div>
-                    )}
 
-                    <div className="mt-4 grid grid-cols-2 gap-3 border-y border-slate-100 py-3">
-                      {visibleColumns.includes("actual1Date") && (
-                        <div>
-                          <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Dispatched Date</p>
-                          <p className="text-xs font-bold text-slate-700">{group.actual1Date}</p>
+                      {visibleColumns.includes("orderPunchRemarks") && group.orderPunchRemarks && group.orderPunchRemarks !== "—" && (
+                        <div className="mt-3 rounded-lg bg-slate-50 p-3">
+                          <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Order Punch Remarks</p>
+                          <p className="mt-1 text-[11px] font-medium italic text-slate-600 leading-relaxed break-words">"{group.orderPunchRemarks}"</p>
                         </div>
                       )}
-                      {visibleColumns.includes("processid") && (
-                        <div>
-                          <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Manual Sauda No.</p>
-                          <p className="text-xs font-bold text-slate-700 break-words">{group.processId}</p>
+                      {dynamicColumns.length > 0 && (
+                        <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+                          {dynamicColumns.map((colId) => {
+                            const col = ALL_COLUMNS.find((c) => c.id === colId)
+                            if (!col) return null
+                            return (
+                              <div key={colId} className="rounded-md bg-slate-50 p-2">
+                                <p className="text-[10px] font-black uppercase text-slate-400">{col.label}</p>
+                                <p className="mt-1 font-bold break-words">{String(getDynamicColumnValue(group, colId))}</p>
+                              </div>
+                            )
+                          })}
                         </div>
                       )}
-                      {visibleColumns.includes("invoiceNo") && (
-                        <div>
-                          <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Invoice No.</p>
-                          {group._allProducts?.[0]?.invoice_copy ? (
-                            <a href={group._allProducts[0].invoice_copy} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-xs font-black text-blue-600 hover:underline break-words">
-                              {group.invoiceNo}
-                            </a>
-                          ) : (
-                            <p className="text-xs font-bold text-slate-700 break-words">{group.invoiceNo}</p>
-                          )}
-                        </div>
-                      )}
-                      {visibleColumns.includes("vehicleNo") && (
-                        <div>
-                          <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Vehicle No.</p>
-                          <p className="text-xs font-bold text-slate-700">{group.vehicleNo}</p>
-                        </div>
-                      )}
+                    </Card>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center py-12 text-muted-foreground">
+                  {displayRows.length > 0 ? (
+                    <div className="flex flex-col items-center gap-1">
+                      <p className="font-medium text-slate-500">No matching records found for the filters</p>
+                      <button onClick={resetAllFilters} className="text-xs text-blue-600 hover:underline font-semibold">Clear Filters</button>
                     </div>
-
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                      <Badge variant="secondary" className="font-black">{group._productCount} items</Badge>
-                      <span className="text-xs font-semibold text-blue-600">Click to complete gate out →</span>
-                    </div>
-
-                    {visibleColumns.includes("orderPunchRemarks") && group.orderPunchRemarks && group.orderPunchRemarks !== "—" && (
-                      <div className="mt-3 rounded-lg bg-slate-50 p-3">
-                        <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Order Punch Remarks</p>
-                        <p className="mt-1 text-[11px] font-medium italic text-slate-600 leading-relaxed break-words">"{group.orderPunchRemarks}"</p>
-                      </div>
-                    )}
-                    {dynamicColumns.length > 0 && (
-                      <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
-                        {dynamicColumns.map((colId) => {
-                          const col = ALL_COLUMNS.find((c) => c.id === colId)
-                          if (!col) return null
-                          return (
-                            <div key={colId} className="rounded-md bg-slate-50 p-2">
-                              <p className="text-[10px] font-black uppercase text-slate-400">{col.label}</p>
-                              <p className="mt-1 font-bold break-words">{String(getDynamicColumnValue(group, colId))}</p>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </Card>
-                ))}
-              </div>
-            ) : (
-              <div className="text-center py-12 text-muted-foreground">
-                {displayRows.length > 0 ? (
-                  <div className="flex flex-col items-center gap-1">
-                    <p className="font-medium text-slate-500">No matching records found for the filters</p>
-                    <button onClick={resetAllFilters} className="text-xs text-blue-600 hover:underline font-semibold">Clear Filters</button>
-                  </div>
-                ) : "No orders pending for gate out"}
-              </div>
-            )}
-          </div>
+                  ) : "No orders pending for gate out"}
+                </div>
+              )}
+            </div>
           </CardContent>
         </Card>
 
@@ -1227,168 +1229,168 @@ export default function GateOutPage() {
                         </div>
                       </div>
                       {commonOpen && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Truck No</p>
-                                        <p className="text-sm font-black text-blue-800">{firstProd.truckNo || "—"}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Bilty No</p>
-                                        <p className="text-xs font-black text-blue-600">{firstProd.biltyNo || firstProd.bilty_no || "—"}</p>
-                                      </div>
-                                      <div className="sm:col-span-2 md:col-span-4 h-px bg-slate-200 my-1" />
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Truck No</p>
+                            <p className="text-sm font-black text-blue-800">{firstProd.truckNo || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Bilty No</p>
+                            <p className="text-xs font-black text-blue-600">{firstProd.biltyNo || firstProd.bilty_no || "—"}</p>
+                          </div>
+                          <div className="sm:col-span-2 md:col-span-4 h-px bg-slate-200 my-1" />
 
-                                      {/* Vehicle Info */}
-                                      <div className="sm:col-span-2 md:col-span-4 flex items-center gap-2 mb-[-8px]">
-                                        <div className="h-3 w-1 bg-blue-600 rounded-full" />
-                                        <p className="text-[10px] font-black uppercase tracking-[0.15em] text-blue-900/60">Vehicle Specifications</p>
-                                      </div>
+                          {/* Vehicle Info */}
+                          <div className="sm:col-span-2 md:col-span-4 flex items-center gap-2 mb-[-8px]">
+                            <div className="h-3 w-1 bg-blue-600 rounded-full" />
+                            <p className="text-[10px] font-black uppercase tracking-[0.15em] text-blue-900/60">Vehicle Specifications</p>
+                          </div>
 
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Vehicle Type</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.vehicle_type || "—"}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">RTO</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.rto || "—"}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Passing Weight</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.passing_weight ? fmtWeight(firstProd.passing_weight, wd) : "—"}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Road Tax</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.road_tax || "—"}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">GVW</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.gvw || "—"}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">ULW</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.ulw || "—"}</p>
-                                      </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Vehicle Type</p>
+                            <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.vehicle_type || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">RTO</p>
+                            <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.rto || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Passing Weight</p>
+                            <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.passing_weight ? fmtWeight(firstProd.passing_weight, wd) : "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Road Tax</p>
+                            <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.road_tax || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">GVW</p>
+                            <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.gvw || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">ULW</p>
+                            <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.ulw || "—"}</p>
+                          </div>
 
-                                      {/* Driver Info */}
-                                      <div className="sm:col-span-2 md:col-span-4 flex items-center gap-2 mb-[-8px] mt-2">
-                                        <div className="h-3 w-1 bg-amber-600 rounded-full" />
-                                        <p className="text-[10px] font-black uppercase tracking-[0.15em] text-amber-900/60">Driver Information</p>
-                                      </div>
+                          {/* Driver Info */}
+                          <div className="sm:col-span-2 md:col-span-4 flex items-center gap-2 mb-[-8px] mt-2">
+                            <div className="h-3 w-1 bg-amber-600 rounded-full" />
+                            <p className="text-[10px] font-black uppercase tracking-[0.15em] text-amber-900/60">Driver Information</p>
+                          </div>
 
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Driver Name</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.driver_name || "—"}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Contact No</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.driver_contact_no || "—"}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">License No</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.driving_license_no || "—"}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Valid Upto</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.dl_valid_upto ? new Date(firstProd.dl_valid_upto).toLocaleDateString("en-GB") : "—"}</p>
-                                      </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Driver Name</p>
+                            <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.driver_name || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Contact No</p>
+                            <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.driver_contact_no || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">License No</p>
+                            <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.driving_license_no || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Valid Upto</p>
+                            <p className="text-xs font-bold text-slate-900 leading-none">{firstProd.dl_valid_upto ? new Date(firstProd.dl_valid_upto).toLocaleDateString("en-GB") : "—"}</p>
+                          </div>
 
-                                      <div className="sm:col-span-2 md:col-span-4 h-px bg-slate-200 my-1" />
+                          <div className="sm:col-span-2 md:col-span-4 h-px bg-slate-200 my-1" />
 
-                                      {/* Security Audit Info */}
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Fitness</p>
-                                        {String(firstProd.fitness).startsWith('http') ? (
-                                          <a href={firstProd.fitness} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
-                                            {firstProd.fitness_end_date ? new Date(firstProd.fitness_end_date).toLocaleDateString("en-GB") : "View Document"}
-                                          </a>
-                                        ) : <span className="text-[10px] text-slate-400">—</span>}
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Insurance</p>
-                                        {String(firstProd.insurance).startsWith('http') ? (
-                                          <a href={firstProd.insurance} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
-                                            {firstProd.insurance_end_date ? new Date(firstProd.insurance_end_date).toLocaleDateString("en-GB") : "View Document"}
-                                          </a>
-                                        ) : <span className="text-[10px] text-slate-400">—</span>}
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Pollution</p>
-                                        {String(firstProd.polution).startsWith('http') ? (
-                                          <a href={firstProd.polution} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
-                                            {firstProd.pollution_end_date ? new Date(firstProd.pollution_end_date).toLocaleDateString("en-GB") : "View Document"}
-                                          </a>
-                                        ) : <span className="text-[10px] text-slate-400">—</span>}
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Audit Status</p>
-                                        <Badge variant="outline" className={cn("text-[9px] font-black", firstProd.check_status === 'OK' ? "text-green-600 border-green-200 bg-green-50" : "text-amber-600 border-amber-200 bg-amber-50")}>
-                                          {firstProd.check_status || "—"}
-                                        </Badge>
-                                      </div>
+                          {/* Security Audit Info */}
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Fitness</p>
+                            {String(firstProd.fitness).startsWith('http') ? (
+                              <a href={firstProd.fitness} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
+                                {firstProd.fitness_end_date ? new Date(firstProd.fitness_end_date).toLocaleDateString("en-GB") : "View Document"}
+                              </a>
+                            ) : <span className="text-[10px] text-slate-400">—</span>}
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Insurance</p>
+                            {String(firstProd.insurance).startsWith('http') ? (
+                              <a href={firstProd.insurance} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
+                                {firstProd.insurance_end_date ? new Date(firstProd.insurance_end_date).toLocaleDateString("en-GB") : "View Document"}
+                              </a>
+                            ) : <span className="text-[10px] text-slate-400">—</span>}
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Pollution</p>
+                            {String(firstProd.polution).startsWith('http') ? (
+                              <a href={firstProd.polution} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
+                                {firstProd.pollution_end_date ? new Date(firstProd.pollution_end_date).toLocaleDateString("en-GB") : "View Document"}
+                              </a>
+                            ) : <span className="text-[10px] text-slate-400">—</span>}
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Audit Status</p>
+                            <Badge variant="outline" className={cn("text-[9px] font-black", firstProd.check_status === 'OK' ? "text-green-600 border-green-200 bg-green-50" : "text-amber-600 border-amber-200 bg-amber-50")}>
+                              {firstProd.check_status || "—"}
+                            </Badge>
+                          </div>
 
-                                      <div className="sm:col-span-2 md:col-span-4 h-px bg-slate-200 my-1" />
+                          <div className="sm:col-span-2 md:col-span-4 h-px bg-slate-200 my-1" />
 
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Tax Copy</p>
-                                        {String(firstProd.tax_copy).startsWith('http') ? (
-                                          <a href={firstProd.tax_copy} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
-                                            {firstProd.tax_end_date ? new Date(firstProd.tax_end_date).toLocaleDateString("en-GB") : "View Document"}
-                                          </a>
-                                        ) : <span className="text-[10px] text-slate-400">—</span>}
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Permit 1</p>
-                                        {String(firstProd.permit1).startsWith('http') ? (
-                                          <a href={firstProd.permit1} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
-                                            {firstProd.permit1_end_date ? new Date(firstProd.permit1_end_date).toLocaleDateString("en-GB") : "View Document"}
-                                          </a>
-                                        ) : <span className="text-[10px] text-slate-400">—</span>}
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Permit 2 (Out State)</p>
-                                        {String(firstProd.permit2_out_state).startsWith('http') ? (
-                                          <a href={firstProd.permit2_out_state} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
-                                            {firstProd.permit2_end_date ? new Date(firstProd.permit2_end_date).toLocaleDateString("en-GB") : "View Document"}
-                                          </a>
-                                        ) : <span className="text-[10px] text-slate-400">—</span>}
-                                      </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Tax Copy</p>
+                            {String(firstProd.tax_copy).startsWith('http') ? (
+                              <a href={firstProd.tax_copy} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
+                                {firstProd.tax_end_date ? new Date(firstProd.tax_end_date).toLocaleDateString("en-GB") : "View Document"}
+                              </a>
+                            ) : <span className="text-[10px] text-slate-400">—</span>}
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Permit 1</p>
+                            {String(firstProd.permit1).startsWith('http') ? (
+                              <a href={firstProd.permit1} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
+                                {firstProd.permit1_end_date ? new Date(firstProd.permit1_end_date).toLocaleDateString("en-GB") : "View Document"}
+                              </a>
+                            ) : <span className="text-[10px] text-slate-400">—</span>}
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Permit 2 (Out State)</p>
+                            {String(firstProd.permit2_out_state).startsWith('http') ? (
+                              <a href={firstProd.permit2_out_state} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-blue-600 hover:text-blue-800 underline">
+                                {firstProd.permit2_end_date ? new Date(firstProd.permit2_end_date).toLocaleDateString("en-GB") : "View Document"}
+                              </a>
+                            ) : <span className="text-[10px] text-slate-400">—</span>}
+                          </div>
 
-                                      <div className="sm:col-span-2 md:col-span-4 h-px bg-slate-200 my-1" />
+                          <div className="sm:col-span-2 md:col-span-4 h-px bg-slate-200 my-1" />
 
-                                      {/* Weightment Info */}
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">RST No</p>
-                                        {firstProd.weightment_slip_copy ? (
-                                          <a href={firstProd.weightment_slip_copy} target="_blank" rel="noopener noreferrer" className="text-sm font-black text-blue-600 hover:text-blue-800 underline">
-                                            #{firstProd.rstNo || "—"}
-                                          </a>
-                                        ) : (
-                                          <p className="text-sm font-black text-slate-900">#{firstProd.rstNo || "—"}</p>
-                                        )}
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Gross / Tare / Net</p>
-                                        <p className="text-xs font-black text-slate-900 leading-tight">
-                                          {fmtWeight(firstProd.grossWeight || 0, wd)} / {fmtWeight(firstProd.tareWeight || 0, wd)} / <span className="text-blue-600 font-black">{fmtWeight(Number(firstProd.grossWeight || 0) - Number(firstProd.tareWeight || 0), wd)}</span>
-                                        </p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Weight Diff</p>
-                                        <p className="text-xs font-black text-amber-600">{fmtWeight(firstProd.weightDiff || 0, wd)}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Extra Weight</p>
-                                        <p className="text-xs font-black text-purple-600">{fmtWeight(firstProd.extraWeight || 0, wd)}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Weight Diff Reason</p>
-                                        <p className="text-[10px] font-bold text-red-500 italic">{firstProd.reasonForDiff || firstProd.reason_of_difference_in_weight_if_any_speacefic || "—"}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Transporter Name</p>
-                                        <p className="text-xs font-bold text-slate-700 break-words" title={firstProd.transporterName}>{firstProd.transporterName || "—"}</p>
-                                      </div>
-                      </div>
+                          {/* Weightment Info */}
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">RST No</p>
+                            {firstProd.weightment_slip_copy ? (
+                              <a href={firstProd.weightment_slip_copy} target="_blank" rel="noopener noreferrer" className="text-sm font-black text-blue-600 hover:text-blue-800 underline">
+                                #{firstProd.rstNo || "—"}
+                              </a>
+                            ) : (
+                              <p className="text-sm font-black text-slate-900">#{firstProd.rstNo || "—"}</p>
+                            )}
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Gross / Tare / Net</p>
+                            <p className="text-xs font-black text-slate-900 leading-tight">
+                              {fmtWeight(firstProd.grossWeight || 0, wd)} / {fmtWeight(firstProd.tareWeight || 0, wd)} / <span className="text-blue-600 font-black">{fmtWeight(Number(firstProd.grossWeight || 0) - Number(firstProd.tareWeight || 0), wd)}</span>
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Weight Diff</p>
+                            <p className="text-xs font-black text-amber-600">{fmtWeight(firstProd.weightDiff || 0, wd)}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Extra Weight</p>
+                            <p className="text-xs font-black text-purple-600">{fmtWeight(firstProd.extraWeight || 0, wd)}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Weight Diff Reason</p>
+                            <p className="text-[10px] font-bold text-red-500 italic">{firstProd.reasonForDiff || firstProd.reason_of_difference_in_weight_if_any_speacefic || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Transporter Name</p>
+                            <p className="text-xs font-bold text-slate-700 break-words" title={firstProd.transporterName}>{firstProd.transporterName || "—"}</p>
+                          </div>
+                        </div>
                       )}
                     </div>
                   )
@@ -1406,149 +1408,228 @@ export default function GateOutPage() {
 
                   return (
                     <div key={group._rowKey} className="border-2 border-slate-100 rounded-xl sm:rounded-3xl overflow-hidden bg-white shadow-sm min-w-0">
-                        <div className="bg-blue-600 px-3 sm:px-5 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between cursor-pointer" onClick={toggleExpand}>
-                          <div className="min-w-0 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
-                            <Badge className="max-w-full bg-white text-blue-800 hover:bg-white px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-black tracking-tight rounded-full shadow-sm uppercase whitespace-normal break-words">
-                              DETAILS FOR {group.invoiceNo && group.invoiceNo !== "—" ? `INVOICE ${group.invoiceNo} — ` : ""}{group.customerName}
-                            </Badge>
-                            <div className="flex flex-col">
-                              <span className="text-[10px] text-blue-100 font-black uppercase tracking-widest leading-none mb-1">GROUP {groupIdx + 1} | {group.doNumber}</span>
-                              <span className="text-xs text-blue-100 font-bold leading-none">
-                                {allProducts.filter((p: any) => selectedProducts.includes(p._rowKey)).length} Items Checked
-                              </span>
-                            </div>
-                          </div>
-                          <div className="flex w-full items-center justify-between gap-3 sm:w-auto sm:justify-start">
-                            <div className="text-[10px] sm:text-[11px] text-blue-50 font-bold uppercase tracking-widest sm:mr-2 leading-none cursor-pointer">
-                              {isExpanded ? 'HIDE DETAILS ▲' : 'CLICK TO SHOW DETAILS ▼'}
-                            </div>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 text-white hover:bg-white/20 rounded-full">
-                              {isExpanded ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
-                            </Button>
+                      <div className="bg-blue-600 px-3 sm:px-5 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between cursor-pointer" onClick={toggleExpand}>
+                        <div className="min-w-0 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+                          <Badge className="max-w-full bg-white text-blue-800 hover:bg-white px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-black tracking-tight rounded-full shadow-sm uppercase whitespace-normal break-words">
+                            DETAILS FOR {group.invoiceNo && group.invoiceNo !== "—" ? `INVOICE ${group.invoiceNo} — ` : ""}{group.customerName}
+                          </Badge>
+                          <div className="flex flex-col">
+                            <span className="text-[10px] text-blue-100 font-black uppercase tracking-widest leading-none mb-1">GROUP {groupIdx + 1} | {group.doNumber}</span>
+                            <span className="text-xs text-blue-100 font-bold leading-none">
+                              {allProducts.filter((p: any) => selectedProducts.includes(p._rowKey)).length} Items Checked
+                            </span>
                           </div>
                         </div>
+                        <div className="flex w-full items-center justify-between gap-3 sm:w-auto sm:justify-start">
+                          <div className="text-[10px] sm:text-[11px] text-blue-50 font-bold uppercase tracking-widest sm:mr-2 leading-none cursor-pointer">
+                            {isExpanded ? 'HIDE DETAILS ▲' : 'CLICK TO SHOW DETAILS ▼'}
+                          </div>
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-white hover:bg-white/20 rounded-full">
+                            {isExpanded ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
+                          </Button>
+                        </div>
+                      </div>
 
-                          {/* Consolidated Collapsible Details Bar */}
-                          {isExpanded && (
-                            <div className="px-3 sm:px-5 pb-5 pt-4 space-y-6 bg-slate-50 border-t border-slate-100 animate-in slide-in-from-top-2 duration-300">
-                              {uniqueOrderDetails.map((orderDetails: any, idx) => {
-                                const firstProd = orderDetails._products[0] || {};
-                                return (
-                                  <div key={idx} className="bg-white border border-slate-100 rounded-2xl p-4 sm:p-6 relative shadow-sm">
-                                    <div className="absolute -top-3 left-6">
-                                      <Badge className="bg-slate-200 text-slate-700 hover:bg-slate-200 text-[10px] font-black uppercase px-3 py-1">
-                                        ORDER: {firstProd.specificOrderNo}
-                                      </Badge>
-                                    </div>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
-                                      {/* Order Info */}
-                                      {/* Order Info */}
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Delivery Purpose</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{orderDetails.deliveryPurpose}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Start Date / End Date</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">
-                                          {orderDetails.startDate ? new Date(orderDetails.startDate).toLocaleDateString("en-GB") : "—"} / {orderDetails.endDate ? new Date(orderDetails.endDate).toLocaleDateString("en-GB") : "—"}
-                                        </p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">DO Date</p>
-                                        <p className="text-xs font-bold text-slate-700">
-                                          {orderDetails.partySoDate || "—"}
-                                        </p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Transport Type</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{orderDetails.transportType}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Credit Status</p>
-                                        <Badge className={cn("text-[10px] font-black px-2 py-0.5", orderDetails.partyCredit === 'Good' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700')}>
-                                          {orderDetails.partyCredit}
-                                        </Badge>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Customer Address</p>
-                                        <p className="text-[10px] font-medium text-slate-600 leading-tight break-words" title={orderDetails.customerAddress}>{orderDetails.customerAddress}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Contact Person</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">{orderDetails.contactPerson} ({orderDetails.whatsapp})</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Broker / Advance</p>
-                                        <p className="text-xs font-bold text-slate-900 leading-none">
-                                          {(orderDetails.isOrderThrough === "Direct" || (orderDetails.isOrderThrough === "—" && !orderDetails.isBroker)) ? "No" : orderDetails.brokerName} / ₹{fmtAmount(orderDetails.advanceAmount)}
-                                        </p>
-                                      </div>
-                                      <div className="sm:col-span-2">
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Order Punch Remarks</p>
-                                        <p className="text-[10px] font-medium text-slate-600 leading-tight italic">"{orderDetails.orderPunchRemarks || "No special instructions provided."}"</p>
-                                      </div>
-                                      <div className="sm:col-span-2">
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">PO Copy (SO Upload)</p>
-                                        {group.uploadSo ? (
-                                          <a 
-                                            href={group.uploadSo} 
-                                            target="_blank" 
-                                            rel="noopener noreferrer"
-                                            className="flex items-center gap-1.5 px-3 py-1 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition-all border border-blue-200 w-fit group shadow-sm mt-0.5"
-                                          >
-                                            <FileText className="h-3 w-3 group-hover:scale-110 transition-transform" />
-                                            <span className="text-[10px] font-black uppercase tracking-tight">VIEW PO COPY</span>
-                                            <ExternalLink className="h-2.5 w-2.5 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                          </a>
-                                        ) : (
-                                          <p className="text-[10px] font-black text-slate-400 leading-none">NOT UPLOADED</p>
-                                        )}
-                                      </div>
-
-                                      <div className="sm:col-span-2 md:col-span-4 h-px bg-slate-200 my-1" />
-
-                                      {/* Dispatch Info */}
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Invoice No</p>
-                                        <p className="text-xs font-black text-green-600">{firstProd.invoiceNo || "—"}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Invoice Date</p>
-                                        <p className="text-xs font-bold text-slate-700">
-                                          {firstProd.invoiceDate ? new Date(firstProd.invoiceDate).toLocaleDateString("en-GB") : "—"}
-                                        </p>
-                                      </div>
-                                    </div>
+                      {/* Consolidated Collapsible Details Bar */}
+                      {isExpanded && (
+                        <div className="px-3 sm:px-5 pb-5 pt-4 space-y-6 bg-slate-50 border-t border-slate-100 animate-in slide-in-from-top-2 duration-300">
+                          {uniqueOrderDetails.map((orderDetails: any, idx) => {
+                            const firstProd = orderDetails._products[0] || {};
+                            return (
+                              <div key={idx} className="bg-white border border-slate-100 rounded-2xl p-4 sm:p-6 relative shadow-sm">
+                                <div className="absolute -top-3 left-6">
+                                  <Badge className="bg-slate-200 text-slate-700 hover:bg-slate-200 text-[10px] font-black uppercase px-3 py-1">
+                                    ORDER: {firstProd.specificOrderNo}
+                                  </Badge>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
+                                  {/* Order Info */}
+                                  {/* Order Info */}
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Delivery Purpose</p>
+                                    <p className="text-xs font-bold text-slate-900 leading-none">{orderDetails.deliveryPurpose}</p>
                                   </div>
-                                );
-                              })}
-                            </div>
-                          )}
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Start Date / End Date</p>
+                                    <p className="text-xs font-bold text-slate-900 leading-none">
+                                      {orderDetails.startDate ? new Date(orderDetails.startDate).toLocaleDateString("en-GB") : "—"} / {orderDetails.endDate ? new Date(orderDetails.endDate).toLocaleDateString("en-GB") : "—"}
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">DO Date</p>
+                                    <p className="text-xs font-bold text-slate-700">
+                                      {orderDetails.partySoDate || "—"}
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Transport Type</p>
+                                    <p className="text-xs font-bold text-slate-900 leading-none">{orderDetails.transportType}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Credit Status</p>
+                                    <Badge className={cn("text-[10px] font-black px-2 py-0.5", orderDetails.partyCredit === 'Good' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700')}>
+                                      {orderDetails.partyCredit}
+                                    </Badge>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Customer Address</p>
+                                    <p className="text-[10px] font-medium text-slate-600 leading-tight break-words" title={orderDetails.customerAddress}>{orderDetails.customerAddress}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Contact Person</p>
+                                    <p className="text-xs font-bold text-slate-900 leading-none">{orderDetails.contactPerson} ({orderDetails.whatsapp})</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Broker / Advance</p>
+                                    <p className="text-xs font-bold text-slate-900 leading-none">
+                                      {(orderDetails.isOrderThrough === "Direct" || (orderDetails.isOrderThrough === "—" && !orderDetails.isBroker)) ? "No" : orderDetails.brokerName} / ₹{fmtAmount(orderDetails.advanceAmount)}
+                                    </p>
+                                  </div>
+                                  <div className="sm:col-span-2">
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Order Punch Remarks</p>
+                                    <p className="text-[10px] font-medium text-slate-600 leading-tight italic">"{orderDetails.orderPunchRemarks || "No special instructions provided."}"</p>
+                                  </div>
+                                  <div className="sm:col-span-2">
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">PO Copy (SO Upload)</p>
+                                    {group.uploadSo ? (
+                                      <a
+                                        href={group.uploadSo}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="flex items-center gap-1.5 px-3 py-1 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition-all border border-blue-200 w-fit group shadow-sm mt-0.5"
+                                      >
+                                        <FileText className="h-3 w-3 group-hover:scale-110 transition-transform" />
+                                        <span className="text-[10px] font-black uppercase tracking-tight">VIEW PO COPY</span>
+                                        <ExternalLink className="h-2.5 w-2.5 opacity-0 group-hover:opacity-100 transition-opacity" />
+                                      </a>
+                                    ) : (
+                                      <p className="text-[10px] font-black text-slate-400 leading-none">NOT UPLOADED</p>
+                                    )}
+                                  </div>
 
-                          {/* Product List (Responsive) + this party's invoice summary - collapsible with the header */}
-                          {isExpanded && (
-                          <>
+                                  <div className="sm:col-span-2 md:col-span-4 h-px bg-slate-200 my-1" />
+
+                                  {/* Dispatch Info */}
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Invoice No</p>
+                                    <p className="text-xs font-black text-green-600">{firstProd.invoiceNo || "—"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[9px] text-slate-400 font-black uppercase tracking-wider mb-1 leading-none">Invoice Date</p>
+                                    <p className="text-xs font-bold text-slate-700">
+                                      {firstProd.invoiceDate ? new Date(firstProd.invoiceDate).toLocaleDateString("en-GB") : "—"}
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Product List (Responsive) + this party's invoice summary - collapsible with the header */}
+                      {isExpanded && (
+                        <>
                           <div className="px-3 sm:px-5 pb-5 pt-4 border-t border-slate-100">
-                          <div className="border border-slate-200 rounded-xl sm:rounded-2xl overflow-x-auto shadow-sm bg-white">
-                            <div className="hidden md:block overflow-x-auto">
-                            <Table>
-                              <TableHeader className="bg-slate-50">
-                                {/* Totals row (above the headings) */}
-                                <TableRow className="bg-slate-100/90 border-b-2 border-slate-300 font-bold text-xs text-slate-800 hover:bg-slate-100/90">
-                                  <TableCell className="px-2" />
-                                  <TableCell className="px-4 text-left font-black text-slate-900 uppercase tracking-wider text-[11px]">Total ({allProducts.length})</TableCell>
-                                  <TableCell className="px-4 text-right font-mono tabular-nums font-black text-slate-900">
-                                    {fmtNum(allProducts.reduce((sum: number, p: any) => sum + (parseFloat(skuWeightMap.get(p.productName?.trim().toLowerCase()) || "") || 0) * (parseFloat(p.actualQty) || 0), 0), wd)}
-                                  </TableCell>
-                                  <TableCell />
-                                  <TableCell />
-                                  <TableCell />
-                                  <TableCell className="px-4 text-right font-mono tabular-nums font-black text-slate-900">
-                                    {(() => { const total = sumTaxable(allProducts.map((p: any) => ({ rate: p.rate || 0, qty: parseFloat(p.actualQty) || 0, product: p }))); return total === null ? "—" : fmtAmount(total, 2); })()}
-                                  </TableCell>
-                                </TableRow>
-                                <TableRow>
-                                  <TableHead className="w-12 text-center align-top py-2.5 px-2">
+                            <div className="border border-slate-200 rounded-xl sm:rounded-2xl overflow-x-auto shadow-sm bg-white">
+                              <div className="hidden md:block overflow-x-auto">
+                                <Table>
+                                  <TableHeader className="bg-slate-50">
+                                    {/* Totals row (above the headings) */}
+                                    <TableRow className="bg-slate-100/90 border-b-2 border-slate-300 font-bold text-xs text-slate-800 hover:bg-slate-100/90">
+                                      <TableCell className="px-2" />
+                                      <TableCell className="px-4 text-left font-black text-slate-900 uppercase tracking-wider text-[11px]">Total ({allProducts.length})</TableCell>
+                                      <TableCell className="px-4 text-right font-mono tabular-nums font-black text-slate-900">
+                                        {fmtNum(allProducts.reduce((sum: number, p: any) => sum + (parseFloat(skuWeightMap.get(p.productName?.trim().toLowerCase()) || "") || 0) * (parseFloat(p.actualQty) || 0), 0), wd)}
+                                      </TableCell>
+                                      <TableCell />
+                                      <TableCell />
+                                      <TableCell />
+                                      <TableCell className="px-4 text-right font-mono tabular-nums font-black text-slate-900">
+                                        {(() => { const total = sumTaxable(allProducts.map((p: any) => ({ rate: p.rate || 0, qty: parseFloat(p.actualQty) || 0, product: p }))); return total === null ? "—" : fmtAmount(total, 2); })()}
+                                      </TableCell>
+                                    </TableRow>
+                                    <TableRow>
+                                      <TableHead className="w-12 text-center align-top py-2.5 px-2">
+                                        <Checkbox
+                                          checked={allSelected}
+                                          onCheckedChange={(checked) => {
+                                            if (checked) {
+                                              setSelectedProducts(prev => Array.from(new Set([...prev, ...allProducts.map((p: any) => p._rowKey)])))
+                                            } else {
+                                              setSelectedProducts(prev => prev.filter(k => !allProducts.some((p: any) => p._rowKey === k)))
+                                            }
+                                          }}
+                                        />
+                                      </TableHead>
+                                      <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-left">Product Info</TableHead>
+                                      <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-right min-w-[110px]">Weight (KGS)</TableHead>
+                                      <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-right min-w-[110px]">Actual Qty Dispatch</TableHead>
+                                      <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-right min-w-[110px]">Rate Inc. Taxes (₹)</TableHead>
+                                      <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-right min-w-[110px]"><RateWithoutGstHeading /></TableHead>
+                                      <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-right min-w-[110px]">Taxable Amount (₹)</TableHead>
+                                    </TableRow>
+                                  </TableHeader>
+                                  <TableBody>
+                                    {allProducts.map((product: any) => (
+                                      <TableRow key={product._rowKey} className={cn(selectedProducts.includes(product._rowKey) ? "bg-blue-50/20" : "", "h-14")}>
+                                        <TableCell className="text-center px-2 py-2">
+                                          <Checkbox
+                                            checked={selectedProducts.includes(product._rowKey)}
+                                            onCheckedChange={() => {
+                                              if (selectedProducts.includes(product._rowKey)) {
+                                                setSelectedProducts(prev => prev.filter(k => k !== product._rowKey))
+                                              } else {
+                                                setSelectedProducts(prev => [...prev, product._rowKey])
+                                              }
+                                            }}
+                                          />
+                                        </TableCell>
+                                        <TableCell className="px-4 py-2 text-left">
+                                          <div className="flex flex-col">
+                                            <span className="text-xs font-black text-slate-800 uppercase tracking-tight">{product.productName}</span>
+                                            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{product.specificOrderNo}</span>
+                                            <span className="text-[8px] font-black text-blue-500 uppercase tracking-widest mt-1 leading-none">{product.party_name || product.partyName}</span>
+                                          </div>
+                                        </TableCell>
+                                        <TableCell className="px-4 py-2 text-right text-xs font-mono tabular-nums text-slate-700 min-w-[110px] whitespace-nowrap">
+                                          {(() => {
+                                            const skuWtStr = skuWeightMap.get(product.productName?.trim().toLowerCase());
+                                            const skuWt = parseFloat(skuWtStr || "") || 0;
+                                            const qty = parseFloat(product.actualQty) || 0;
+                                            const totalWt = skuWt * qty;
+                                            if (!totalWt) return "—";
+                                            return fmtWeight(totalWt, wd);
+                                          })()}
+                                        </TableCell>
+                                        <TableCell className="px-4 py-2 text-right text-xs font-mono tabular-nums font-bold text-blue-700 min-w-[110px] whitespace-nowrap">
+                                          {fmtNum(parseFloat(product.actualQty) || 0, 0)}
+                                        </TableCell>
+                                        <TableCell className="px-4 py-2 text-right text-xs font-mono tabular-nums text-slate-700 min-w-[110px] whitespace-nowrap">
+                                          <RateInclusiveTaxPopover
+                                            product={product}
+                                            cdAmount={product.cd_amount || product.cdAmount}
+                                            displayRate={product.rate}
+                                            align="end"
+                                          />
+                                        </TableCell>
+                                        <TableCell className="px-4 py-2 text-right text-xs font-mono tabular-nums text-slate-700 min-w-[110px] whitespace-nowrap">
+                                          {rateWithoutGstText(product.rate || 0, product, (n) => fmtAmount(n, 2))}
+                                        </TableCell>
+                                        <TableCell className="px-4 py-2 text-right text-xs font-mono tabular-nums text-slate-700 min-w-[110px] whitespace-nowrap">
+                                          {(() => { const t = taxableOf(product.rate || 0, parseFloat(product.actualQty) || 0, product); return t ? fmtAmount(t) : "—"; })()}
+                                        </TableCell>
+                                      </TableRow>
+                                    ))}
+                                  </TableBody>
+                                </Table>
+                              </div>
+
+                              <div className="md:hidden divide-y divide-slate-100">
+                                <div className="flex items-center justify-between gap-3 bg-slate-50 p-3">
+                                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Products</span>
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">Select All</span>
                                     <Checkbox
                                       checked={allSelected}
                                       onCheckedChange={(checked) => {
@@ -1559,19 +1640,16 @@ export default function GateOutPage() {
                                         }
                                       }}
                                     />
-                                  </TableHead>
-                                  <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-left">Product Info</TableHead>
-                                  <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-right min-w-[110px]">Weight (KGS)</TableHead>
-                                  <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-right min-w-[110px]">Actual Qty Dispatch</TableHead>
-                                  <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-right min-w-[110px]">Rate Inc. Taxes (₹)</TableHead>
-                                  <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-right min-w-[110px]"><RateWithoutGstHeading /></TableHead>
-                                  <TableHead className="whitespace-nowrap align-top py-2.5 px-4 text-right min-w-[110px]">Taxable Amount (₹)</TableHead>
-                                </TableRow>
-                              </TableHeader>
-                              <TableBody>
+                                  </div>
+                                </div>
                                 {allProducts.map((product: any) => (
-                                  <TableRow key={product._rowKey} className={cn(selectedProducts.includes(product._rowKey) ? "bg-blue-50/20" : "", "h-14")}>
-                                    <TableCell className="text-center px-2 py-2">
+                                  <div key={product._rowKey} className={cn("p-4 space-y-3", selectedProducts.includes(product._rowKey) ? "bg-blue-50/30" : "bg-white")}>
+                                    <div className="flex items-start justify-between gap-3">
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-black text-slate-800 uppercase leading-tight break-words">{product.productName}</p>
+                                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">#{product.specificOrderNo}</p>
+                                        <p className="text-[10px] font-black text-blue-500 uppercase tracking-widest break-words">{product.party_name || product.partyName}</p>
+                                      </div>
                                       <Checkbox
                                         checked={selectedProducts.includes(product._rowKey)}
                                         onCheckedChange={() => {
@@ -1581,125 +1659,49 @@ export default function GateOutPage() {
                                             setSelectedProducts(prev => [...prev, product._rowKey])
                                           }
                                         }}
+                                        className="h-5 w-5"
                                       />
-                                    </TableCell>
-                                    <TableCell className="px-4 py-2 text-left">
-                                      <div className="flex flex-col">
-                                        <span className="text-xs font-black text-slate-800 uppercase tracking-tight">{product.productName}</span>
-                                        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{product.specificOrderNo}</span>
-                                        <span className="text-[8px] font-black text-blue-500 uppercase tracking-widest mt-1 leading-none">{product.party_name || product.partyName}</span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                      <div className="rounded-md bg-slate-50 p-2">
+                                        <p className="text-[10px] font-black uppercase text-slate-400">Weight(KGS)</p>
+                                        <p className="mt-1 font-mono font-bold text-slate-700">{(() => {
+                                          const skuWtStr = skuWeightMap.get(product.productName?.trim().toLowerCase());
+                                          const skuWt = parseFloat(skuWtStr || "") || 0;
+                                          const qty = parseFloat(product.actualQty) || 0;
+                                          const totalWt = skuWt * qty;
+                                          if (!totalWt) return "—";
+                                          return fmtWeight(totalWt, wd);
+                                        })()}</p>
                                       </div>
-                                    </TableCell>
-                                    <TableCell className="px-4 py-2 text-right text-xs font-mono tabular-nums text-slate-700 min-w-[110px] whitespace-nowrap">
-                                      {(() => {
-                                        const skuWtStr = skuWeightMap.get(product.productName?.trim().toLowerCase());
-                                        const skuWt = parseFloat(skuWtStr || "") || 0;
-                                        const qty = parseFloat(product.actualQty) || 0;
-                                        const totalWt = skuWt * qty;
-                                        if (!totalWt) return "—";
-                                        return fmtWeight(totalWt, wd);
-                                      })()}
-                                    </TableCell>
-                                    <TableCell className="px-4 py-2 text-right text-xs font-mono tabular-nums font-bold text-blue-700 min-w-[110px] whitespace-nowrap">
-                                      {fmtNum(parseFloat(product.actualQty) || 0, 0)}
-                                    </TableCell>
-                                    <TableCell className="px-4 py-2 text-right text-xs font-mono tabular-nums text-slate-700 min-w-[110px] whitespace-nowrap">
-                                      <RateInclusiveTaxPopover
-                                        product={product}
-                                        cdAmount={product.cd_amount || product.cdAmount}
-                                        displayRate={product.rate}
-                                        align="end"
-                                      />
-                                    </TableCell>
-                                    <TableCell className="px-4 py-2 text-right text-xs font-mono tabular-nums text-slate-700 min-w-[110px] whitespace-nowrap">
-                                      {rateWithoutGstText(product.rate || 0, product, (n) => fmtAmount(n, 2))}
-                                    </TableCell>
-                                    <TableCell className="px-4 py-2 text-right text-xs font-mono tabular-nums text-slate-700 min-w-[110px] whitespace-nowrap">
-                                      {(() => { const t = taxableOf(product.rate || 0, parseFloat(product.actualQty) || 0, product); return t ? fmtAmount(t) : "—"; })()}
-                                    </TableCell>
-                                  </TableRow>
+                                      <div className="rounded-md bg-slate-50 p-2">
+                                        <p className="text-[10px] font-black uppercase text-slate-400">Actual Qty</p>
+                                        <p className="mt-1 font-mono font-bold text-blue-700">{fmtNum(parseFloat(product.actualQty) || 0, 0)}</p>
+                                      </div>
+                                      <div className="rounded-md bg-slate-50 p-2">
+                                        <p className="text-[10px] font-black uppercase text-slate-400">Rate (Inc. with taxes) (₹)</p>
+                                        <div className="mt-1">
+                                          <RateInclusiveTaxPopover
+                                            product={product}
+                                            cdAmount={product.cd_amount || product.cdAmount}
+                                            displayRate={product.rate}
+                                            align="center"
+                                          />
+                                        </div>
+                                      </div>
+                                      <div className="rounded-md bg-slate-50 p-2">
+                                        <p className="text-[10px] font-black uppercase text-slate-400"><RateWithoutGstHeading /></p>
+                                        <p className="mt-1 font-mono font-bold text-slate-700">{rateWithoutGstText(product.rate || 0, product, (n) => fmtAmount(n, 2))}</p>
+                                      </div>
+                                      <div className="rounded-md bg-slate-50 p-2">
+                                        <p className="text-[10px] font-black uppercase text-slate-400">Total Taxable Amount (₹)</p>
+                                        <p className="mt-1 font-mono font-bold text-slate-700">{(() => { const t = taxableOf(product.rate || 0, parseFloat(product.actualQty) || 0, product); return t ? fmtAmount(t) : "—"; })()}</p>
+                                      </div>
+                                    </div>
+                                  </div>
                                 ))}
-                              </TableBody>
-                            </Table>
-                            </div>
-
-                            <div className="md:hidden divide-y divide-slate-100">
-                              <div className="flex items-center justify-between gap-3 bg-slate-50 p-3">
-                                <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Products</span>
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">Select All</span>
-                                  <Checkbox
-                                    checked={allSelected}
-                                    onCheckedChange={(checked) => {
-                                      if (checked) {
-                                        setSelectedProducts(prev => Array.from(new Set([...prev, ...allProducts.map((p: any) => p._rowKey)])))
-                                      } else {
-                                        setSelectedProducts(prev => prev.filter(k => !allProducts.some((p: any) => p._rowKey === k)))
-                                      }
-                                    }}
-                                  />
-                                </div>
                               </div>
-                              {allProducts.map((product: any) => (
-                                <div key={product._rowKey} className={cn("p-4 space-y-3", selectedProducts.includes(product._rowKey) ? "bg-blue-50/30" : "bg-white")}>
-                                  <div className="flex items-start justify-between gap-3">
-                                    <div className="min-w-0">
-                                      <p className="text-xs font-black text-slate-800 uppercase leading-tight break-words">{product.productName}</p>
-                                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">#{product.specificOrderNo}</p>
-                                      <p className="text-[10px] font-black text-blue-500 uppercase tracking-widest break-words">{product.party_name || product.partyName}</p>
-                                    </div>
-                                    <Checkbox
-                                      checked={selectedProducts.includes(product._rowKey)}
-                                      onCheckedChange={() => {
-                                        if (selectedProducts.includes(product._rowKey)) {
-                                          setSelectedProducts(prev => prev.filter(k => k !== product._rowKey))
-                                        } else {
-                                          setSelectedProducts(prev => [...prev, product._rowKey])
-                                        }
-                                      }}
-                                      className="h-5 w-5"
-                                    />
-                                  </div>
-                                  <div className="grid grid-cols-2 gap-3">
-                                    <div className="rounded-md bg-slate-50 p-2">
-                                      <p className="text-[10px] font-black uppercase text-slate-400">Weight(KGS)</p>
-                                      <p className="mt-1 font-mono font-bold text-slate-700">{(() => {
-                                        const skuWtStr = skuWeightMap.get(product.productName?.trim().toLowerCase());
-                                        const skuWt = parseFloat(skuWtStr || "") || 0;
-                                        const qty = parseFloat(product.actualQty) || 0;
-                                        const totalWt = skuWt * qty;
-                                        if (!totalWt) return "—";
-                                        return fmtWeight(totalWt, wd);
-                                      })()}</p>
-                                    </div>
-                                    <div className="rounded-md bg-slate-50 p-2">
-                                      <p className="text-[10px] font-black uppercase text-slate-400">Actual Qty</p>
-                                      <p className="mt-1 font-mono font-bold text-blue-700">{fmtNum(parseFloat(product.actualQty) || 0, 0)}</p>
-                                    </div>
-                                    <div className="rounded-md bg-slate-50 p-2">
-                                      <p className="text-[10px] font-black uppercase text-slate-400">Rate (Inc. with taxes) (₹)</p>
-                                      <div className="mt-1">
-                                        <RateInclusiveTaxPopover
-                                          product={product}
-                                          cdAmount={product.cd_amount || product.cdAmount}
-                                          displayRate={product.rate}
-                                          align="center"
-                                        />
-                                      </div>
-                                    </div>
-                                    <div className="rounded-md bg-slate-50 p-2">
-                                      <p className="text-[10px] font-black uppercase text-slate-400"><RateWithoutGstHeading /></p>
-                                      <p className="mt-1 font-mono font-bold text-slate-700">{rateWithoutGstText(product.rate || 0, product, (n) => fmtAmount(n, 2))}</p>
-                                    </div>
-                                    <div className="rounded-md bg-slate-50 p-2">
-                                      <p className="text-[10px] font-black uppercase text-slate-400">Total Taxable Amount (₹)</p>
-                                      <p className="mt-1 font-mono font-bold text-slate-700">{(() => { const t = taxableOf(product.rate || 0, parseFloat(product.actualQty) || 0, product); return t ? fmtAmount(t) : "—"; })()}</p>
-                                    </div>
-                                  </div>
-                                </div>
-                              ))}
                             </div>
-                          </div>
                           </div>
                           <div className="p-3 sm:p-5 pt-0">
                             <InvoiceSummary
@@ -1708,8 +1710,8 @@ export default function GateOutPage() {
                               title={`Invoice Summary — ${group.customerName}${group.invoiceNo && group.invoiceNo !== "—" ? ` (Invoice ${group.invoiceNo})` : ""}`}
                             />
                           </div>
-                          </>
-                          )}
+                        </>
+                      )}
                     </div>
                   );
                 })}

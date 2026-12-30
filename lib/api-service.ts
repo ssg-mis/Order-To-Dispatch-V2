@@ -1718,6 +1718,7 @@ export type LookupType =
   | 'msme_activity_type'
   | 'fssai_licence_type'
   | 'bank_name'
+  | 'insurance_company'
   | 'transaction_type'
   | 'uqc'
   | 'gst_rate'
@@ -2562,8 +2563,9 @@ export const masterHistoryApi = {
       body: JSON.stringify(data),
     });
   },
-  getLockStatus: async (masterType: string, recordId: number | string): Promise<ApiResponse> => {
-    return request(`/master-history/lock-status/${masterType}/${recordId}`);
+  getLockStatus: async (masterType: string, recordId: number | string, section?: string): Promise<ApiResponse> => {
+    const query = section ? `?section=${encodeURIComponent(section)}` : '';
+    return request(`/master-history/lock-status/${masterType}/${recordId}${query}`);
   },
   deleteHistory: async (id: number | string): Promise<ApiResponse> => {
     return request(`/master-history/${id}`, { method: 'DELETE' });

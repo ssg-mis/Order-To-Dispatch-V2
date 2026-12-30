@@ -1,9 +1,9 @@
 "use client"
 
 import * as React from "react"
-import { Combobox } from "@/components/ui/combobox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { useAddressLocationMasters } from "@/hooks/use-address-masters"
 import { cn } from "@/lib/utils"
 
@@ -44,32 +44,12 @@ export function AddressLocationFields({
   /** extra classes for every input/dropdown trigger (e.g. "bg-white" on a tinted card) */
   fieldClassName?: string
 }) {
-  const { districts, subDistricts } = useAddressLocationMasters()
+  const { districts } = useAddressLocationMasters()
 
   const stateId = value.state_id ? Number(value.state_id) : null
   const selState = activeStates.find((s: any) => Number(s.id) === stateId)
 
   const selDistrict = districts.find((d) => d.name === value.district && sameId(d.state_id, stateId))
-
-  const toOptions = (names: string[], current?: string | null) => {
-    const uniq = Array.from(new Set(names.filter(Boolean))).sort((a, b) => a.localeCompare(b))
-    // keep a saved value that is not in the master list visible
-    if (current && !uniq.includes(current)) uniq.unshift(current)
-    return uniq.map((n) => ({ value: n, label: n }))
-  }
-
-  const districtOptions = toOptions(
-    districts.filter((d) => sameId(d.state_id, stateId)).map((d) => d.name),
-    value.district
-  )
-
-  const districtIdsOfState = new Set(districts.filter((d) => sameId(d.state_id, stateId)).map((d) => d.id))
-  const subOptions = toOptions(
-    subDistricts
-      .filter((s) => (selDistrict ? s.district_id === selDistrict.id : stateId ? s.district_id != null && districtIdsOfState.has(s.district_id) : true))
-      .map((s) => s.name),
-    value.sub_district
-  )
 
   // District and Sub-District unlock sequentially from State (a saved value keeps its own field editable)
   const canDistrict = !!stateId || !!value.district
@@ -80,14 +60,13 @@ export function AddressLocationFields({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="space-y-1.5">
           <Label className="text-xs font-medium text-slate-800">State</Label>
-          <Combobox
-            options={activeStates.map((s: any) => ({
-              value: String(s.id),
-              label: [s.gst_state_code, s.short_name, s.state_name].filter(Boolean).join(" "),
-            }))}
+          <ReferenceLookupSelect
+            type="state"
+            valueKey="id"
             value={value.state_id ? String(value.state_id) : ""}
-            onValueChange={(val) => {
-              const picked = activeStates.find((s: any) => String(s.id) === val)
+            legacyValue={selState?.state_name || ""}
+            onValueChange={(val, item) => {
+              const picked = item || activeStates.find((s: any) => String(s.id) === val)
               onChange(
                 { state_id: val ? parseInt(val, 10) : null, state: picked?.state_name || "", district: "", sub_district: "" },
                 "State"
@@ -100,9 +79,12 @@ export function AddressLocationFields({
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs font-medium text-slate-800">District</Label>
-          <Combobox
-            options={districtOptions}
+          <ReferenceLookupSelect
+            type="district"
+            valueKey="name"
+            parentFilter={{ stateId }}
             value={value.district || ""}
+            legacyValue={value.district || ""}
             onValueChange={(val) => onChange({ district: val, sub_district: "" }, "District")}
             placeholder={canDistrict ? "Select District" : "Select State first"}
             disabled={!canDistrict}
@@ -113,9 +95,12 @@ export function AddressLocationFields({
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs font-medium text-slate-800">Sub-District</Label>
-          <Combobox
-            options={subOptions}
+          <ReferenceLookupSelect
+            type="sub_district"
+            valueKey="name"
+            parentFilter={{ stateId, districtId: selDistrict?.id ?? null }}
             value={value.sub_district || ""}
+            legacyValue={value.sub_district || ""}
             onValueChange={(val) => onChange({ sub_district: val }, "Sub-District")}
             placeholder={canSub ? "Select Sub-District" : "Select District first"}
             disabled={!canSub}

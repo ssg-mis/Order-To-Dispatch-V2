@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Warehouse, Boxes, Scale, Receipt, Landmark, Plus, Lock, X } from "lucide-react"
 import { OpeningStockByDepotFields } from "./OpeningStockByDepotFields"
@@ -385,46 +386,38 @@ export function SemiFinishedGoodForm({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5 min-w-0">
             <Label htmlFor="sfg_gst_rate_id" className="text-xs font-semibold text-slate-800">GST Rate</Label>
-            <Select
+            <ReferenceLookupSelect
+              type="gst_rate"
+              valueKey="id"
               value={semiFinishedGoodForm.gst_rate_id ? String(semiFinishedGoodForm.gst_rate_id) : ''}
+              formatLabel={(r) => (r.rate != null ? `${r.rate}%` : r.name)}
               onValueChange={val => attemptChange("GST Rate", "tax_compliance", () => setSemiFinishedGoodForm((prev: any) => ({...prev, gst_rate_id: val})))}
-            >
-              <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select GST rate" /></SelectTrigger>
-              <SelectContent>
-                {activeGstRates.map((r: any) => <SelectItem key={r.id} value={String(r.id)}>{r.rate != null ? `${r.rate}%` : r.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
+              placeholder="Select GST rate"
+            />
           </div>
           {semiFinishedGoodForm.type_of_supply === 'Services' ? (
             <div className="space-y-1.5 min-w-0">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="sfg_sac_code_id" className="text-xs font-semibold text-slate-800">SAC Code</Label>
-                <Button type="button" variant="ghost" size="icon" className="h-6 w-6" onClick={() => openQuickAdd('sac_code', (id) => setSemiFinishedGoodForm((prev: any) => ({ ...prev, sac_code_id: String(id) })))}>
-                  <Plus className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <Select
+              <Label htmlFor="sfg_sac_code_id" className="text-xs font-semibold text-slate-800">SAC Code</Label>
+              <ReferenceLookupSelect
+                type="sac_code"
+                valueKey="id"
                 value={semiFinishedGoodForm.sac_code_id ? String(semiFinishedGoodForm.sac_code_id) : ''}
+                formatLabel={(r) => `${r.code} - ${r.name}`}
                 onValueChange={val => attemptChange("SAC Code", "tax_compliance", () => setSemiFinishedGoodForm((prev: any) => ({...prev, sac_code_id: val})))}
-              >
-                <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select SAC code" /></SelectTrigger>
-                <SelectContent>
-                  {activeSacCodes.map((r: any) => <SelectItem key={r.id} value={String(r.id)}>{r.code} - {r.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+                placeholder="Select SAC code"
+              />
             </div>
           ) : (
             <div className="space-y-1.5 min-w-0">
               <Label htmlFor="sfg_hsn_code_id" className="text-xs font-semibold text-slate-800">HSN Code</Label>
-              <Select
+              <ReferenceLookupSelect
+                type="hsn_code"
+                valueKey="id"
                 value={semiFinishedGoodForm.hsn_code_id ? String(semiFinishedGoodForm.hsn_code_id) : ''}
+                formatLabel={(r) => `${r.code} - ${r.name}`}
                 onValueChange={val => attemptChange("HSN Code", "tax_compliance", () => setSemiFinishedGoodForm((prev: any) => ({...prev, hsn_code_id: val})))}
-              >
-                <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select HSN code" /></SelectTrigger>
-                <SelectContent>
-                  {activeHsnCodes.map((r: any) => <SelectItem key={r.id} value={String(r.id)}>{r.code} - {r.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+                placeholder="Select HSN code"
+              />
             </div>
           )}
         </div>

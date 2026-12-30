@@ -10,11 +10,13 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
-import { Warehouse, Package, Scale, Receipt, Info, Landmark, Plus } from "lucide-react"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
+import { Warehouse, Package, Scale, Receipt, Info, Landmark, Plus, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { useToast } from "@/components/ui/use-toast"
 import { SkuSectionalHistoryTable } from "@/components/sku-sectional-history-table"
-import { SkuDetail, STATUS_OPTIONS } from "@/components/masters/types"
+import { SkuDetail, STATUS_OPTIONS, RawMaterialAdditionalUom } from "@/components/masters/types"
 
 export interface FinishedGoodsFormProps {
   editingItem: any | null
@@ -41,6 +43,10 @@ export interface FinishedGoodsFormProps {
   activeDepots: any[]
   openingStockByDepot: Record<string, string>
   setOpeningStockByDepot: React.Dispatch<React.SetStateAction<Record<string, string>>>
+  showAdditionalUomSection?: boolean
+  setShowAdditionalUomSection?: (show: boolean) => void
+  newAdditionalUom?: { uom_id: string; conversion_ratio: string }
+  setNewAdditionalUom?: React.Dispatch<React.SetStateAction<{ uom_id: string; conversion_ratio: string }>>
 }
 
 function AutoBadge() {
@@ -72,10 +78,36 @@ export function FinishedGoodsForm({
   activeDepots = [],
   openingStockByDepot = {},
   setOpeningStockByDepot,
+  showAdditionalUomSection: showAdditionalUomProp,
+  setShowAdditionalUomSection: setShowAdditionalUomProp,
+  newAdditionalUom: newAdditionalUomProp,
+  setNewAdditionalUom: setNewAdditionalUomProp,
 }: FinishedGoodsFormProps) {
+  const { toast } = useToast()
+  const [localShowAdditional, setLocalShowAdditional] = React.useState(false)
+  const [localNewAdditional, setLocalNewAdditional] = React.useState({ uom_id: "", conversion_ratio: "" })
+  const showAdditionalUomSection = showAdditionalUomProp ?? localShowAdditional
+  const setShowAdditionalUomSection = setShowAdditionalUomProp ?? setLocalShowAdditional
+  const newAdditionalUom = newAdditionalUomProp ?? localNewAdditional
+  const setNewAdditionalUom = setNewAdditionalUomProp ?? setLocalNewAdditional
+
   const handleOpenEffectiveDatesView = useScrollRestoration();
   const primaryUnit = resolveUnit(unitOptions, skuDetailsForm.main_uom_id, skuDetailsForm.main_uom)
-  const additionalUnit = resolveUnit(unitOptions, skuDetailsForm.alternate_uom_id, skuDetailsForm.alternate_uom)
+  const primaryUomName = primaryUnit?.short_name || primaryUnit?.unit_name || skuDetailsForm.main_uom || "Primary UOM"
+  const additionalUoms: RawMaterialAdditionalUom[] = Array.isArray(skuDetailsForm.additional_uoms)
+    ? skuDetailsForm.additional_uoms
+    : []
+
+  const syncAdditionalUoms = (nextRows: RawMaterialAdditionalUom[], prev: Partial<SkuDetail>) => {
+    const first = nextRows[0]
+    const firstUnit = first ? unitOptions.find((x: any) => String(x.id) === String(first.uom_id)) : null
+    return {
+      ...prev,
+      additional_uoms: nextRows,
+      alternate_uom_id: first ? String(first.uom_id) : null,
+      alternate_uom: first ? (firstUnit?.unit_name || "") : "",
+    }
+  }
   // The Semi-Finished Good link only applies when one Primary UOM holds more than one piece.
   const showSfgLink = Number(skuDetailsForm.nos_per_main_uom) > 1
   const sfgLinked = showSfgLink && !!skuDetailsForm.semi_finished_good_id
@@ -187,51 +219,43 @@ export function FinishedGoodsForm({
             <Label htmlFor="main_uom" className="text-xs font-semibold text-slate-800">
               Primary UOM
             </Label>
-            <Select
-              value={primaryUnit ? String(primaryUnit.id) : ''}
-              onValueChange={(val) =>
-                handleSkuFieldChangeAttempt("Main UOM", "uom", () => {
-                  const u = unitOptions.find((x: any) => String(x.id) === val)
-                  setSkuDetailsForm((prev) => ({ ...prev, main_uom_id: val, main_uom: u?.unit_name || '' }))
-                })
-              }
-            >
-              <SelectTrigger id="main_uom" className="w-full text-xs">
-                <SelectValue placeholder="Select Primary UOM" />
-              </SelectTrigger>
-              <SelectContent>
-                {unitOptions.map((u: any) => (
-                  <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="flex items-center gap-2">
+              <Select
+                value={primaryUnit ? String(primaryUnit.id) : ''}
+                onValueChange={(val) =>
+                  handleSkuFieldChangeAttempt("Main UOM", "uom", () => {
+                    const u = unitOptions.find((x: any) => String(x.id) === val)
+                    setSkuDetailsForm((prev) => ({ ...prev, main_uom_id: val, main_uom: u?.unit_name || '' }))
+                  })
+                }
+              >
+                <SelectTrigger id="main_uom" className="w-full text-xs">
+                  <SelectValue placeholder="Select Primary UOM" />
+                </SelectTrigger>
+                <SelectContent>
+                  {unitOptions.map((u: any) => (
+                    <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {openQuickAdd && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="shrink-0 h-9 w-9"
+                  onClick={() =>
+                    openQuickAdd('unit', (id: number) => {
+                      const u = unitOptions.find((x: any) => String(x.id) === String(id))
+                      setSkuDetailsForm((prev) => ({ ...prev, main_uom_id: String(id), main_uom: u?.unit_name || prev.main_uom || '' }))
+                    })
+                  }
+                >
+                  <Plus className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
           </div>
-          <div className="space-y-1.5 min-w-0">
-            <Label htmlFor="alternate_uom" className="text-xs font-semibold text-slate-800">
-              Additional UOM
-            </Label>
-            <Select
-              value={additionalUnit ? String(additionalUnit.id) : ''}
-              onValueChange={(val) =>
-                handleSkuFieldChangeAttempt("Alternate UOM", "uom", () => {
-                  const u = unitOptions.find((x: any) => String(x.id) === val)
-                  setSkuDetailsForm((prev) => ({ ...prev, alternate_uom_id: val, alternate_uom: u?.unit_name || '' }))
-                })
-              }
-            >
-              <SelectTrigger id="alternate_uom" className="w-full text-xs">
-                <SelectValue placeholder="Select Additional UOM" />
-              </SelectTrigger>
-              <SelectContent>
-                {unitOptions.map((u: any) => (
-                  <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
           <div className="space-y-1.5">
             <Label htmlFor="nos_per_main_uom" className="text-xs font-semibold text-slate-800">
               No.s per Primary UOM
@@ -254,33 +278,141 @@ export function FinishedGoodsForm({
               placeholder="0"
             />
           </div>
-          <div className="space-y-1.5 min-w-0">
-            <Label htmlFor="units" className="text-xs font-semibold text-slate-800">
-              Units
-            </Label>
-            <Select
-              value={skuDetailsForm.units || ''}
-              onValueChange={(val) =>
-                handleSkuFieldChangeAttempt("Units", "uom", () =>
-                  setSkuDetailsForm((prev) => ({ ...prev, units: val }))
-                )
-              }
-            >
-              <SelectTrigger id="units" className="w-full text-xs">
-                <SelectValue placeholder="Select Units" />
-              </SelectTrigger>
-              <SelectContent>
-                {/* An older free-text value that is not in the Units Master stays selectable so it is not lost. */}
-                {skuDetailsForm.units && !unitOptions.some((u: any) => u.unit_name === skuDetailsForm.units) && (
-                  <SelectItem value={skuDetailsForm.units}>{skuDetailsForm.units}</SelectItem>
-                )}
-                {unitOptions.map((u: any) => (
-                  <SelectItem key={u.id} value={u.unit_name}>{formatUnitOption(u)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
         </div>
+
+        {(showAdditionalUomSection || additionalUoms.length > 0) ? (
+          <div className="rounded-lg border border-slate-200 p-3.5 bg-slate-50/50 space-y-3.5">
+            <p className="text-xs font-semibold text-slate-700">Additional UOM</p>
+            {additionalUoms.length > 0 && (
+              <div className="space-y-2">
+                {additionalUoms.map((row: RawMaterialAdditionalUom, idx: number) => {
+                  const uom = unitOptions.find((u: any) => String(u.id) === String(row.uom_id))
+                  return (
+                    <div key={idx} className="flex items-center justify-between gap-2 bg-white rounded-md px-3 py-2 text-xs border border-slate-200">
+                      <span className="text-slate-700 font-medium">
+                        1 {primaryUomName} = {row.conversion_ratio} {uom?.short_name || uom?.unit_name || `UOM #${row.uom_id}`}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-destructive hover:bg-red-50"
+                        onClick={() =>
+                          handleSkuFieldChangeAttempt("Alternate UOM", "uom", () =>
+                            setSkuDetailsForm((prev) => syncAdditionalUoms((prev.additional_uoms || []).filter((_: any, i: number) => i !== idx), prev))
+                          )
+                        }
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {showAdditionalUomSection ? (
+              <div className="bg-white rounded-lg p-3.5 border border-slate-200 space-y-3.5">
+                <div className="space-y-1.5 min-w-0">
+                  <Label htmlFor="fg_new_additional_uom_ratio" className="text-xs font-semibold text-slate-800">Additional UOM</Label>
+                  <p className="text-[11px] text-slate-500">
+                    Pick an Additional UOM and enter how much of it equals 1 <span className="font-semibold text-slate-700">{primaryUomName}</span> (the Primary UOM). Example: 1 {primaryUomName} = 1000 Kilograms.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-700 shrink-0 whitespace-nowrap">1 {primaryUomName}</span>
+                    <span className="text-xs font-semibold text-slate-400 shrink-0">=</span>
+                    <Input
+                      id="fg_new_additional_uom_ratio"
+                      type="number"
+                      min={0}
+                      className="text-xs w-28 shrink-0"
+                      value={newAdditionalUom.conversion_ratio}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        handleSkuFieldChangeAttempt("Alternate UOM", "uom", () =>
+                          setNewAdditionalUom((prev) => ({ ...prev, conversion_ratio: val }))
+                        )
+                      }}
+                      placeholder="e.g. 1000"
+                    />
+                    <Select
+                      value={newAdditionalUom.uom_id}
+                      onValueChange={(val) =>
+                        handleSkuFieldChangeAttempt("Alternate UOM", "uom", () =>
+                          setNewAdditionalUom((prev) => ({ ...prev, uom_id: val }))
+                        )
+                      }
+                    >
+                      <SelectTrigger id="fg_new_additional_uom_id" className="w-full text-xs">
+                        <SelectValue placeholder="Select Additional UOM" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {unitOptions.map((u: any) => (
+                          <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {openQuickAdd && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="shrink-0 h-9 w-9"
+                        onClick={() => openQuickAdd('unit', (id) => setNewAdditionalUom((prev) => ({ ...prev, uom_id: String(id) })))}
+                      >
+                        <Plus className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="text-xs"
+                    onClick={() => {
+                      setNewAdditionalUom({ uom_id: '', conversion_ratio: '' })
+                      setShowAdditionalUomSection(false)
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="text-xs"
+                    onClick={() => {
+                      if (!newAdditionalUom.uom_id || !newAdditionalUom.conversion_ratio || Number(newAdditionalUom.conversion_ratio) <= 0) {
+                        toast({ title: "Error", description: "Enter a positive quantity and select the Additional UOM", variant: "destructive" })
+                        return
+                      }
+                      handleSkuFieldChangeAttempt("Alternate UOM", "uom", () =>
+                        setSkuDetailsForm((prev) =>
+                          syncAdditionalUoms(
+                            [...(prev.additional_uoms || []), { uom_id: newAdditionalUom.uom_id, conversion_ratio: newAdditionalUom.conversion_ratio }],
+                            prev
+                          )
+                        )
+                      )
+                      setNewAdditionalUom({ uom_id: '', conversion_ratio: '' })
+                      setShowAdditionalUomSection(false)
+                    }}
+                  >
+                    Add
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button type="button" variant="outline" size="sm" className="w-fit text-xs" onClick={() => setShowAdditionalUomSection(true)}>
+                <Plus className="h-3.5 w-3.5 mr-1" /> Add Another Additional UOM
+              </Button>
+            )}
+          </div>
+        ) : (
+          <Button type="button" variant="outline" size="sm" className="w-fit text-xs" onClick={() => setShowAdditionalUomSection(true)}>
+            <Plus className="h-3.5 w-3.5 mr-1" /> Add Additional UOM
+          </Button>
+        )}
       </div>
 
       {/* 3. Manufacturing & Weights */}
@@ -389,9 +521,6 @@ export function FinishedGoodsForm({
                 <SelectValue placeholder="Select filling unit" />
               </SelectTrigger>
               <SelectContent>
-                {skuDetailsForm.filling_units && !unitOptions.some((u: any) => u.unit_name === skuDetailsForm.filling_units) && (
-                  <SelectItem value={skuDetailsForm.filling_units}>{skuDetailsForm.filling_units}</SelectItem>
-                )}
                 {unitOptions.map((u: any) => (
                   <SelectItem key={u.id} value={u.unit_name}>{formatUnitOption(u)}</SelectItem>
                 ))}
@@ -535,25 +664,17 @@ export function FinishedGoodsForm({
             <Label htmlFor="stock_category_id" className="text-xs font-semibold text-slate-800">
               Stock Category
             </Label>
-            <Select
+            <ReferenceLookupSelect
+              type="stock_category"
+              valueKey="id"
               value={skuDetailsForm.stock_category_id ? String(skuDetailsForm.stock_category_id) : ''}
               onValueChange={(val) =>
                 handleSkuFieldChangeAttempt("Stock Category", "tax", () =>
                   setSkuDetailsForm((prev) => ({ ...prev, stock_category_id: val }))
                 )
               }
-            >
-              <SelectTrigger className="w-full text-xs">
-                <SelectValue placeholder="Select stock category" />
-              </SelectTrigger>
-              <SelectContent>
-                {activeStockCategories.map((r: any) => (
-                  <SelectItem key={r.id} value={String(r.id)}>
-                    {r.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              placeholder="Select stock category"
+            />
           </div>
           <div className="space-y-1.5 min-w-0">
             <Label htmlFor="type_of_supply" className="text-xs font-semibold text-slate-800">
@@ -583,25 +704,18 @@ export function FinishedGoodsForm({
             <Label htmlFor="gst_rate_id" className="text-xs font-semibold text-slate-800">
               GST Rate
             </Label>
-            <Select
+            <ReferenceLookupSelect
+              type="gst_rate"
+              valueKey="id"
               value={skuDetailsForm.gst_rate_id ? String(skuDetailsForm.gst_rate_id) : ''}
+              formatLabel={(r) => (r.rate != null ? `${r.rate}%` : r.name)}
               onValueChange={(val) =>
                 handleSkuFieldChangeAttempt("GST Rate", "tax", () =>
                   setSkuDetailsForm((prev) => ({ ...prev, gst_rate_id: val }))
                 )
               }
-            >
-              <SelectTrigger className="w-full text-xs">
-                <SelectValue placeholder="Select GST rate" />
-              </SelectTrigger>
-              <SelectContent>
-                {activeGstRates.map((r: any) => (
-                  <SelectItem key={r.id} value={String(r.id)}>
-                    {r.rate != null ? `${r.rate}%` : r.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              placeholder="Select GST rate"
+            />
           </div>
 
           {skuDetailsForm.type_of_supply === 'Services' ? (
@@ -609,50 +723,36 @@ export function FinishedGoodsForm({
               <Label htmlFor="sac_code_id" className="text-xs font-semibold text-slate-800">
                 SAC Code
               </Label>
-              <Select
+              <ReferenceLookupSelect
+                type="sac_code"
+                valueKey="id"
                 value={skuDetailsForm.sac_code_id ? String(skuDetailsForm.sac_code_id) : ''}
+                formatLabel={(r) => `${r.code} – ${r.description || r.name}`}
                 onValueChange={(val) =>
                   handleSkuFieldChangeAttempt("SAC Code", "tax", () =>
                     setSkuDetailsForm((prev) => ({ ...prev, sac_code_id: val }))
                   )
                 }
-              >
-                <SelectTrigger className="w-full text-xs">
-                  <SelectValue placeholder="Select SAC code" />
-                </SelectTrigger>
-                <SelectContent>
-                  {activeSacCodes.map((r: any) => (
-                    <SelectItem key={r.id} value={String(r.id)}>
-                      {r.code} – {r.description || r.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Select SAC code"
+              />
             </div>
           ) : (
             <div className="space-y-1.5 min-w-0">
               <Label htmlFor="hsn_code_id" className="text-xs font-semibold text-slate-800">
                 HSN Code
               </Label>
-              <Select
+              <ReferenceLookupSelect
+                type="hsn_code"
+                valueKey="id"
                 value={skuDetailsForm.hsn_code_id ? String(skuDetailsForm.hsn_code_id) : ''}
+                formatLabel={(r) => `${r.code} – ${r.description || r.name}`}
                 onValueChange={(val) =>
                   handleSkuFieldChangeAttempt("HSN Code", "tax", () =>
                     setSkuDetailsForm((prev) => ({ ...prev, hsn_code_id: val }))
                   )
                 }
-              >
-                <SelectTrigger className="w-full text-xs">
-                  <SelectValue placeholder="Select HSN code" />
-                </SelectTrigger>
-                <SelectContent>
-                  {activeHsnCodes.map((r: any) => (
-                    <SelectItem key={r.id} value={String(r.id)}>
-                      {r.code} – {r.description || r.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Select HSN code"
+              />
             </div>
           )}
         </div>

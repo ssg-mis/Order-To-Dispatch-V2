@@ -165,9 +165,9 @@ function base(row: any): Record<string, any> {
   // Doer (who performed each stage) — only present when the list query joined
   // `users` for that stage (see orderDispatchService.js/orderApprovalService.js).
   if (row.orderPunchUser !== undefined) r.order_punch_user = row.orderPunchUser;
-  // Explicit key (not the generic merged `created_at`, which a split order_item's
-  // own created_at would shadow — orderItem merges first in mergeNested above).
-  if (row.orderCreatedAt !== undefined) r.order_punch_at = row.orderCreatedAt ?? null;
+  // Prefer explicit orderPunchAt (latest punch/modification time), falling back to orderCreatedAt.
+  const punchAt = row.orderPunchAt ?? o.orderPunchAt ?? row.orderCreatedAt ?? (row.order !== undefined ? o.createdAt : undefined);
+  if (punchAt !== undefined) r.order_punch_at = punchAt ?? null;
 
   return r;
 }
@@ -199,9 +199,15 @@ export function flattenOrderItemStage(row: any): Record<string, any> {
   // this stage also joined that earlier gate (so downstream history dialogs
   // show the real Pre-Approval / Order-Approval times, not this stage's own).
   if (row.preApprovalPlannedAt !== undefined) r.planned_1 = row.preApprovalPlannedAt ?? null;
-  if (row.preApprovalActualAt !== undefined) r.actual_1 = row.preApprovalActualAt ?? null;
+  if (row.preApprovalActualAt !== undefined) {
+    r.actual_1 = row.preApprovalActualAt ?? null;
+    r.pre_approval_at = row.preApprovalActualAt ?? null;
+  }
   if (row.orderApprovalPlannedAt !== undefined) r.planned_2 = row.orderApprovalPlannedAt ?? null;
-  if (row.orderApprovalActualAt !== undefined) r.actual_2 = row.orderApprovalActualAt ?? null;
+  if (row.orderApprovalActualAt !== undefined) {
+    r.actual_2 = row.orderApprovalActualAt ?? null;
+    r.order_approval_at = row.orderApprovalActualAt ?? null;
+  }
 
   // Order-Approval checklist / status passthroughs.
   if (row.overallStatus !== undefined) r.overall_status_of_order = row.overallStatus;
@@ -254,7 +260,7 @@ export function flattenGroupedOrderApproval(row: any): Record<string, any> {
     dispatch_from: d.depotName ?? row.dispatchFrom ?? null,
     remarks: row.remarks ?? null,
     actual_datetime: row.actualAt ?? null,
-    order_datetime: o.createdAt ?? null,
+    order_datetime: o.orderPunchAt ?? o.createdAt ?? null,
     status: row.status ?? null,
     item_count: row.itemCount ?? 0,
     items: row.items ?? [],

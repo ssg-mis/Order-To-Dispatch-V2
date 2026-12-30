@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { MultiCombobox } from "@/components/ui/multi-combobox"
 import { FileUploadField } from "@/components/file-upload-field"
 import { Truck, Scale, ShieldCheck, FileText, Satellite, Image as ImageIcon, Lock, Info } from "lucide-react"
@@ -207,41 +208,21 @@ export function VehicleForm({
             <Label htmlFor="vehicle_type" className="text-xs font-semibold text-slate-800">
               Vehicle Type <span className="text-red-500">*</span>
             </Label>
-            {(() => {
-              const { activeNames, rawValue, selectValue, hasLegacyValue } = resolveLookupSelect(
-                resolvedVehicleTypes,
-                vehicleForm.vehicle_type
-              )
-              return (
-                <Select
-                  value={selectValue}
-                  onValueChange={(val) => {
-                    if (val === selectValue) return
-                    attemptChange("Vehicle Type", "basic", () =>
-                      setVehicleForm((prev: any) => ({ ...prev, vehicle_type: val }))
-                    )
-                    setVehicleFormErrors((prev: any) => ({ ...prev, vehicle_type: undefined }))
-                  }}
-                >
-                  <SelectTrigger
-                    id="vehicle_type"
-                    className={`w-full text-xs font-medium ${vehicleFormErrors.vehicle_type ? 'border-red-500 focus-visible:ring-red-400' : ''}`}
-                  >
-                    <SelectValue placeholder="Select vehicle type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {activeNames.map((name) => (
-                      <SelectItem key={name} value={name}>
-                        {name}
-                      </SelectItem>
-                    ))}
-                    {hasLegacyValue && (
-                      <SelectItem value={rawValue}>{rawValue}</SelectItem>
-                    )}
-                  </SelectContent>
-                </Select>
-              )
-            })()}
+            <ReferenceLookupSelect
+              type="vehicle_type"
+              valueKey="name"
+              value={vehicleForm.vehicle_type || ""}
+              legacyValue={vehicleForm.vehicle_type || ""}
+              onValueChange={(val) => {
+                attemptChange("Vehicle Type", "basic", () =>
+                  setVehicleForm((prev: any) => ({ ...prev, vehicle_type: val }))
+                )
+                setVehicleFormErrors((prev: any) => ({ ...prev, vehicle_type: undefined }))
+              }}
+              placeholder="Select vehicle type"
+              searchPlaceholder="Search vehicle type..."
+              className={vehicleFormErrors.vehicle_type ? "border-red-500" : ""}
+            />
             {vehicleFormErrors.vehicle_type && <p className="text-[11px] text-red-500">{vehicleFormErrors.vehicle_type}</p>}
           </div>
           <div className="space-y-1.5 min-w-0">
@@ -278,39 +259,27 @@ export function VehicleForm({
           </div>
           <div className="space-y-1.5 min-w-0">
             <Label htmlFor="fuel_type" className="text-xs font-semibold text-slate-800">Fuel Type</Label>
-            {(() => {
-              const { activeNames, selectValue } = resolveLookupSelect(
-                resolvedFuelTypes,
-                vehicleForm.fuel_type
-              )
-              const matchedValue = activeNames.includes(selectValue) ? selectValue : ""
-              return (
-                <Select
-                  value={matchedValue}
-                  onValueChange={(val) => {
-                    if (val === matchedValue) return
-                    attemptChange("Fuel Type", "basic", () =>
-                      setVehicleForm((prev: any) => ({
-                        ...prev,
-                        fuel_type: val,
-                        ...(isPuccExemptFuel(val, resolvedFuelTypes) ? { pollution: '' } : {}),
-                      }))
-                    )
-                  }}
-                >
-                  <SelectTrigger id="fuel_type" className="w-full text-xs">
-                    <SelectValue placeholder="Select fuel type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {activeNames.map((name) => (
-                      <SelectItem key={name} value={name}>
-                        {name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )
-            })()}
+            <ReferenceLookupSelect
+              type="fuel_type"
+              valueKey="name"
+              value={vehicleForm.fuel_type || ""}
+              legacyValue={vehicleForm.fuel_type || ""}
+              onValueChange={(val, item) => {
+                const exempt =
+                  item?.pucc_applicable === false ||
+                  item?.pucc_applicable === "false" ||
+                  isPuccExemptFuel(val, resolvedFuelTypes)
+                attemptChange("Fuel Type", "basic", () =>
+                  setVehicleForm((prev: any) => ({
+                    ...prev,
+                    fuel_type: val,
+                    ...(exempt ? { pollution: '' } : {}),
+                  }))
+                )
+              }}
+              placeholder="Select fuel type"
+              searchPlaceholder="Search fuel type..."
+            />
           </div>
         </div>
 

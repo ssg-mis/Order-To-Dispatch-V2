@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { BookOpen, Layers, Ruler } from "lucide-react"
 import { STATUS_OPTIONS } from "../types"
 import { LedgerGroupSectionalHistoryTable } from "@/components/ledger-group-sectional-history-table"
@@ -322,15 +323,13 @@ export function UnitForm({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div className="space-y-1.5">
           <Label htmlFor="unit_uqc" className="text-xs font-semibold text-slate-800">UQC – Unit Quantity Code</Label>
-          <Select
+          <ReferenceLookupSelect
+            type="uqc"
+            valueKey="id"
             value={unitForm.uqc_id ? String(unitForm.uqc_id) : ""}
             onValueChange={val => attemptChange("UQC", () => setUnitForm((prev: any) => ({...prev, uqc_id: val})))}
-          >
-            <SelectTrigger id="unit_uqc" className="w-full text-xs"><SelectValue placeholder="Select UQC" /></SelectTrigger>
-            <SelectContent>
-              {uqcOptions.map((r: any) => <SelectItem key={r.id} value={String(r.id)}>{r.code} – {r.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
+            placeholder="Select UQC"
+          />
           <p className="text-[10px] text-slate-500">Required for GST compliance; sent to eInvoice / eWay Bill.</p>
         </div>
         <div className="space-y-1.5">

@@ -125,6 +125,9 @@ export function SkuEffectiveDatesModalView({
     main_uom_id: resolveUnit(unitOptions, skuForm.main_uom_id, skuForm.main_uom)?.id !== undefined ? String(resolveUnit(unitOptions, skuForm.main_uom_id, skuForm.main_uom)?.id) : "",
     nos_per_main_uom: skuForm.nos_per_main_uom !== undefined && skuForm.nos_per_main_uom !== null ? String(skuForm.nos_per_main_uom) : "",
     units: skuForm.units || "",
+    additional_uoms: Array.isArray(skuForm.additional_uoms)
+      ? skuForm.additional_uoms.map((r: any) => ({ uom_id: String(r.uom_id), conversion_ratio: String(r.conversion_ratio) }))
+      : [],
 
     // Weights
     semi_finished_good_id: skuForm.semi_finished_good_id ? String(skuForm.semi_finished_good_id) : "",
@@ -155,6 +158,54 @@ export function SkuEffectiveDatesModalView({
   })
 
   const [newVersionForm, setNewVersionForm] = useState<Record<string, any>>(getInitialFormState())
+  const [uomDraft, setUomDraft] = useState<{ uom_id: string; conversion_ratio: string }>({ uom_id: "", conversion_ratio: "" })
+
+  const addUomRow = () => {
+    if (!uomDraft.uom_id || !uomDraft.conversion_ratio || Number(uomDraft.conversion_ratio) <= 0) {
+      toast({ title: "Validation Error", description: "Select a unit and enter a positive conversion ratio", variant: "destructive" })
+      return
+    }
+    setNewVersionForm((prev) => {
+      const nextRows = [...(prev.additional_uoms || []), { uom_id: uomDraft.uom_id, conversion_ratio: uomDraft.conversion_ratio }]
+      const firstUnit = unitOptions.find((u: any) => String(u.id) === String(nextRows[0]?.uom_id))
+      return {
+        ...prev,
+        additional_uoms: nextRows,
+        alternate_uom_id: nextRows[0] ? String(nextRows[0].uom_id) : "",
+        alternate_uom: firstUnit?.unit_name || "",
+      }
+    })
+    setUomDraft({ uom_id: "", conversion_ratio: "" })
+  }
+
+  const removeUomRow = (idx: number) => {
+    setNewVersionForm((prev) => {
+      const nextRows = (prev.additional_uoms || []).filter((_: any, i: number) => i !== idx)
+      const firstUnit = unitOptions.find((u: any) => String(u.id) === String(nextRows[0]?.uom_id))
+      return {
+        ...prev,
+        additional_uoms: nextRows,
+        alternate_uom_id: nextRows[0] ? String(nextRows[0].uom_id) : "",
+        alternate_uom: firstUnit?.unit_name || "",
+      }
+    })
+  }
+
+  const getAdditionalUomsLabel = (items: any[]) => {
+    if (!items || items.length === 0) return "—"
+    return items
+      .map((item: any) => {
+        const unit = unitOptions.find((u: any) => String(u.id) === String(item.uom_id))
+        const name = unit?.unit_name || `#${item.uom_id}`
+        return `1 Primary UOM = ${item.conversion_ratio} ${name} (#${item.uom_id}:${item.conversion_ratio})`
+      })
+      .join(", ")
+  }
+
+  const parseAdditionalUomsFromLabel = (label: string): { uom_id: string; conversion_ratio: string }[] => {
+    if (!label) return []
+    return [...label.matchAll(/\(#(\d+):([\d.]+)\)/g)].map((m) => ({ uom_id: m[1], conversion_ratio: m[2] }))
+  }
 
   // Keep form fields synced whenever skuForm, openingStockByDepot, or activeSection updates
   useEffect(() => {
@@ -197,7 +248,7 @@ export function SkuEffectiveDatesModalView({
 
   const sectionFieldsMap: Record<SkuSectionType, string[]> = {
     basic: ["Finished Goods Name", "Sku Name", "Tag Name", "Tag for Reliance"],
-    uom: ["Main UOM", "Main Uom", "Alternate UOM", "Alternate Uom", "Nos per Main UOM", "Nos Per Main Uom", "Units", "Main Uom Id", "Alternate Uom Id"],
+    uom: ["Main UOM", "Main Uom", "Alternate UOM", "Alternate Uom", "Additional UOMs", "Additional Uoms", "Nos per Main UOM", "Nos Per Main Uom", "Units", "Main Uom Id", "Alternate Uom Id"],
     weights: ["Semi-Finished Good", "Semi Finished Good Id", "Oil Tag", "Oil Tag Id", "Oil Filling per Unit", "Oil Filling Per Unit", "Filling Units", "Converted Kg", "Packing Weight per Main Unit", "Weight Difference", "SKU Weight", "Sku Weight", "Packing Weight", "Gross Weight"],
     tax: ["Stock Category", "Stock Category Id", "Type of Supply", "Type Of Supply", "GST Rate", "Gst Rate Id", "HSN Code", "Hsn Code Id", "SAC Code", "Sac Code Id"],
     accounting: ["Default Accounting Ledger", "Status", "Batch Tracking Enabled"],
@@ -219,7 +270,7 @@ export function SkuEffectiveDatesModalView({
   // same as every other section gets one column per field - not a special case.
   const DEDICATED_COLUMNS: Record<SkuSectionType, string[]> = {
     basic: ["Finished Goods Name", "Tag for Reliance"],
-    uom: ["Main UOM", "Alternate UOM", "Nos per Main UOM", "Units"],
+    uom: ["Main UOM", "Nos per Main UOM", "Additional UOMs"],
     weights: ["Semi-Finished Good", "Oil Tag", "Oil Filling per Unit", "Filling Units", "Converted Kg", "Packing Weight per Main Unit", "Weight Difference", "SKU Weight", "Packing Weight", "Gross Weight"],
     tax: ["Stock Category", "Type of Supply", "GST Rate", "HSN Code", "SAC Code"],
     accounting: ["Default Accounting Ledger", "Status", "Batch Tracking Enabled"],
@@ -227,7 +278,8 @@ export function SkuEffectiveDatesModalView({
   }
 
   // The column header shows just the depot name, not the full logged field name.
-  const columnLabel = (fieldName: string): string => displaySkuFieldLabel(fieldName.replace(/^Opening Stock - /, ""))
+  const columnLabel = (fieldName: string): string =>
+    fieldName === "Additional UOMs" ? "Additional UOM" : displaySkuFieldLabel(fieldName.replace(/^Opening Stock - /, ""))
 
   // Effective value of a field as of this version's W.E.F date (carried forward
   // from earlier versions, same "snapshot" convention as Customer Master's table -
@@ -237,7 +289,11 @@ export function SkuEffectiveDatesModalView({
     const supply = version.snapshot?.["Type of Supply"]
     if (fieldName === "SAC Code" && supply === "Goods") return "—"
     if (fieldName === "HSN Code" && supply === "Services") return "—"
-    return version.snapshot?.[fieldName] ?? "—"
+    const raw = version.snapshot?.[fieldName] ?? "—"
+    if (typeof raw === "string" && fieldName === "Additional UOMs") {
+      return raw.replace(/\s*\(#[\d.:]+\)/g, "")
+    }
+    return raw
   }
 
   const draftRows = useDraftHistoryRows("sku_details", activeSection)
@@ -392,7 +448,7 @@ export function SkuEffectiveDatesModalView({
     return found ? `${found.ledger_name} (#${found.id})` : id
   }
 
-  const { lockState, isLocked } = useHistoryLockStatus("sku_details", skuId)
+  const { lockState, isLocked } = useHistoryLockStatus("sku_details", skuId, activeSection)
 
   // Helper for saving an effective date version
   const handleSaveNewVersion = async () => {
@@ -415,9 +471,8 @@ export function SkuEffectiveDatesModalView({
         logEntries.push({ fieldName: "Tag for Reliance", oldValue: skuForm.tag_name || "—", newValue: newVersionForm.tag_name || "—" })
       } else if (activeSection === "uom") {
         logEntries.push({ fieldName: "Main UOM", oldValue: skuForm.main_uom || "—", newValue: newVersionForm.main_uom || "—" })
-        logEntries.push({ fieldName: "Alternate UOM", oldValue: skuForm.alternate_uom || "—", newValue: newVersionForm.alternate_uom || "—" })
         logEntries.push({ fieldName: "Nos per Main UOM", oldValue: skuForm.nos_per_main_uom ?? "—", newValue: newVersionForm.nos_per_main_uom || "—" })
-        logEntries.push({ fieldName: "Units", oldValue: skuForm.units || "—", newValue: newVersionForm.units || "—" })
+        logEntries.push({ fieldName: "Additional UOMs", oldValue: getAdditionalUomsLabel(skuForm.additional_uoms || []), newValue: getAdditionalUomsLabel(newVersionForm.additional_uoms || []) })
       } else if (activeSection === "weights") {
         logEntries.push({ fieldName: "Semi-Finished Good", oldValue: getSfgLabel(skuForm.semi_finished_good_id), newValue: getSfgLabel(newVersionForm.semi_finished_good_id) })
         logEntries.push({ fieldName: "Oil Tag", oldValue: getOilTagLabel(skuForm.oil_tag_id), newValue: getOilTagLabel(newVersionForm.oil_tag_id) })
@@ -464,13 +519,18 @@ export function SkuEffectiveDatesModalView({
             tag_name: newVersionForm.tag_name,
           }
         } else if (activeSection === "uom") {
+          const addUoms = (newVersionForm.additional_uoms || []).map((r: any) => ({
+            uom_id: Number(r.uom_id),
+            conversion_ratio: r.conversion_ratio,
+          }))
+          const firstAltUnit = addUoms[0] ? unitOptions.find((u: any) => String(u.id) === String(addUoms[0].uom_id)) : null
           masterUpdatePayload = {
             main_uom: newVersionForm.main_uom,
             main_uom_id: resolveUnit(unitOptions, newVersionForm.main_uom_id, newVersionForm.main_uom)?.id ?? null,
-            alternate_uom: newVersionForm.alternate_uom,
-            alternate_uom_id: resolveUnit(unitOptions, newVersionForm.alternate_uom_id, newVersionForm.alternate_uom)?.id ?? null,
+            alternate_uom: firstAltUnit?.unit_name || "",
+            alternate_uom_id: addUoms[0] ? addUoms[0].uom_id : null,
             nos_per_main_uom: newVersionForm.nos_per_main_uom,
-            units: newVersionForm.units,
+            additional_uoms: addUoms,
           }
         } else if (activeSection === "weights") {
           masterUpdatePayload = {
@@ -598,6 +658,11 @@ export function SkuEffectiveDatesModalView({
     Object.entries(EDIT_LABEL_TO_KEY).forEach(([label, key]) => {
       if (snap[label] !== undefined && snap[label] !== "—") overrides[key] = snap[label]
     })
+
+    if (activeSection === "uom" && snap["Additional UOMs"] && snap["Additional UOMs"] !== "—") {
+      const parsed = parseAdditionalUomsFromLabel(snap["Additional UOMs"])
+      if (parsed.length > 0) overrides.additional_uoms = parsed
+    }
 
     if (activeSection === "depots") {
       const depotStocks: Record<string, string> = { ...base.depot_stocks }
@@ -879,25 +944,6 @@ export function SkuEffectiveDatesModalView({
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Additional UOM</Label>
-                  <Select
-                    value={newVersionForm.alternate_uom_id ? String(newVersionForm.alternate_uom_id) : ""}
-                    onValueChange={(val) => {
-                      const u = unitOptions.find((x: any) => String(x.id) === val)
-                      setNewVersionForm(prev => ({ ...prev, alternate_uom_id: val, alternate_uom: u?.unit_name || "" }))
-                    }}
-                  >
-                    <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-                      <SelectValue placeholder="Select Additional UOM" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {unitOptions.map((u: any) => (
-                        <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
                   <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">No.s per Primary UOM</Label>
                   <Input
                     type="number"
@@ -910,21 +956,58 @@ export function SkuEffectiveDatesModalView({
                     }}
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Units</Label>
-                  <Select value={newVersionForm.units || ""} onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, units: val }))}>
-                    <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors">
-                      <SelectValue placeholder="Select Units" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {newVersionForm.units && !unitOptions.some((u: any) => u.unit_name === newVersionForm.units) && (
-                        <SelectItem value={newVersionForm.units}>{newVersionForm.units}</SelectItem>
-                      )}
-                      {unitOptions.map((u: any) => (
-                        <SelectItem key={u.id} value={u.unit_name}>{formatUnitOption(u)}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                <div className="space-y-1.5 md:col-span-2">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Additional UOM</Label>
+                  {(() => {
+                    const items: any[] = newVersionForm.additional_uoms || []
+                    const baseUom = unitOptions.find((u: any) => String(u.id) === String(newVersionForm.main_uom_id))
+                    const baseUomName = baseUom?.short_name || baseUom?.unit_name || newVersionForm.main_uom || "Primary UOM"
+                    return (
+                      <div className="space-y-2">
+                        {items.length > 0 && (
+                          <div className="space-y-1.5">
+                            {items.map((row: any, idx: number) => {
+                              const unit = unitOptions.find((u: any) => String(u.id) === String(row.uom_id))
+                              return (
+                                <div key={idx} className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs">
+                                  <span className="text-slate-700 font-medium">1 {baseUomName} = {row.conversion_ratio} {unit?.short_name || unit?.unit_name || `UOM #${row.uom_id}`}</span>
+                                  <Button type="button" variant="ghost" size="icon" className="h-6 w-6 text-slate-500 hover:text-rose-600 hover:bg-rose-50" onClick={() => removeUomRow(idx)}>
+                                    <X className="h-3.5 w-3.5" />
+                                  </Button>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                        <p className="text-[11px] text-slate-500">
+                          Pick an Additional UOM and enter how much of it equals 1 <span className="font-semibold text-slate-700">{baseUomName}</span> (the Primary UOM). Example: 1 {baseUomName} = 1000 Kilograms.
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-slate-700 shrink-0 whitespace-nowrap">1 {baseUomName}</span>
+                          <span className="text-xs font-semibold text-slate-400 shrink-0">=</span>
+                          <Input
+                            type="number"
+                            min={0}
+                            className="h-9 w-24 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors shrink-0"
+                            value={uomDraft.conversion_ratio}
+                            onChange={(e) => setUomDraft(prev => ({ ...prev, conversion_ratio: e.target.value }))}
+                            placeholder="1000"
+                          />
+                          <Select value={uomDraft.uom_id} onValueChange={(val) => setUomDraft(prev => ({ ...prev, uom_id: val }))}>
+                            <SelectTrigger className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors w-44 shrink-0">
+                              <SelectValue placeholder="Additional UOM" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {unitOptions.map((u: any) => <SelectItem key={u.id} value={String(u.id)}>{formatUnitOption(u)}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                          <Button type="button" size="icon" className="h-8 w-8 shrink-0 bg-emerald-600 hover:bg-emerald-700" onClick={addUomRow}>
+                            <Plus className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })()}
                 </div>
               </>
             )}
@@ -990,9 +1073,6 @@ export function SkuEffectiveDatesModalView({
                       <SelectValue placeholder="Select filling unit" />
                     </SelectTrigger>
                     <SelectContent>
-                      {newVersionForm.filling_units && !unitOptions.some((u: any) => u.unit_name === newVersionForm.filling_units) && (
-                        <SelectItem value={newVersionForm.filling_units}>{newVersionForm.filling_units}</SelectItem>
-                      )}
                       {unitOptions.map((u: any) => (
                         <SelectItem key={u.id} value={u.unit_name}>{formatUnitOption(u)}</SelectItem>
                       ))}

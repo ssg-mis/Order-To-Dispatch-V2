@@ -2072,7 +2072,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
   } = useInfiniteQuery({
     queryKey: ["master-customers", searchTerm],
     queryFn: async ({ pageParam = 1 }) => {
-      const res = await customerApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true" })
+      const res = await customerApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true", scope: "master" })
       return res.success ? res.data : { customers: [], pagination: { total: 0 } }
     },
     initialPageParam: 1,
@@ -2371,6 +2371,10 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
     staleTime: 5 * 60 * 1000,
   })
   const activeUqcCodes = useMemo(() => (uqcData || []).filter((r: any) => r.status === 'Active'), [uqcData])
+  const activeUnits = useMemo(
+    () => (unitOptions || []).filter((u: any) => !u?.status || u.status === 'Active'),
+    [unitOptions]
+  )
   const pendingSkus: any[] = pendingSkuData || []
   const { data: pendingSkuSellingPricesData, refetch: refetchPendingSkuSellingPrices } = useQuery({
     queryKey: ["master-sku-selling-price-pending"],
@@ -2396,7 +2400,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
   } = useInfiniteQuery({
     queryKey: ["master-depots", searchTerm],
     queryFn: async ({ pageParam = 1 }) => {
-      const res = await depotApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true" })
+      const res = await depotApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true", scope: "master" })
       return res.success ? res.data : { depots: [], pagination: { total: 0 } }
     },
     initialPageParam: 1,
@@ -2592,7 +2596,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
   } = useInfiniteQuery({
     queryKey: ["master-brokers", searchTerm],
     queryFn: async ({ pageParam = 1 }) => {
-      const res = await brokerApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true" })
+      const res = await brokerApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true", scope: "master" })
       return res.success ? res.data : { brokers: [], pagination: { total: 0 } }
     },
     initialPageParam: 1,
@@ -2613,7 +2617,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
   } = useInfiniteQuery({
     queryKey: ["master-salespersons", searchTerm],
     queryFn: async ({ pageParam = 1 }) => {
-      const res = await salespersonApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true" })
+      const res = await salespersonApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true", scope: "master" })
       return res.success ? res.data : { salespersons: [], pagination: { total: 0 } }
     },
     initialPageParam: 1,
@@ -4209,6 +4213,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
       alternate_uom: "",
       nos_per_main_uom: "",
       units: "",
+      additional_uoms: [] as RawMaterialAdditionalUom[],
       oil_filling_per_unit: "",
       filling_units: "",
       converted_kg: "",
@@ -5290,6 +5295,10 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
     } else if (activeTab === 'price_levels') {
       const res = await priceLevelApi.getById(item.id)
       await populateFormFromData(activeTab, res.success ? res.data : item)
+    } else if (activeTab === 'sku_details') {
+      const res = await skuDetailsApi.getById(item.id)
+      const full = res.success ? { ...res.data, ...(item.pending_opening_stock ? { pending_opening_stock: item.pending_opening_stock } : {}) } : item
+      await populateFormFromData(activeTab, full)
     } else {
       await populateFormFromData(activeTab, item)
     }
@@ -5468,7 +5477,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
         <RawMaterialForm
           rawMaterialForm={rawMaterialForm}
           setRawMaterialForm={setRawMaterialForm}
-          unitOptions={unitsList}
+          unitOptions={activeUnits}
           stockGroupOptions={stockGroupsList}
           activeGstRates={activeGstRates}
           activeSacCodes={activeSacCodes}
@@ -5489,7 +5498,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
         <SemiFinishedGoodForm
           semiFinishedGoodForm={semiFinishedGoodForm}
           setSemiFinishedGoodForm={setSemiFinishedGoodForm}
-          unitOptions={unitsList}
+          unitOptions={activeUnits}
           stockGroupOptions={stockGroupsList}
           activeGstRates={activeGstRates}
           activeSacCodes={activeSacCodes}
@@ -5524,7 +5533,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
           setSkuHistorySection={setSkuHistorySection}
           setSkuHistoryModalOpen={setSkuHistoryModalOpen}
           setSkuEffectiveDatesSection={setSkuEffectiveDatesSection}
-          unitOptions={unitsList}
+          unitOptions={activeUnits}
           semiFinishedGoodOptions={semiFinishedGoodOptions}
           oilTagsList={oilTagOptions}
           activeStockCategories={activeStockCategories}
@@ -5537,6 +5546,10 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
           activeDepots={activeDepots}
           openingStockByDepot={openingStockByDepot}
           setOpeningStockByDepot={setOpeningStockByDepot}
+          showAdditionalUomSection={showAdditionalUomSection}
+          setShowAdditionalUomSection={setShowAdditionalUomSection}
+          newAdditionalUom={newAdditionalUom}
+          setNewAdditionalUom={setNewAdditionalUom}
         />
       )
       case 'sku_selling_price': return <SkuSellingPriceForm skuSellingPriceForm={skuSellingPriceForm} setSkuSellingPrice={setSkuSellingPrice} skuDetails={skuDetails} recalculateSkuSellingPrice={recalculateSkuSellingPrice} editingItem={editingItem} handleSkuSellingPriceFieldChangeAttempt={handleSkuSellingPriceFieldChangeAttempt} onOpenSkuSellingPriceHistory={() => setSkuSellingPriceEffectiveDatesOpen(true)} />
@@ -6198,7 +6211,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                   skuForm={skuDetailsForm}
                   initialSection={skuEffectiveDatesSection}
                   targetFieldName={skuEffectiveDatesTargetField || undefined}
-                  unitOptions={unitsList}
+                  unitOptions={activeUnits}
                   semiFinishedGoodOptions={semiFinishedGoodOptions}
                   oilTagsList={oilTagOptions}
                   activeStockCategories={activeStockCategories}
@@ -6915,7 +6928,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                   activeDepots={activeDepots}
                   initialSection={rawMaterialEffectiveDatesSection}
                   targetFieldName={rawMaterialEffectiveDatesTargetField || undefined}
-                  unitOptions={unitsList}
+                  unitOptions={activeUnits}
                   stockGroupOptions={stockGroupsList}
                   activeGstRates={activeGstRates}
                   activeHsnCodes={activeHsnCodes}
@@ -6971,7 +6984,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                   activeDepots={activeDepots}
                   initialSection={semiFinishedGoodEffectiveDatesSection}
                   targetFieldName={semiFinishedGoodEffectiveDatesTargetField || undefined}
-                  unitOptions={unitsList}
+                  unitOptions={activeUnits}
                   stockGroupOptions={stockGroupsList}
                   activeGstRates={activeGstRates}
                   activeHsnCodes={activeHsnCodes}
@@ -9338,7 +9351,8 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
 
       {/* Approve / Reject with Review Dialog (shared for all tabs) */}
       <Dialog open={!!approvalReviewModal} onOpenChange={(open) => { if (!open) { setApprovalReviewModal(null); setIsReviewRejecting(false); setRejectionReason(""); setApprovalEditData({}); resetForms() } }}>
-        <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto" style={{ maxWidth: '750px' }}>
+        {/* Same width as the Add/Edit form. min-w-0 stops a long file name from stretching the dialog sideways. */}
+        <DialogContent className="w-[95vw] max-h-[90vh] overflow-y-auto grid-cols-[minmax(0,1fr)] [&_.grid>*]:min-w-0" style={{ maxWidth: '1250px' }}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Check className="h-5 w-5 text-emerald-600" />
@@ -9350,7 +9364,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
           </DialogHeader>
 
           {approvalReviewModal && (
-            <div className="grid gap-3 py-2">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-3 py-2 min-w-0">
               {renderProposedChanges()}
               {renderFormForTab(approvalReviewModal.tab)}
               {approvalReviewModal.item?.id && approvalReviewModal.tab !== "customers" && (

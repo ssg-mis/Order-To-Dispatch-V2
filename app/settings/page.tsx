@@ -17,7 +17,7 @@ import { userApi, depotApi, brokerApi, salespersonApi, customerApi, departmentAp
 import { sortDepotsBanariFirst } from "@/lib/depot-sort"
 import { MultiCombobox, type MultiComboboxOption } from "@/components/ui/multi-combobox"
 import { useAuth } from "@/hooks/use-auth"
-import { useAuthContext, type MappedToBucket, type MappedToConfig, type DepartmentAccessConfig } from "@/contexts/auth-context"
+import { useAuthContext, type MappedToBucket, type MappedToConfig, type DepartmentAccessConfig, type DropdownAccessConfig } from "@/contexts/auth-context"
 import { Pencil, Trash2, Loader2, RefreshCw, Settings, Shield, Eye, EyeOff, Search, Users, UserPlus, FileCheck2 } from "lucide-react"
 import { PLAN_VEHICLE_DOC_OPTIONS, getDefaultPlanVehicleDocFeatures, isPlanVehicleDocRequired } from "@/lib/plan-vehicle-docs"
 import { useInfiniteQuery } from "@tanstack/react-query"
@@ -50,6 +50,7 @@ interface User {
   depo_access: Record<string, string[]> | null
   features: Record<string, boolean> | null
   mapped_to?: MappedToConfig | null
+  dropdown_access?: DropdownAccessConfig | null
   departments?: DepartmentAccessConfig | null
   created_at: string
   updated_at: string
@@ -65,6 +66,32 @@ const emptyMappedTo = (): MappedToConfig => ({
   salesperson: emptyBucket(),
   depot: emptyBucket(),
 })
+
+const emptyDropdownAccess = (): DropdownAccessConfig => ({
+  customer: { all: true, ids: [] },
+  broker: { all: true, ids: [] },
+  salesperson: { all: true, ids: [] },
+  depot: { all: true, ids: [] },
+})
+
+function parseDropdownAccess(raw: any): DropdownAccessConfig {
+  let obj = raw
+  if (typeof obj === "string") {
+    try { obj = JSON.parse(obj) } catch { obj = null }
+  }
+  const out = emptyDropdownAccess()
+  for (const key of Object.keys(out) as MappedToKey[]) {
+    if (obj?.[key]?.all === false) out[key] = { all: false, ids: (obj[key].ids || []).map(Number) }
+  }
+  return out
+}
+
+const DROPDOWN_ACCESS_ROWS: { key: MappedToKey; label: string; plural: string }[] = [
+  { key: "customer", label: "Customers", plural: "customers" },
+  { key: "broker", label: "Brokers", plural: "brokers" },
+  { key: "salesperson", label: "Salespersons", plural: "salespersons" },
+  { key: "depot", label: "Depots", plural: "depots" },
+]
 
 function buildUniqueOptions<T>(
   items: T[],
@@ -284,6 +311,7 @@ export default function SettingsPage() {
       order_category: [] as string[],
     },
     mapped_to: emptyMappedTo(),
+    dropdown_access: emptyDropdownAccess(),
     departments: { all: false, ids: [] } as DepartmentAccessConfig,
   })
 
@@ -304,7 +332,7 @@ export default function SettingsPage() {
     const fetchDepots = async () => {
       setIsDepotsLoading(true)
       try {
-        const depotRes = await depotApi.getAll({ all: "true" });
+        const depotRes = await depotApi.getAll({ all: "true", scope: "master" });
         if (depotRes.success && depotRes.data?.depots) {
           setDepots(sortDepotsBanariFirst(depotRes.data.depots || []))
         }
@@ -322,7 +350,7 @@ export default function SettingsPage() {
     const fetchCustomers = async () => {
       setIsCustomersLoading(true)
       try {
-        const custRes = await customerApi.getAll({ all: "true" });
+        const custRes = await customerApi.getAll({ all: "true", scope: "master" });
         if (custRes.success) {
           const list = custRes.data?.customers || (Array.isArray(custRes.data) ? custRes.data : [])
           setCustomers(list)
@@ -341,7 +369,7 @@ export default function SettingsPage() {
     const fetchBrokers = async () => {
       setIsBrokersLoading(true)
       try {
-        const brokerRes = await brokerApi.getAll({ all: "true" });
+        const brokerRes = await brokerApi.getAll({ all: "true", scope: "master" });
         if (brokerRes.success) {
           const list = brokerRes.data?.brokers || (Array.isArray(brokerRes.data) ? brokerRes.data : [])
           setBrokers(list)
@@ -360,7 +388,7 @@ export default function SettingsPage() {
     const fetchSalespersons = async () => {
       setIsSalespersonsLoading(true)
       try {
-        const salespersonRes = await salespersonApi.getAll({ all: "true" });
+        const salespersonRes = await salespersonApi.getAll({ all: "true", scope: "master" });
         if (salespersonRes.success) {
           const list = salespersonRes.data?.salespersons || (Array.isArray(salespersonRes.data) ? salespersonRes.data : [])
           setSalespersons(list)
@@ -470,6 +498,7 @@ export default function SettingsPage() {
       master_tab_access: {} as MasterTabAccessMap,
       order_punch_access: { is_order_through: [], broker_name: [], salesperson_name: [], order_type: [], order_category: [] },
       mapped_to: emptyMappedTo(),
+      dropdown_access: emptyDropdownAccess(),
       departments: { all: false, ids: [] },
     })
     setShowPassword(false)
@@ -513,6 +542,7 @@ export default function SettingsPage() {
         page_access: formData.page_access as any,
         features: featuresPayload,
         mapped_to: serializeMappedTo(formData.mapped_to),
+        dropdown_access: formData.dropdown_access,
         departments: departmentsPayload,
       })
       if (response.success) {
@@ -550,6 +580,7 @@ export default function SettingsPage() {
         page_access: formData.page_access as any,
         features: featuresPayload,
         mapped_to: serializeMappedTo(formData.mapped_to),
+        dropdown_access: formData.dropdown_access,
         departments: departmentsPayload,
         password: formData.password === "••••••••" ? undefined : formData.password
       }
@@ -738,6 +769,7 @@ export default function SettingsPage() {
       master_tab_access: masterTabAccess,
       order_punch_access: orderPunchAccess,
       mapped_to: normalizedMappedTo,
+      dropdown_access: parseDropdownAccess(user.dropdown_access),
       departments: normalizedDepartments,
     })
     setIsDialogOpen(true)
@@ -891,6 +923,19 @@ export default function SettingsPage() {
       return opts.map((o) => o.value)
     }
     return bucket.ids.map(String)
+  }
+
+  const updateDropdownAccess = (key: MappedToKey, selectedStrIds: string[]) => {
+    const opts = optionsByKey[key]
+    // "All" is stored as a flag so records added later stay visible too
+    const all = opts.length > 0 && opts.every((o) => selectedStrIds.includes(o.value))
+    setFormData((prev) => ({
+      ...prev,
+      dropdown_access: {
+        ...prev.dropdown_access,
+        [key]: { all, ids: all ? [] : selectedStrIds.map(Number).filter((n) => Number.isInteger(n) && n > 0) },
+      },
+    }))
   }
 
   const toggleAllDos = (checked: boolean) => {
@@ -1958,6 +2003,53 @@ export default function SettingsPage() {
                     </div>
                   )
                 })}
+              </div>
+            </div>
+
+            {/* Dropdown visibility */}
+            <div className="space-y-2">
+              <Label className="text-md">Dropdown Visibility</Label>
+              <div className="space-y-3 p-4 border rounded-md">
+                <p className="text-xs text-muted-foreground">
+                  {isAdminRoleName(formData.role)
+                    ? "Admins always see every record in dropdowns."
+                    : "This user will see only the records selected here in dropdowns across the project. If nothing is selected, the dropdown stays empty."}
+                </p>
+                {!isAdminRoleName(formData.role) &&
+                  DROPDOWN_ACCESS_ROWS.map((row) => {
+                    const bucket = formData.dropdown_access[row.key]
+                    const opts = optionsByKey[row.key]
+                    const vals = bucket.all ? opts.map((o) => o.value) : bucket.ids.map(String)
+                    const loading = {
+                      customer: isCustomersLoading,
+                      broker: isBrokersLoading,
+                      salesperson: isSalespersonsLoading,
+                      depot: isDepotsLoading,
+                    }[row.key]
+                    return (
+                      <div key={row.key} className="grid md:grid-cols-2 gap-3 items-start pt-2 border-t border-slate-100">
+                        <Label className="text-sm font-normal pt-2">{row.label}</Label>
+                        <div className="min-w-0">
+                          {loading ? (
+                            <div className="flex items-center gap-1.5 h-9 text-xs text-slate-400">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading {row.plural}…
+                            </div>
+                          ) : (
+                            <MultiCombobox
+                              options={opts}
+                              values={vals}
+                              onValuesChange={(next) => updateDropdownAccess(row.key, next)}
+                              placeholder={`No ${row.plural} selected`}
+                              searchPlaceholder={`Search ${row.plural}...`}
+                              allLabel={`All ${row.plural}`}
+                              showSelectedList={!bucket.all && vals.length <= 10}
+                              className="h-9 text-xs"
+                            />
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
               </div>
             </div>
 

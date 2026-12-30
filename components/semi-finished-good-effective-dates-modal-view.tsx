@@ -355,7 +355,7 @@ export function SemiFinishedGoodEffectiveDatesModalView({
     return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
-  const { lockState, isLocked } = useHistoryLockStatus("semi_finished_goods", semiFinishedGoodId)
+  const { lockState, isLocked } = useHistoryLockStatus("semi_finished_goods", semiFinishedGoodId, activeSection)
 
   const handleSaveNewVersion = async () => {
     if (!newVersionForm.wefDate) {

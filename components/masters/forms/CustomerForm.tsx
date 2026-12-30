@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { MultiCombobox } from "@/components/ui/multi-combobox"
 import { sortDepotsBanariFirst } from "@/lib/depot-sort"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -383,9 +384,11 @@ export function CustomerForm({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="gst_registered" className="text-xs font-semibold text-slate-800">GST Registration Status</Label>
-            <Combobox
-              options={activeGstRegStatuses.map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="is_gst_registered"
+              valueKey="name"
               value={customerForm.gst_registered || ""}
+              legacyValue={customerForm.gst_registered || ""}
               onValueChange={val => {
                 handleCustomerFieldChangeAttempt("GST Registration Status", "gst", () => {
                   setCustomerForm(prev => ({
@@ -402,9 +405,11 @@ export function CustomerForm({
           {customerForm.gst_registered === 'Registered' && (
             <div className="space-y-1.5">
               <Label htmlFor="gst_registration_type" className="text-xs font-semibold text-slate-800">GST Registration Type</Label>
-              <Combobox
-                options={activeGstRegTypes.map((r: any) => ({ value: r.name, label: r.name }))}
+              <ReferenceLookupSelect
+                type="gst_registration_type"
+                valueKey="name"
                 value={customerForm.gst_registration_type || ""}
+                legacyValue={customerForm.gst_registration_type || ""}
                 onValueChange={val => {
                   handleCustomerFieldChangeAttempt("GST Registration Type", "gst", () => {
                     setCustomerForm(prev => ({ ...prev, gst_registration_type: val }))
@@ -557,9 +562,11 @@ export function CustomerForm({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="msme_registration_type" className="text-xs font-semibold text-slate-800">MSME Enterprise Type</Label>
-            <Combobox
-              options={activeMsmeRegTypes.map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="msme_registration_type"
+              valueKey="name"
               value={customerForm.msme_registration_type || ""}
+              legacyValue={customerForm.msme_registration_type || ""}
               onValueChange={val => {
                 handleCustomerFieldChangeAttempt("MSME Enterprise Type", "msme", () => {
                   setCustomerForm(prev => ({ ...prev, msme_registration_type: val }))
@@ -571,9 +578,11 @@ export function CustomerForm({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="msme_activity_type" className="text-xs font-semibold text-slate-800">MSME Activity Type</Label>
-            <Combobox
-              options={(activeMsmeActivityTypes || []).map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="msme_activity_type"
+              valueKey="name"
               value={customerForm.msme_activity_type || ""}
+              legacyValue={customerForm.msme_activity_type || ""}
               onValueChange={val => {
                 handleCustomerFieldChangeAttempt("MSME Activity Type", "msme", () => {
                   setCustomerForm(prev => ({ ...prev, msme_activity_type: val }))
@@ -669,16 +678,11 @@ export function CustomerForm({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="fssai_licence_type" className="text-xs font-semibold text-slate-800">FSSAI Licence Type</Label>
-            <Combobox
-              options={[...activeFssaiLicenceTypes]
-                .sort((a: any, b: any) => {
-                  const order = ["Registration", "State Licence", "National Licence"]
-                  const aIdx = order.indexOf(a.name)
-                  const bIdx = order.indexOf(b.name)
-                  return (aIdx === -1 ? 999 : aIdx) - (bIdx === -1 ? 999 : bIdx)
-                })
-                .map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="fssai_licence_type"
+              valueKey="name"
               value={customerForm.fssai_licence_type || ""}
+              legacyValue={customerForm.fssai_licence_type || ""}
               onValueChange={val => {
                 handleCustomerFieldChangeAttempt("FSSAI Licence Type", "fssai", () => {
                   setCustomerForm(prev => ({ ...prev, fssai_licence_type: val }))

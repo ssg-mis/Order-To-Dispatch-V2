@@ -30,6 +30,7 @@ import { ColumnToggleContent } from "@/components/ui/column-toggle-content"
 import { ModifyOrderDialog } from "@/components/order-punch/modify-order-dialog"
 import { OrderChargesPanel } from "@/components/order-punch/order-charges-panel"
 import { cn } from "@/lib/utils"
+import { dedupeAddressText } from "@/lib/address"
 import { formatDate, formatDateTime } from "@/lib/order-punch-format"
 import { fmtNum, fmtAmount } from "@/lib/table-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
@@ -258,8 +259,8 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
           <div><p className="text-muted-foreground text-xs">Expected Delivery Date</p><p className="font-medium">{formatDate(order.delivery_date)}</p></div>
           <div><p className="text-muted-foreground text-xs">Payment Terms</p><p className="font-medium">{order.payment_terms || "—"}</p></div>
           <div className="col-span-2 sm:col-span-3 lg:col-span-4"><p className="text-muted-foreground text-xs">Remarks</p><p className="font-medium">{order.order_punch_remarks || "—"}</p></div>
-          <div className="col-span-2"><p className="text-muted-foreground text-xs">Customer Address</p><p className="font-medium">{order.customer_address || "—"}</p></div>
-          <div className="col-span-2"><p className="text-muted-foreground text-xs">Delivery Address</p><p className="font-medium">{order.customer_delivery_address || "—"}</p></div>
+          <div className="col-span-2"><p className="text-muted-foreground text-xs">Customer Address</p><p className="font-medium">{dedupeAddressText(order.customer_address) || "—"}</p></div>
+          <div className="col-span-2"><p className="text-muted-foreground text-xs">Delivery Address</p><p className="font-medium">{dedupeAddressText(order.customer_delivery_address) || "—"}</p></div>
         </CardContent>
       </Card>
 

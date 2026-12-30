@@ -201,6 +201,7 @@ export const DEFAULT_MASTER_RECORDS: Record<LookupType, any[]> = {
   gps_company: [],
   gps_type: [],
   gps_installed_by: [],
+  insurance_company: [],
 };
 
 /**
@@ -257,6 +258,9 @@ export function formatDropdownLabel(type: LookupType, item: any): string {
 
     case 'bank_name':
       return formatBankLabel(item);
+
+    case 'insurance_company':
+      return item.short_name ? `${item.name} (${item.short_name})` : item.name;
 
     case 'fuel_type': {
       const pucc = item.pucc_applicable ?? item.puccApplicable;

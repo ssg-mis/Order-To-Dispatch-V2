@@ -435,7 +435,7 @@ export function PetrolPumpEffectiveDatesModalView({
       .join("; ")
   }
 
-  const { lockState, isLocked } = useHistoryLockStatus("petrol_pumps", petrolPumpId)
+  const { lockState, isLocked } = useHistoryLockStatus("petrol_pumps", petrolPumpId, activeSection)
 
   const handleSaveNewVersion = async () => {
     if (!newVersionForm.wefDate) {

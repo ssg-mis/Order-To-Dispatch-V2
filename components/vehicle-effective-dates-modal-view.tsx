@@ -356,7 +356,7 @@ export function VehicleEffectiveDatesModalView({
     return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
-  const { lockState, isLocked } = useHistoryLockStatus("vehicle_master", vehicleId)
+  const { lockState, isLocked } = useHistoryLockStatus("vehicle_master", vehicleId, activeSection)
 
   const handleSaveNewVersion = async () => {
     if (!newVersionForm.wefDate) {

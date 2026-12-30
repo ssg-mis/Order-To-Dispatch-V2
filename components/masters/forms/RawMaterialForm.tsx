@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Warehouse, Boxes, Receipt, Landmark, Plus, X } from "lucide-react"
 import { useToast } from "@/components/ui/use-toast"
@@ -256,51 +257,38 @@ export function RawMaterialForm({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5 min-w-0">
             <Label htmlFor="gst_rate_id" className="text-xs font-semibold text-slate-800">GST Rate</Label>
-            <Select
+            <ReferenceLookupSelect
+              type="gst_rate"
+              valueKey="id"
               value={rawMaterialForm.gst_rate_id ? String(rawMaterialForm.gst_rate_id) : ''}
+              formatLabel={(r) => (r.rate != null ? `${r.rate}%` : r.name)}
               onValueChange={val => attemptChange("GST Rate", "tax_compliance", () => setRawMaterialForm((prev: any) => ({...prev, gst_rate_id: val})))}
-            >
-              <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select GST rate" /></SelectTrigger>
-              <SelectContent>
-                {activeGstRates.map((r: any) => <SelectItem key={r.id} value={String(r.id)}>{r.rate != null ? `${r.rate}%` : r.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
+              placeholder="Select GST rate"
+            />
           </div>
           {rawMaterialForm.type_of_supply === 'Services' ? (
             <div className="space-y-1.5 min-w-0">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="sac_code_id" className="text-xs font-semibold text-slate-800">SAC Code</Label>
-                <Button type="button" variant="ghost" size="icon" className="h-6 w-6" onClick={() => openQuickAdd('sac_code', (id) => setRawMaterialForm((prev: any) => ({ ...prev, sac_code_id: String(id) })))}>
-                  <Plus className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <Select
+              <Label htmlFor="sac_code_id" className="text-xs font-semibold text-slate-800">SAC Code</Label>
+              <ReferenceLookupSelect
+                type="sac_code"
+                valueKey="id"
                 value={rawMaterialForm.sac_code_id ? String(rawMaterialForm.sac_code_id) : ''}
+                formatLabel={(r) => `${r.code} - ${r.name}`}
                 onValueChange={val => attemptChange("SAC Code", "tax_compliance", () => setRawMaterialForm((prev: any) => ({...prev, sac_code_id: val})))}
-              >
-                <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select SAC code" /></SelectTrigger>
-                <SelectContent>
-                  {activeSacCodes.map((r: any) => <SelectItem key={r.id} value={String(r.id)}>{r.code} - {r.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+                placeholder="Select SAC code"
+              />
             </div>
           ) : (
             <div className="space-y-1.5 min-w-0">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="hsn_code_id" className="text-xs font-semibold text-slate-800">HSN Code</Label>
-                <Button type="button" variant="ghost" size="icon" className="h-6 w-6" onClick={() => openQuickAdd('hsn_code', (id) => setRawMaterialForm((prev: any) => ({ ...prev, hsn_code_id: String(id) })))}>
-                  <Plus className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <Select
+              <Label htmlFor="hsn_code_id" className="text-xs font-semibold text-slate-800">HSN Code</Label>
+              <ReferenceLookupSelect
+                type="hsn_code"
+                valueKey="id"
                 value={rawMaterialForm.hsn_code_id ? String(rawMaterialForm.hsn_code_id) : ''}
+                formatLabel={(r) => `${r.code} - ${r.name}`}
                 onValueChange={val => attemptChange("HSN Code", "tax_compliance", () => setRawMaterialForm((prev: any) => ({...prev, hsn_code_id: val})))}
-              >
-                <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select HSN code" /></SelectTrigger>
-                <SelectContent>
-                  {activeHsnCodes.map((r: any) => <SelectItem key={r.id} value={String(r.id)}>{r.code} - {r.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+                placeholder="Select HSN code"
+              />
             </div>
           )}
         </div>
