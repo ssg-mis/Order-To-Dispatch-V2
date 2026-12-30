@@ -314,7 +314,7 @@ export function DepotEffectiveDatesModalView({
     return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
-  const { lockState, isLocked } = useHistoryLockStatus("depots", depotId)
+  const { lockState, isLocked } = useHistoryLockStatus("depots", depotId, activeSection)
 
   const handleSaveNewVersion = async () => {
     if (!newVersionForm.wefDate) {

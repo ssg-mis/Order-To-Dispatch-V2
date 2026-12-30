@@ -39,36 +39,26 @@ interface RtoCodeSelectProps {
   triggerClassName?: string
 }
 
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
+
 /** Shared RTO Code (Reference) dropdown used by Vehicle Master, Driver Master, and their History modals. */
 export function RtoCodeSelect({
-  id = "rto_id",
   value,
   onValueChange,
-  activeRtoCodes = [],
   placeholder = "Select RTO code",
   triggerClassName = "w-full text-xs",
 }: RtoCodeSelectProps) {
-  const resolvedRtoCodes = useActiveRtoCodes(activeRtoCodes)
   const stringValue = value ? String(value) : ""
 
   return (
-    <Select value={stringValue} onValueChange={onValueChange}>
-      <SelectTrigger id={id} className={triggerClassName}>
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent>
-        {resolvedRtoCodes.length === 0 ? (
-          <SelectItem value="__empty_rto__" disabled>
-            No active RTO codes found
-          </SelectItem>
-        ) : (
-          resolvedRtoCodes.map((r: any) => (
-            <SelectItem key={String(r.id)} value={String(r.id)}>
-              {r.code ? `${r.code} - ${r.rto_name || r.name}` : r.rto_name || r.name}
-            </SelectItem>
-          ))
-        )}
-      </SelectContent>
-    </Select>
+    <ReferenceLookupSelect
+      type="rto_code"
+      valueKey="id"
+      value={stringValue}
+      onValueChange={(val) => onValueChange(val)}
+      placeholder={placeholder}
+      searchPlaceholder="Search RTO code or city..."
+      className={triggerClassName}
+    />
   )
 }

@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Search, Shield } from "lucide-react"
 import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-field"
@@ -66,15 +67,23 @@ export function InsuranceDetailForm({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="insurance_company_name" className="text-xs font-semibold text-slate-800">Insurance Company Name *</Label>
-          <Input
-            id="insurance_company_name"
-            className="text-xs font-medium"
+          <ReferenceLookupSelect
+            type="insurance_company"
+            valueKey="name"
             value={insuranceDetailForm.insurance_company_name || ""}
-            onChange={e => {
-              const val = e.target.value
-              attemptChange("Insurance Company Name", () => setInsuranceDetailForm((prev: any) => ({...prev, insurance_company_name: val})))
+            legacyValue={insuranceDetailForm.insurance_company_name || ""}
+            onValueChange={(val, item) => {
+              attemptChange("Insurance Company Name", () =>
+                setInsuranceDetailForm((prev: any) => ({
+                  ...prev,
+                  insurance_company_name: val,
+                  short_name: item ? (item.short_name || "") : (val ? prev.short_name : ""),
+                }))
+              )
             }}
-            placeholder="Enter company name"
+            placeholder="Select insurance company..."
+            searchPlaceholder="Search insurance company or short name..."
+            emptyText="No insurance companies found."
           />
         </div>
       </div>
@@ -84,13 +93,10 @@ export function InsuranceDetailForm({
           <Label htmlFor="short_name" className="text-xs font-semibold text-slate-800">Short Name</Label>
           <Input
             id="short_name"
-            className="text-xs font-medium"
+            className="text-xs font-medium bg-slate-50 cursor-not-allowed"
             value={insuranceDetailForm.short_name || ""}
-            onChange={e => {
-              const val = e.target.value
-              attemptChange("Short Name", () => setInsuranceDetailForm((prev: any) => ({...prev, short_name: val})))
-            }}
-            placeholder="e.g. ICICI"
+            readOnly
+            placeholder="Auto-filled from Insurance Company"
           />
         </div>
         <div className="space-y-1.5">

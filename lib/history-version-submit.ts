@@ -63,13 +63,14 @@ export const MASTER_TYPE_TO_PENDING_SLUG: Record<string, string> = {
   simple_lookups: "lookups",
 }
 
-export function useHistoryLockStatus(masterType: string, recordId?: number | string | null) {
+/** Pass `section` for masters with several history tables, so only that table's pending change locks it. */
+export function useHistoryLockStatus(masterType: string, recordId?: number | string | null, section?: string) {
   const query = useQuery<HistoryLockState>({
-    queryKey: ["master-lock-status", masterType, recordId ?? null],
+    queryKey: ["master-lock-status", masterType, recordId ?? null, section ?? null],
     queryFn: async () => {
       if (!masterType || !recordId) return EMPTY_LOCK
       try {
-        const res = await masterHistoryApi.getLockStatus(masterType, recordId)
+        const res = await masterHistoryApi.getLockStatus(masterType, recordId, section)
         return res?.success && res?.data ? (res.data as HistoryLockState) : EMPTY_LOCK
       } catch {
         return EMPTY_LOCK

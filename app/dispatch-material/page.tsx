@@ -24,6 +24,8 @@ import { dispatchPlanningApi, customerApi, depotApi, skuApi } from "@/lib/api-se
 import { isStaleWriteError } from "@/lib/stale-write"
 import { extractErrorMessage } from "@/lib/error-message"
 import { generateDispatchSlipPdf } from "@/lib/dispatch-slip-pdf-lazy"
+import { pickLatestAuditTrail } from "@/lib/dispatch-slip-pdf"
+import { dedupeAddressText } from "@/lib/address"
 import { cn } from "@/lib/utils"
 import { OrderChargesPanel, useOrderCharges } from "@/components/order-punch/order-charges-panel"
 import { useAuth } from "@/hooks/use-auth"
@@ -393,15 +395,10 @@ export default function DispatchMaterialPage() {
           const date = new Date().toLocaleDateString('en-GB')
           const commitmentNo = firstProd.orderNo || "—"
           const reference = getSlipReference(firstProd)
-          const place = firstProd.address || firstProd.customer_delivery_address || firstProd.customer_address || "—"
+          const place = dedupeAddressText(firstProd.address || firstProd.customer_delivery_address || firstProd.customer_address) || "—"
           const partyMo = firstProd.whatsapp || firstProd.customer_contact_person_whatsapp_no || firstProd.party_mo || firstProd.mobile || "—"
           const processId = firstProd.processid || firstProd.process_id || firstProd.processId || "—"
-          const punchBy = firstProd.order_punch_user || "—"
-          const punchAt = firstProd.order_punch_at || null
-          const preApproveBy = firstProd.pre_approval_user || "—"
-          const preApproveAt = firstProd.actual_1 || null
-          const approveBy = firstProd.order_approval_user || "—"
-          const approveAt = firstProd.actual_2 || null
+          const { punchBy, punchAt, preApproveBy, preApproveAt, approveBy, approveAt } = pickLatestAuditTrail(partyProducts)
           const status = firstProd.has_prior_dispatch ? "Pending" : "Original"
           const categories: Record<string, any[]> = { "RICE OIL": [], "SOYA OIL": [], "PALM OIL": [], "OTHERS": [] }
           partyProducts.forEach((prod: any) => {
@@ -511,22 +508,23 @@ export default function DispatchMaterialPage() {
     return Object.entries(partyGroups).map(([party, partyProducts]) => {
       const firstProd = partyProducts[0]
       const reference = getSlipReference(firstProd)
+      const { punchBy, punchAt, preApproveBy, preApproveAt, approveBy, approveAt } = pickLatestAuditTrail(partyProducts)
       return {
         party,
         commitmentNo: firstProd.orderNo || "—",
         date: new Date().toLocaleDateString('en-GB'),
         referenceLabel: reference.label,
         referenceValue: reference.value,
-        place: firstProd.address || firstProd.customer_delivery_address || firstProd.customer_address || "—",
+        place: dedupeAddressText(firstProd.address || firstProd.customer_delivery_address || firstProd.customer_address) || "—",
         partyMo: firstProd.whatsapp || firstProd.customer_contact_person_whatsapp_no || firstProd.party_mo || firstProd.mobile || "—",
         status: firstProd.has_prior_dispatch ? "Pending" : "Original",
         processId: firstProd.processid || firstProd.process_id || firstProd.processId || "—",
-        punchBy: firstProd.order_punch_user || "—",
-        punchAt: firstProd.order_punch_at || null,
-        preApproveBy: firstProd.pre_approval_user || "—",
-        preApproveAt: firstProd.actual_1 || null,
-        approveBy: firstProd.order_approval_user || "—",
-        approveAt: firstProd.actual_2 || null,
+        punchBy,
+        punchAt,
+        preApproveBy,
+        preApproveAt,
+        approveBy,
+        approveAt,
         products: partyProducts.map((prod: any) => {
           const qty = parseFloat(String(getProductQty(prod) || "0"))
           return {

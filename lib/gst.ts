@@ -108,6 +108,86 @@ export function calcOrderGstBreakdown(
   }
 }
 
+export interface OrderPunchGstRow {
+  productName?: string | null
+  skuId?: number | null
+  rate: number
+  nosPerMainUom: number
+  qty: number
+  gstRatePercent: number | null
+}
+
+/**
+ * Per-order GST calculation + missing-SKU-GST check for Order Punch & Modify Order.
+ * Uses each selected SKU's Master GST % (`gst_rate_percent`) directly instead of a hardcoded default.
+ */
+export function calcOrderItemsGstSummary(
+  rows: OrderPunchGstRow[],
+  ledgerChargesTotal: number,
+  gstSupplyType: "INTRA" | "INTER" | null,
+) {
+  const missingProductsSet = new Set<string>()
+  const distinctRatesSet = new Set<number>()
+  let hasSelectedProducts = false
+  let itemsTaxable = 0
+  let cgstSum = 0
+  let sgstSum = 0
+  let igstSum = 0
+
+  const lineResults = rows.map((row) => {
+    const label = String(row.productName || "").trim()
+    const hasProduct = Boolean(row.skuId || label)
+    if (hasProduct) hasSelectedProducts = true
+    const pct = row.gstRatePercent != null && Number.isFinite(row.gstRatePercent) ? row.gstRatePercent : null
+    const missing = hasProduct && pct === null
+    if (missing) missingProductsSet.add(label || "a product")
+    if (!missing && hasProduct && pct !== null) distinctRatesSet.add(pct)
+
+    const taxable = pct === null ? null : calcInclusiveLineTaxable(row.rate, row.nosPerMainUom, row.qty, pct)
+    if (taxable !== null) {
+      itemsTaxable += taxable
+      const lineTax = (taxable * pct!) / 100
+      if (gstSupplyType === "INTRA") {
+        cgstSum += round2(lineTax / 2)
+        sgstSum += round2(lineTax / 2)
+      } else if (gstSupplyType === "INTER") {
+        igstSum += round2(lineTax)
+      }
+    }
+    return { hasProduct, pct, missing, taxable }
+  })
+
+  const missingProducts = Array.from(missingProductsSet)
+  const missingGstRate = missingProducts.length > 0
+  const distinctRates = Array.from(distinctRatesSet).sort((a, b) => a - b)
+  const uniformRate = !missingGstRate && distinctRates.length === 1 ? distinctRates[0] : null
+  const roundedItemsTaxable = round2(itemsTaxable)
+  const taxableWithCharges = missingGstRate ? null : round2(roundedItemsTaxable + ledgerChargesTotal)
+  const orderCgst = round2(cgstSum)
+  const orderSgst = round2(sgstSum)
+  const orderIgst = round2(igstSum)
+  const totalGstAmount = gstSupplyType === null ? 0 : gstSupplyType === "INTRA" ? round2(orderCgst + orderSgst) : orderIgst
+  const orderRawTotal = taxableWithCharges === null ? null : round2(taxableWithCharges + totalGstAmount)
+  const orderRoundedTotal = orderRawTotal === null ? null : Math.round(orderRawTotal)
+  const orderRoundOff = orderRoundedTotal === null || orderRawTotal === null ? null : round2(orderRoundedTotal - orderRawTotal)
+
+  return {
+    lineResults,
+    hasSelectedProducts,
+    missingProducts,
+    missingGstRate,
+    distinctRates,
+    uniformRate,
+    taxableWithCharges,
+    orderCgst,
+    orderSgst,
+    orderIgst,
+    orderRoundedTotal,
+    orderRoundOff,
+    complete: !missingGstRate && gstSupplyType !== null,
+  }
+}
+
 export interface GstRateGroup {
   pct: number
   taxable: number

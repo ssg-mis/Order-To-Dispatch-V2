@@ -180,6 +180,7 @@ const CATEGORY_GROUPS: CategoryGroup[] = [
       { key: "msme_activity_type", label: "MSME Activity Type", shortDesc: "Manufacturing / Services / Traders", icon: Building2 },
       { key: "fssai_licence_type", label: "FSSAI Licence Type", shortDesc: "Registration / State / National", icon: ShieldCheck },
       { key: "bank_name", label: "Bank Name", shortDesc: "Approved banking institutions", icon: CreditCard },
+      { key: "insurance_company", label: "Insurance Company", shortDesc: "Insurance company name & short name", icon: ShieldCheck },
       { key: "transaction_type", label: "Transaction Type", shortDesc: "NEFT, RTGS, UPI, Cheque, Cash", icon: CreditCard },
       { key: "stock_category", label: "Stock Category", shortDesc: "Bulk Packaging, Retail Packaging", icon: Layers },
       { key: "oil_type", label: "Oil Type", shortDesc: "Rice Bran, Soya Bean, Palm Olein Refined Oil", icon: Tag },
@@ -747,6 +748,16 @@ export function ReferenceDataTab({
         break
       }
 
+      case "insurance_company": {
+        if (!formData.name?.trim()) errors.name = "Insurance Company Name is required"
+        if (!formData.short_name?.trim()) errors.short_name = "Short Name is required (e.g. TNIA, ICICI)"
+        const dupIns = activeExisting.some(
+          (b) => b.name?.toLowerCase().trim() === formData.name?.toLowerCase().trim()
+        )
+        if (dupIns) errors.name = "An insurance company with this name already exists"
+        break
+      }
+
       case "thana": {
         if (!formData.name?.trim()) errors.name = "Thana Name is required"
         if (!formData.state_id) errors.state_id = "Please select a State"
@@ -927,6 +938,10 @@ export function ReferenceDataTab({
         payload.short_name = (formData.short_name || "").trim().toUpperCase()
         payload.country = (formData.country || "").trim()
         formattedDisplayName = formatBankLabel(payload)
+      } else if (selectedCategory === "insurance_company") {
+        payload.name = formData.name.trim()
+        payload.short_name = (formData.short_name || "").trim().toUpperCase()
+        formattedDisplayName = payload.short_name ? `${payload.name} (${payload.short_name})` : payload.name
       } else if (selectedCategory === "thana") {
         payload.name = formData.name.trim()
         payload.state_id = parseInt(formData.state_id, 10)
@@ -1263,6 +1278,17 @@ export function ReferenceDataTab({
             label: "Dropdown Display",
             sort: (i) => formatBankLabel(i),
             cell: (i) => <TableCell className="text-[11px] text-slate-500 font-medium">{formatBankLabel(i)}</TableCell>,
+          },
+        ]
+        break
+      case "insurance_company":
+        cols = [
+          { key: "name", label: "Insurance Company Name", sort: (i) => i.name, cell: nameCell },
+          {
+            key: "short_name",
+            label: "Short Name",
+            sort: (i) => i.short_name || "",
+            cell: (i) => <TableCell className="font-mono font-bold text-primary text-xs">{i.short_name || "—"}</TableCell>,
           },
         ]
         break
@@ -3002,12 +3028,46 @@ export function ReferenceDataTab({
               </>
             )}
 
+            {selectedCategory === "insurance_company" && (
+              <>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="dlg_ins_name">
+                    Insurance Company Name <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    id="dlg_ins_name"
+                    value={formData.name || ""}
+                    onChange={(e) => handleFieldChange("name", e.target.value)}
+                    placeholder="e.g. The New India Assurance Co. Ltd."
+                  />
+                  {formErrors.name && <p className="text-[11px] text-red-500 font-medium">{formErrors.name}</p>}
+                </div>
+
+                <div className="grid gap-1.5">
+                  <Label htmlFor="dlg_ins_short">
+                    Short Name <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    id="dlg_ins_short"
+                    value={formData.short_name || ""}
+                    maxLength={20}
+                    onChange={(e) => handleFieldChange("short_name", e.target.value.toUpperCase())}
+                    placeholder="e.g. TNIA, ICICI, HDFC"
+                  />
+                  {formErrors.short_name && (
+                    <p className="text-[11px] text-red-500 font-medium">{formErrors.short_name}</p>
+                  )}
+                </div>
+              </>
+            )}
+
             {/* Default Generic Form Fields */}
             {![
               "city",
               "post",
               "thana",
               "bank_name",
+              "insurance_company",
               "state",
               "district",
               "sub_district",
@@ -3057,6 +3117,7 @@ export function ReferenceDataTab({
               "post",
               "thana",
               "bank_name",
+              "insurance_company",
               "state",
               "district",
               "sub_district",

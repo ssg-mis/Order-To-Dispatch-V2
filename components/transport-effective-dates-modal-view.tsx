@@ -452,7 +452,7 @@ export function TransportEffectiveDatesModalView({
       .join("; ")
   }
 
-  const { lockState, isLocked } = useHistoryLockStatus("transport_master", transportId)
+  const { lockState, isLocked } = useHistoryLockStatus("transport_master", transportId, activeSection)
 
   const handleSaveNewVersion = async () => {
     if (!newVersionForm.wefDate) {

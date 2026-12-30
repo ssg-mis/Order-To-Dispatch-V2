@@ -3,11 +3,10 @@
 import React from "react"
 import { Landmark } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Combobox } from "@/components/ui/combobox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { formatBankLabel, bankSearchKeywords } from "@/lib/dropdown-masters"
 import type { CustomerBankAccount } from "../types"
 
 interface BankDetailsSectionProps {
@@ -88,12 +87,9 @@ export function BankDetailsSection({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold text-slate-800">Bank Name</Label>
-              <Combobox
-                options={activeBankNames.map((b: any) => ({
-                  value: String(b.id),
-                  label: formatBankLabel(b),
-                  keywords: bankSearchKeywords(b),
-                }))}
+              <ReferenceLookupSelect
+                type="bank_name"
+                valueKey="id"
                 value={bank.bank_name_id ? String(bank.bank_name_id) : ""}
                 onValueChange={(val) => {
                   attempt(`Bank Name (Account ${index + 1})`, () => {
@@ -101,7 +97,7 @@ export function BankDetailsSection({
                   })
                 }}
                 placeholder="Select bank"
-                searchPlaceholder="Search bank..."
+                searchPlaceholder="Search bank or short name..."
               />
             </div>
 

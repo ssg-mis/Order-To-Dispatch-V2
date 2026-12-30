@@ -12,21 +12,21 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Calendar } from "@/components/ui/calendar"
 import { resolveStateName, gstSupplyTypeOf } from "@/lib/gst-state"
-import { calcInclusiveLineTaxable, calcOrderGstBreakdown } from "@/lib/gst"
+import { calcOrderItemsGstSummary } from "@/lib/gst"
 import { LedgerChargesEditor, incompleteChargeIndex, validCharges, chargesTotal, type ChargeRow } from "@/components/order-punch/ledger-charges-editor"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Save, FileUp, Plus, Trash2, CalendarIcon, Pencil, CheckCircle2 } from "lucide-react"
 import { WhatsAppOrderPopup, buildOrderWhatsAppMessage } from "@/components/order-punch/whatsapp-order-popup"
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/hooks/use-auth"
-import { orderApi, customerApi, depotApi, skuApi, brokerApi, salespersonApi, conversionFormulaApi, returnApi } from "@/lib/api-service"
+import { orderApi, customerApi, depotApi, skuApi, brokerApi, salespersonApi, conversionFormulaApi, returnApi, lookupApi } from "@/lib/api-service"
 import { extractErrorMessage } from "@/lib/error-message"
 import { AsyncCombobox } from "@/components/ui/async-combobox"
 import { fetchCustomerDropdownOptions, customerApprovalState } from "@/components/order-punch/customer-dropdown"
 import { CustomerMasterDialog } from "@/components/masters/modals/customer-master-dialog"
 import { useStatesMap } from "@/hooks/use-states-map"
 import { useCustomerAddresses, formatCustomerAddress, type CustomerAddressOption } from "@/hooks/use-customer-addresses"
-import { formatAddressForPrint } from "@/lib/address"
+import { formatAddressForPrint, dedupeAddressText } from "@/lib/address"
 import { format } from "date-fns"
 import { cn, fuzzyMatch } from "@/lib/utils"
 import { fmtNum, fmtAmount } from "@/lib/table-format"
@@ -77,6 +77,7 @@ type ProductItem = {
   oilType: string
   skuWeight: string
   nosPerMainUom: string
+  gstRatePercent?: number | null
 }
 
 type PreApprovalProduct = {
@@ -378,8 +379,40 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   const [isDeliveryDatePickerOpen, setIsDeliveryDatePickerOpen] = useState(false)
   const [isFuturePeriodDatePickerOpen, setIsFuturePeriodDatePickerOpen] = useState(false)
   const [salespersonName, setSalespersonName] = useState<string>("")
-  const [gstRatePercent, setGstRatePercent] = useState<string>("5")
   const [chargeRows, setChargeRows] = useState<ChargeRow[]>([])
+
+  const { data: gstRateById = {} } = useQuery<Record<string, number>>({
+    queryKey: ["lookup-gst-rate-map"],
+    staleTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      const res = await lookupApi.getAll("gst_rate", { page: 1, limit: 1000, all: "true" })
+      if (!res?.success) return {}
+      const map: Record<string, number> = {}
+      ;(res.data?.items || []).forEach((it: any) => {
+        const id = it.id ?? it.lookup_id
+        const pct = parseFloat(it.rate)
+        if (id != null && Number.isFinite(pct)) map[String(id)] = pct
+      })
+      return map
+    },
+  })
+
+  const resolveProductGstPercent = (p: ProductItem): number | null => {
+    if (p.gstRatePercent != null && Number.isFinite(Number(p.gstRatePercent))) return Number(p.gstRatePercent)
+    const sku =
+      (p.skuId != null ? skus.find((s: any) => Number(s.id) === Number(p.skuId)) : undefined) ||
+      (p.productName ? skuRegistryRef.current[p.productName] : undefined) ||
+      (p.productName ? skus.find((s: any) => s.sku_name === p.productName) : undefined)
+    if (!sku) return null
+    if (sku.gst_rate_percent != null && Number.isFinite(Number(sku.gst_rate_percent))) {
+      return Number(sku.gst_rate_percent)
+    }
+    const gid = sku.gst_rate_id ?? sku.gstRateId
+    if (gid != null && gstRateById[String(gid)] != null) {
+      return gstRateById[String(gid)]
+    }
+    return null
+  }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -425,8 +458,8 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     setGst(initialOrder.gst || "")
     setContactPerson(initialOrder.customer_contact_person_name || "")
     setWhatsappNo(initialOrder.customer_contact_person_whatsapp_no || "")
-    setCustomerAddress(initialOrder.customer_address || "")
-    const deliv = initialOrder.customer_delivery_address || initialOrder.customer_address || ""
+    setCustomerAddress(dedupeAddressText(initialOrder.customer_address || ""))
+    const deliv = dedupeAddressText(initialOrder.customer_delivery_address || initialOrder.customer_address || "")
     setDeliveryAddress(deliv)
     setSameAsCustomerAddress(!initialOrder.customer_delivery_address || initialOrder.customer_delivery_address === initialOrder.customer_address)
     setBrokerName(initialOrder.broker_name || "")
@@ -478,6 +511,9 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
           oilType: it.oil_type || "",
           skuWeight: it.sku_weight != null ? String(it.sku_weight) : (reg?.sku_weight != null ? String(reg.sku_weight) : ""),
           nosPerMainUom: it.nos_per_main_uom != null ? String(it.nos_per_main_uom) : (reg?.nos_per_main_uom != null ? String(reg.nos_per_main_uom) : ""),
+          gstRatePercent: it.gst_rate_percent != null && Number.isFinite(Number(it.gst_rate_percent))
+            ? Number(it.gst_rate_percent)
+            : (reg?.gst_rate_percent != null && Number.isFinite(Number(reg.gst_rate_percent)) ? Number(reg.gst_rate_percent) : null),
         }
       })
       setProducts(mappedItems)
@@ -506,6 +542,10 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
         skipCustomerAutofillRef.current = true
         setCustomerName(`${existing.customer_name}|${existing.gstin || ""}|${existing.id}`)
       } else {
+        if (initialOrder.customer_name) {
+          skipCustomerAutofillRef.current = true
+          setCustomerName(`${initialOrder.customer_name}|${initialOrder.gst || ""}|${initialOrder.customer_id}`)
+        }
         customerApi.getById(initialOrder.customer_id).then((res: any) => {
           const rec = res?.data?.customer || res?.data
           if (rec?.id) {
@@ -602,9 +642,11 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
       return
     }
     if (customerType === "existing" && customerName) {
-      // Find customer in the fetched list using unique combination
-      const [name, gstin] = customerName.split('|')
-      const selectedCustomer = customers.find(c => c.customer_name === name && (c.gstin || '') === gstin)
+      // Find customer in the fetched list using id first, falling back to name + gstin
+      const [name, gstin, idStr] = customerName.split('|')
+      const selectedCustomer =
+        (idStr ? customers.find(c => String(c.id) === idStr) : undefined) ||
+        customers.find(c => c.customer_name === name && (c.gstin || '') === gstin)
 
       if (selectedCustomer) {
         setGst(selectedCustomer.gstin || "")
@@ -680,8 +722,11 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   // Track which fields are auto-filled from the database
   const selectedCustomerRecord = customerType === "existing" && customerName
     ? (() => {
-      const [name, gstin] = customerName.split('|')
-      return customers.find(c => c.customer_name === name && (c.gstin || '') === gstin)
+      const [name, gstin, idStr] = customerName.split('|')
+      return (
+        (idStr ? customers.find(c => String(c.id) === idStr) : undefined) ||
+        customers.find(c => c.customer_name === name && (c.gstin || '') === gstin)
+      )
     })()
     : null;
 
@@ -1107,6 +1152,15 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
       return
     }
 
+    if (mode === "confirm" && orderCategory !== "Sales Return" && (orderType === "regular" || orderType === "pre-approval") && gstSummary.missingGstRate) {
+      toast({
+        title: "GST Rate Not Set In SKU Master",
+        description: `GST rate not set for ${gstSummary.missingProducts.join(", ")} in the SKU master. Set it there first - the tax summary and the amount cannot be calculated without it.`,
+        variant: "destructive",
+      })
+      return
+    }
+
     setSubmittingAction(mode)
 
     try {
@@ -1454,6 +1508,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
             oilType: "",
             skuWeight: "",
             nosPerMainUom: "",
+            gstRatePercent: null,
           };
         })
       );
@@ -1474,6 +1529,11 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
             altUom: selectedSku.alternate_uom || "",
             skuWeight: selectedSku.sku_weight != null ? String(selectedSku.sku_weight) : "",
             nosPerMainUom: selectedSku.nos_per_main_uom != null ? String(selectedSku.nos_per_main_uom) : "",
+            gstRatePercent: selectedSku.gst_rate_percent != null && Number.isFinite(Number(selectedSku.gst_rate_percent))
+              ? Number(selectedSku.gst_rate_percent)
+              : (selectedSku.gst_rate_id != null && gstRateById[String(selectedSku.gst_rate_id)] != null
+                ? gstRateById[String(selectedSku.gst_rate_id)]
+                : null),
           };
         })
       );
@@ -1578,7 +1638,6 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     setAdvanceAmount("")
     setFuturePeriodDate("")
     setOrderPunchRemarks("")
-    setGstRatePercent("5")
     setChargeRows([])
     setSoFile(null)
     setExistingSoUrl(null)
@@ -1614,26 +1673,32 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
 
   console.log("[GST DEBUG] depoName:", depoName, "| billingDepot:", billingDepot?.depot_name, "| billingState:", billingState, "| shippingState:", shippingState, "| gstSupplyType:", gstSupplyType)
 
-  const numericGstRate = parseFloat(gstRatePercent) || 0
-  // Rate is GST-inclusive: back out GST per main UOM (`(rate * nos) / (1 + gst%)`, rounded to 2 dp)
-  // so line TAXABLE AMOUNT, TOTAL TAXABLE AMOUNT, and the GST breakdown all agree.
-  const itemsTaxable = products.reduce((sum, p) => {
-    const rate = parseFloat(p.rate) || 0
-    const nos = parseFloat(p.nosPerMainUom) || 0
-    const qty = parseFloat(p.orderQty) || 0
-    return sum + calcInclusiveLineTaxable(rate, nos, qty, numericGstRate)
-  }, 0)
-
   const ledgerChargesTotal = chargesTotal(chargeRows)
+  const gstSummary = calcOrderItemsGstSummary(
+    products.map((p) => ({
+      productName: p.productName,
+      skuId: p.skuId ?? null,
+      rate: parseFloat(p.rate) || 0,
+      nosPerMainUom: parseFloat(p.nosPerMainUom) || 0,
+      qty: parseFloat(p.orderQty) || 0,
+      gstRatePercent: resolveProductGstPercent(p),
+    })),
+    ledgerChargesTotal,
+    gstSupplyType,
+  )
   const {
-    halfRate,
+    missingProducts,
+    missingGstRate,
+    distinctRates,
+    uniformRate,
     taxableWithCharges,
     orderCgst,
     orderSgst,
     orderIgst,
     orderRoundedTotal,
     orderRoundOff,
-  } = calcOrderGstBreakdown(itemsTaxable, ledgerChargesTotal, numericGstRate, gstSupplyType)
+  } = gstSummary
+  const halfRate = uniformRate != null ? uniformRate / 2 : 0
 
   return (
     <>
@@ -1829,6 +1894,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                 disabled={!depoName}
                 searchPlaceholder="Search by name, city, state, GST, mobile or contact person..."
                 value={customerName}
+                displayLabel={selectedCustomerRecord?.customer_name || (customerType === "existing" && customerName ? customerName.split('|')[0] : "") || initialOrder?.customer_name || ""}
                 onValueChange={setCustomerName}
                 onSelectOption={(opt: any) => {
                   if (opt?.original) {
@@ -1844,7 +1910,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                   // server-side (not by loading every customer and filtering in the browser).
                   return fetchCustomerDropdownOptions(search, page, selectedDepot?.id, 20, { includePending: true })
                 }}
-                reloadToken={customerListReloadToken}
+                reloadToken={`${customerListReloadToken}:${depots.find(d => d.depot_name === depoName)?.id ?? ""}`}
                 fixedPosition
                 onBeforeSelect={(opt: any) => {
                   if (customerApprovalState(opt.original || {}) === "pending") {
@@ -2410,13 +2476,20 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                         <Input
                           readOnly
                           value={(() => {
-                            const rate = parseFloat(product.rate) || 0;
-                            const nos = parseFloat(product.nosPerMainUom) || 0;
-                            const qty = parseFloat(product.orderQty) || 0;
-                            return `₹${fmtAmount(calcInclusiveLineTaxable(rate, nos, qty, numericGstRate), 2)}`;
+                            const lineRes = gstSummary.lineResults[idx];
+                            if (lineRes?.missing) return "—";
+                            return `₹${fmtAmount(lineRes?.taxable ?? 0, 2)}`;
                           })()}
-                          className="bg-background h-11 min-w-[120px] border-slate-200 font-semibold text-blue-600 text-base px-3"
+                          className={cn(
+                            "bg-background h-11 min-w-[120px] border-slate-200 font-semibold text-base px-3",
+                            gstSummary.lineResults[idx]?.missing ? "border-red-300 bg-red-50 text-red-700" : "text-blue-600"
+                          )}
                         />
+                        {gstSummary.lineResults[idx]?.missing && (
+                          <p className="text-[10px] font-semibold text-red-600 leading-tight">
+                            GST rate not set in SKU Master
+                          </p>
+                        )}
                       </div>
 
 
@@ -2467,32 +2540,41 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                     </div>
                     <div className="space-y-0.5">
                       <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Taxable Amount (₹)</p>
-                      <p className="text-sm font-bold text-blue-700">
-                        {fmtAmount(taxableWithCharges, 2)}
+                      <p className={cn("text-sm font-bold", missingGstRate ? "text-red-600" : "text-blue-700")}>
+                        {taxableWithCharges === null ? "—" : fmtAmount(taxableWithCharges, 2)}
                       </p>
                     </div>
                   </div>
                 )}
                 {products.length > 0 && (
                   <div className="border border-slate-200 rounded-xl bg-white overflow-hidden shadow-xs">
-                    <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 flex-wrap">
                       <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">GST Breakdown (Indicative)</p>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] font-bold text-slate-500">GST Rate:</span>
-                        <input
-                          type="number"
-                          step="0.1"
-                          min="0"
-                          max="100"
-                          value={gstRatePercent}
-                          onChange={(e) => setGstRatePercent(e.target.value)}
-                          placeholder="5"
-                          className="w-14 h-5 px-1 text-[11px] font-mono font-bold text-blue-700 bg-white border border-slate-300 rounded text-right focus:outline-none focus:border-blue-500"
-                        />
-                        <span className="text-[10px] font-bold text-slate-600">%</span>
+                        <span className={cn(
+                          "rounded-full px-2.5 py-0.5 text-[10px] font-bold",
+                          missingGstRate
+                            ? "bg-red-100 text-red-700"
+                            : distinctRates.length > 0
+                              ? "bg-blue-50 text-blue-700 border border-blue-200"
+                              : "bg-slate-100 text-slate-600"
+                        )}>
+                          {missingGstRate
+                            ? "GST Rate: Missing in SKU Master"
+                            : uniformRate !== null
+                              ? `GST Rate: ${uniformRate}% (SKU Master)`
+                              : distinctRates.length > 1
+                                ? `GST Rates: ${distinctRates.map((r) => `${r}%`).join(", ")} (SKU Master)`
+                                : "GST Rate: From SKU Master"}
+                        </span>
                       </div>
                     </div>
                     <div className="p-4 max-w-sm ml-auto space-y-2 text-xs">
+                      {missingGstRate && (
+                        <p className="mb-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700">
+                          GST rate not set for {missingProducts.join(", ") || "a product"} in the SKU master. Set it there first - the tax summary and the amount cannot be calculated without it.
+                        </p>
+                      )}
                       {/* Same / Other State is auto-detected from the Depot and Customer masters */}
                       <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
                         <div className="flex items-center justify-between gap-2">
@@ -2512,7 +2594,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                         )}
                       </div>
 
-                      {gstSupplyType === null ? (
+                      {missingGstRate || gstSupplyType === null ? (
                         <div className="flex items-center justify-between">
                           <span className="text-[10px] font-black uppercase text-slate-500">CGST / SGST / IGST (₹)</span>
                           <span className="font-mono font-bold text-slate-400">—</span>
@@ -2520,29 +2602,35 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                       ) : gstSupplyType === "INTRA" ? (
                         <>
                           <div className="flex justify-between items-center">
-                            <span className="font-black uppercase text-slate-500 text-[10px]">CGST ({halfRate.toFixed(1)}%) (₹)</span>
+                            <span className="font-black uppercase text-slate-500 text-[10px]">
+                              CGST{uniformRate != null ? ` (${halfRate.toFixed(1)}%)` : ""} (₹)
+                            </span>
                             <span className="font-mono font-bold text-slate-700">{fmtAmount(orderCgst, 2)}</span>
                           </div>
                           <div className="flex justify-between items-center">
-                            <span className="font-black uppercase text-slate-500 text-[10px]">SGST ({halfRate.toFixed(1)}%) (₹)</span>
+                            <span className="font-black uppercase text-slate-500 text-[10px]">
+                              SGST{uniformRate != null ? ` (${halfRate.toFixed(1)}%)` : ""} (₹)
+                            </span>
                             <span className="font-mono font-bold text-slate-700">{fmtAmount(orderSgst, 2)}</span>
                           </div>
                         </>
                       ) : (
                         <div className="flex justify-between items-center">
-                          <span className="font-black uppercase text-slate-500 text-[10px]">IGST ({numericGstRate.toFixed(1)}%) (₹)</span>
+                          <span className="font-black uppercase text-slate-500 text-[10px]">
+                            IGST{uniformRate != null ? ` (${uniformRate.toFixed(1)}%)` : ""} (₹)
+                          </span>
                           <span className="font-mono font-bold text-slate-700">{fmtAmount(orderIgst, 2)}</span>
                         </div>
                       )}
                       <div className="flex justify-between items-center">
                         <span className="font-black uppercase text-slate-500 text-[10px]">Round Off (₹)</span>
                         <span className="font-mono font-bold text-slate-500">
-                          {gstSupplyType === null ? "—" : `${orderRoundOff >= 0 ? "+" : "-"}${fmtAmount(Math.abs(orderRoundOff), 2)}`}
+                          {missingGstRate || gstSupplyType === null || orderRoundOff === null ? "—" : `${orderRoundOff >= 0 ? "+" : "-"}${fmtAmount(Math.abs(orderRoundOff), 2)}`}
                         </span>
                       </div>
                       <div className="flex justify-between items-center border-t border-slate-200 pt-2 mt-1">
                         <span className="font-black uppercase text-slate-800 text-[11px]">Total Order Value (₹)</span>
-                        <span className="font-mono font-black text-blue-700 text-sm">{gstSupplyType === null ? "—" : fmtAmount(orderRoundedTotal, 2)}</span>
+                        <span className="font-mono font-black text-blue-700 text-sm">{missingGstRate || gstSupplyType === null || orderRoundedTotal === null ? "—" : fmtAmount(orderRoundedTotal, 2)}</span>
                       </div>
                     </div>
                   </div>
@@ -2574,6 +2662,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                 placeholder={isLoadingBrokers ? "Loading..." : "Select broker"}
                 searchPlaceholder="Search brokers..."
                 value={brokerName}
+                displayLabel={brokerName || initialOrder?.broker_name || ""}
                 onValueChange={setBrokerName}
                 onSelectOption={(opt: any) => {
                   if (opt?.original) {
@@ -2617,6 +2706,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                 placeholder={isLoadingSalespersons ? "Loading..." : "Select salesperson"}
                 searchPlaceholder="Search salespersons..."
                 value={salespersonName}
+                displayLabel={salespersonName || initialOrder?.salesperson_name || ""}
                 onValueChange={setSalespersonName}
                 onSelectOption={(opt: any) => {
                   if (opt?.original) {

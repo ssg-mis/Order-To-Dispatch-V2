@@ -75,7 +75,6 @@ export function CustomerEffectiveDatesModalView({
   const queryClient = useQueryClient()
   const { toast } = useToast()
 
-  const { lockState, isLocked } = useHistoryLockStatus("customers", customerId)
   const getTodayStr = () => {
     const d = new Date()
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
@@ -94,6 +93,7 @@ export function CustomerEffectiveDatesModalView({
   }, []);
 
   const [activeSection, setActiveSection] = useState<SectionType>(initialSection)
+  const { lockState, isLocked } = useHistoryLockStatus("customers", customerId, activeSection)
   const [isAdding, setIsAdding] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [newVersionForm, setNewVersionForm] = useState<Record<string, any>>({

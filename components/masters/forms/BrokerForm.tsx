@@ -6,6 +6,7 @@ import React from "react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { Combobox } from "@/components/ui/combobox"
 import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-field"
 import { Briefcase, Receipt, Building2, ShieldCheck, FileText, Percent } from "lucide-react"
@@ -226,11 +227,12 @@ export function BrokerForm({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-800">State</Label>
-            <Combobox
-              options={activeStates.map((s: any) => ({ value: String(s.id), label: [s.gst_state_code, s.short_name, s.state_name].filter(Boolean).join(" ") }))}
+            <ReferenceLookupSelect
+              type="state"
+              valueKey="id"
               value={brokerForm.state_id ? String(brokerForm.state_id) : ""}
-              onValueChange={val => {
-                const selected = activeStates.find((s: any) => String(s.id) === val)
+              onValueChange={(val, item) => {
+                const selected = item || activeStates.find((s: any) => String(s.id) === val)
                 handleBrokerFieldChangeAttempt('State', 'gst', () => setBrokerForm((prev: any) => ({ ...prev, state_id: val ? parseInt(val, 10) : null, state: selected?.state_name || brokerForm.state })))
               }}
               placeholder="Select state"

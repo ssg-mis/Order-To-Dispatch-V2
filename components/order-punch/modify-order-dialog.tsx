@@ -28,12 +28,13 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { AsyncCombobox } from "@/components/ui/async-combobox"
 import { useToast } from "@/hooks/use-toast"
-import { orderApi, customerApi, depotApi, brokerApi, skuApi } from "@/lib/api-service"
+import { orderApi, customerApi, depotApi, brokerApi, skuApi, lookupApi } from "@/lib/api-service"
 import { fetchCustomerDropdownOptions, fetchDepotDropdownOptions } from "@/components/order-punch/customer-dropdown"
 import { useStatesMap } from "@/hooks/use-states-map"
-import { calcInclusiveLineTaxable, calcOrderGstBreakdown } from "@/lib/gst"
+import { calcOrderItemsGstSummary } from "@/lib/gst"
 import { useCustomerAddresses, formatCustomerAddress, type CustomerAddressOption } from "@/hooks/use-customer-addresses"
 import { cn } from "@/lib/utils"
+import { dedupeAddressText } from "@/lib/address"
 import { fmtNum, fmtAmount } from "@/lib/table-format"
 import { fmtWeight } from "@/lib/weight-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
@@ -96,8 +97,8 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
   const statesById = useStatesMap()
   const { addresses: addressOptions, hasMultiple: hasMultipleAddresses } = useCustomerAddresses(customerRecord?.id ?? null, statesById)
 
-  // GST breakdown (indicative, same maths as Add Order): rate is GST-inclusive.
-  const [gstRatePercent, setGstRatePercent] = useState("5")
+  // GST breakdown (indicative, same maths as Add Order): rate is GST-inclusive, resolved from SKU Master.
+  const [gstRateById, setGstRateById] = useState<Record<string, number>>({})
   const skuOf = (skuId?: number) => skuList.find((s: any) => s.id === skuId)
   const billingState = resolveStateName(depotRecord, statesById)
   // ship-to state from the MASTER (selected saved address, else the customer record) - not parsed from text
@@ -107,22 +108,42 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
   const gstSupplyType = gstSupplyTypeOf(billingState, shippingState)
   // Nothing to detect yet (no customer / depot picked) is not a master-data problem.
   const gstWaitingFor = !(customerRecord) ? "customer" : !(depotRecord) ? "depot" : null
-  const numericGstRate = parseFloat(gstRatePercent) || 0
   const totalQty = itemRows.reduce((n, r) => n + (parseFloat(r.qty) || 0), 0)
   const totalWeight = itemRows.reduce((n, r) => n + (parseFloat(skuOf(r.skuId)?.sku_weight) || 0) * (parseFloat(r.qty) || 0), 0)
-  const totalTaxable = itemRows.reduce(
-    (n, r) => n + calcInclusiveLineTaxable(parseFloat(r.rate) || 0, parseFloat(skuOf(r.skuId)?.nos_per_main_uom) || 0, parseFloat(r.qty) || 0, numericGstRate),
-    0
+  const gstSummary = calcOrderItemsGstSummary(
+    itemRows.map((r) => {
+      const s = skuOf(r.skuId)
+      const origItem = (order?.items || []).find((it: any) => (r.id != null && it.id === r.id) || (r.skuId != null && it.sku_id === r.skuId))
+      const rawPct =
+        origItem?.gst_rate_percent ??
+        s?.gst_rate_percent ??
+        (s?.gst_rate_id != null ? gstRateById[String(s.gst_rate_id)] : null)
+      const pctNum = rawPct != null && Number.isFinite(Number(rawPct)) ? Number(rawPct) : null
+      return {
+        productName: r.skuName || s?.sku_name || "",
+        skuId: r.skuId ?? null,
+        rate: parseFloat(r.rate) || 0,
+        nosPerMainUom: parseFloat(s?.nos_per_main_uom) || 0,
+        qty: parseFloat(r.qty) || 0,
+        gstRatePercent: pctNum,
+      }
+    }),
+    chargesTotal(chargeRows),
+    gstSupplyType,
   )
   const {
-    halfRate,
+    missingProducts,
+    missingGstRate,
+    distinctRates,
+    uniformRate,
     taxableWithCharges,
     orderCgst,
     orderSgst,
     orderIgst,
     orderRoundedTotal,
     orderRoundOff,
-  } = calcOrderGstBreakdown(totalTaxable, chargesTotal(chargeRows), numericGstRate, gstSupplyType)
+  } = gstSummary
+  const halfRate = uniformRate != null ? uniformRate / 2 : 0
 
 
   // Initialize every field from the order whenever the dialog opens.
@@ -138,10 +159,12 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
     setTransportType(order.type_of_transporting || "")
     setAdvancePaymentTaken(order.advance_payment_to_be_taken ? "YES" : "NO")
     setAdvanceAmount(order.advance_amount != null ? String(order.advance_amount) : "")
-    setCustomerAddress(order.customer_address || "")
-    const shipSameAsBill = (order.customer_delivery_address || "") === (order.customer_address || "")
+    const cleanBilling = dedupeAddressText(order.customer_address || "")
+    const cleanShip = dedupeAddressText(order.customer_delivery_address || "")
+    setCustomerAddress(cleanBilling)
+    const shipSameAsBill = cleanShip === cleanBilling
     setSameAsCustomerAddress(shipSameAsBill)
-    setDeliveryAddress(order.customer_delivery_address || "")
+    setDeliveryAddress(cleanShip)
     setSelectedAddressId("default")
     setBrokerId(order.broker_id ? String(order.broker_id) : "")
     const rows: ItemRow[] = (order.items || []).map((it: any) => ({
@@ -193,6 +216,16 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
     skuApi.getAll({ all: "true" }).then((res: any) => {
       if (res?.success) setSkuList(res.data?.skuDetails || res.data?.skus || [])
     }).catch(() => {})
+    lookupApi.getAll("gst_rate", { page: 1, limit: 1000, all: "true" }).then((res: any) => {
+      if (!res?.success) return
+      const map: Record<string, number> = {}
+      ;(res.data?.items || []).forEach((it: any) => {
+        const id = it.id ?? it.lookup_id
+        const pct = parseFloat(it.rate)
+        if (id != null && Number.isFinite(pct)) map[String(id)] = pct
+      })
+      setGstRateById(map)
+    }).catch(() => {})
   }, [open, skuList.length])
 
   useEffect(() => {
@@ -231,6 +264,14 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
     const unfinishedCharge = incompleteChargeIndex(chargeRows)
     if (unfinishedCharge !== -1) {
       toast({ title: "Finish the ledger charge", description: `Additional charge ${unfinishedCharge + 1} needs both a ledger and an amount (or remove it).`, variant: "destructive" })
+      return
+    }
+    if (!isTransferOrReturn && missingGstRate) {
+      toast({
+        title: "GST Rate Not Set In SKU Master",
+        description: `GST rate not set for ${missingProducts.join(", ")} in the SKU master. Set it there first - the tax summary and the amount cannot be calculated without it.`,
+        variant: "destructive",
+      })
       return
     }
     // Item changes are validated and saved first; they send the order back for re-approval.
@@ -632,29 +673,40 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
               </div>
               <div className="space-y-0.5">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Total Taxable Amount (₹)</p>
-                <p className="text-sm font-bold text-blue-700">{fmtAmount(taxableWithCharges, 2)}</p>
+                <p className={cn("text-sm font-bold", missingGstRate ? "text-red-600" : "text-blue-700")}>
+                  {taxableWithCharges === null ? "—" : fmtAmount(taxableWithCharges, 2)}
+                </p>
               </div>
             </div>
 
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-              <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-200 bg-slate-50 px-4 py-2">
                 <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">GST Breakdown (Indicative)</p>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[10px] font-bold text-slate-500">GST Rate:</span>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    max="100"
-                    value={gstRatePercent}
-                    onChange={(e) => setGstRatePercent(e.target.value)}
-                    placeholder="5"
-                    className="h-5 w-14 rounded border border-slate-300 bg-white px-1 text-right font-mono text-[11px] font-bold text-blue-700 focus:outline-none"
-                  />
-                  <span className="text-[10px] font-bold text-slate-600">%</span>
+                  <span className={cn(
+                    "rounded-full px-2.5 py-0.5 text-[10px] font-bold",
+                    missingGstRate
+                      ? "bg-red-100 text-red-700"
+                      : distinctRates.length > 0
+                        ? "bg-blue-50 text-blue-700 border border-blue-200"
+                        : "bg-slate-100 text-slate-600"
+                  )}>
+                    {missingGstRate
+                      ? "GST Rate: Missing in SKU Master"
+                      : uniformRate !== null
+                        ? `GST Rate: ${uniformRate}% (SKU Master)`
+                        : distinctRates.length > 1
+                          ? `GST Rates: ${distinctRates.map((r) => `${r}%`).join(", ")} (SKU Master)`
+                          : "GST Rate: From SKU Master"}
+                  </span>
                 </div>
               </div>
               <div className="ml-auto max-w-sm space-y-2 p-4 text-xs">
+                {missingGstRate && (
+                  <p className="mb-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700">
+                    GST rate not set for {missingProducts.join(", ") || "a product"} in the SKU master. Set it there first - the tax summary and the amount cannot be calculated without it.
+                  </p>
+                )}
                 {/* Same / Other State is auto-detected from the Depot and Customer masters */}
                 <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
                   <div className="flex items-center justify-between gap-2">
@@ -673,7 +725,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
 </p>
 )}
                 </div>
-                {gstSupplyType === null ? (
+                {missingGstRate || gstSupplyType === null ? (
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-black uppercase text-slate-500">CGST / SGST / IGST (₹)</span>
                     <span className="font-mono font-bold text-slate-400">—</span>
@@ -681,29 +733,29 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                 ) : gstSupplyType === "INTRA" ? (
                   <>
                     <div className="flex justify-between items-center">
-                      <span className="font-black uppercase text-slate-500 text-[10px]">CGST ({halfRate.toFixed(1)}%) (₹)</span>
+                      <span className="font-black uppercase text-slate-500 text-[10px]">CGST{uniformRate != null ? ` (${halfRate.toFixed(1)}%)` : ""} (₹)</span>
                       <span className="font-mono font-bold text-slate-700">{fmtAmount(orderCgst, 2)}</span>
                     </div>
                     <div className="flex justify-between items-center">
-                      <span className="font-black uppercase text-slate-500 text-[10px]">SGST ({halfRate.toFixed(1)}%) (₹)</span>
+                      <span className="font-black uppercase text-slate-500 text-[10px]">SGST{uniformRate != null ? ` (${halfRate.toFixed(1)}%)` : ""} (₹)</span>
                       <span className="font-mono font-bold text-slate-700">{fmtAmount(orderSgst, 2)}</span>
                     </div>
                   </>
                 ) : (
                   <div className="flex justify-between items-center">
-                    <span className="font-black uppercase text-slate-500 text-[10px]">IGST ({numericGstRate.toFixed(1)}%) (₹)</span>
+                    <span className="font-black uppercase text-slate-500 text-[10px]">IGST{uniformRate != null ? ` (${uniformRate.toFixed(1)}%)` : ""} (₹)</span>
                     <span className="font-mono font-bold text-slate-700">{fmtAmount(orderIgst, 2)}</span>
                   </div>
                 )}
                 <div className="flex justify-between items-center">
                   <span className="font-black uppercase text-slate-500 text-[10px]">Round Off (₹)</span>
                   <span className="font-mono font-bold text-slate-500">
-                    {gstSupplyType === null ? "—" : `${orderRoundOff >= 0 ? "+" : "-"}${fmtAmount(Math.abs(orderRoundOff), 2)}`}
+                    {missingGstRate || gstSupplyType === null || orderRoundOff === null ? "—" : `${orderRoundOff >= 0 ? "+" : "-"}${fmtAmount(Math.abs(orderRoundOff), 2)}`}
                   </span>
                 </div>
                 <div className="flex justify-between items-center border-t border-slate-200 pt-2 mt-1">
                   <span className="font-black uppercase text-slate-800 text-[11px]">Total Order Value (₹)</span>
-                  <span className="font-mono font-black text-blue-700 text-sm">{gstSupplyType === null ? "—" : fmtAmount(orderRoundedTotal, 2)}</span>
+                  <span className="font-mono font-black text-blue-700 text-sm">{missingGstRate || gstSupplyType === null || orderRoundedTotal === null ? "—" : fmtAmount(orderRoundedTotal, 2)}</span>
                 </div>
               </div>
             </div>

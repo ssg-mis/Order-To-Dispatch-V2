@@ -323,7 +323,7 @@ export function BrokerEffectiveDatesModalView({
     return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
-  const { lockState, isLocked } = useHistoryLockStatus("brokers", brokerId)
+  const { lockState, isLocked } = useHistoryLockStatus("brokers", brokerId, activeSection)
 
   const handleSaveNewVersion = async () => {
     if (!newVersionForm.wefDate) {

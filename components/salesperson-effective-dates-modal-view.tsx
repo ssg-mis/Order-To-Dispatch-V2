@@ -313,7 +313,7 @@ export function SalespersonEffectiveDatesModalView({
     return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
-  const { lockState, isLocked } = useHistoryLockStatus("salespersons", salespersonId)
+  const { lockState, isLocked } = useHistoryLockStatus("salespersons", salespersonId, activeSection)
 
   const handleSaveNewVersion = async () => {
     if (!newVersionForm.wefDate) {

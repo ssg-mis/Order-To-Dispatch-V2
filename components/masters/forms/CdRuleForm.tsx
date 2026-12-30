@@ -5,6 +5,7 @@ import React from "react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { Percent } from "lucide-react"
 import { STATUS_OPTIONS } from "../types"
 import { CdRuleSectionalHistoryTable } from "@/components/cd-rule-sectional-history-table"
@@ -83,15 +84,13 @@ export function CdRuleForm({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div className="space-y-1.5 min-w-0">
           <Label htmlFor="cd_stock_category_id" className="text-xs font-semibold text-slate-800">Stock Category *</Label>
-          <Select
+          <ReferenceLookupSelect
+            type="stock_category"
+            valueKey="id"
             value={cdRuleForm.stock_category_id ? String(cdRuleForm.stock_category_id) : ''}
             onValueChange={val => attemptChange("Stock Category", () => setCdRuleForm((prev: any) => ({...prev, stock_category_id: val})))}
-          >
-            <SelectTrigger className="w-full text-xs"><SelectValue placeholder="Select stock category" /></SelectTrigger>
-            <SelectContent>
-              {activeStockCategories.map((r: any) => <SelectItem key={r.id} value={String(r.id)}>{r.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
+            placeholder="Select stock category"
+          />
         </div>
         <div className="space-y-1.5 min-w-0">
           <Label htmlFor="cd_status" className="text-xs font-semibold text-slate-800">Status</Label>

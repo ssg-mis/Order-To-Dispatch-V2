@@ -13,7 +13,7 @@ type SkuSection = "basic" | "uom" | "weights" | "tax" | "accounting" | "depots"
 // Mirrors sku-effective-dates-modal-view.tsx sectionFieldsMap & rawItems filter exactly.
 const SECTION_FIELD_NAMES: Record<SkuSection, string[]> = {
   basic: ["Finished Goods Name", "Sku Name", "Tag Name", "Tag for Reliance"],
-  uom: ["Main UOM", "Main Uom", "Alternate UOM", "Alternate Uom", "Nos per Main UOM", "Nos Per Main Uom", "Units", "Main Uom Id", "Alternate Uom Id"],
+  uom: ["Main UOM", "Main Uom", "Alternate UOM", "Alternate Uom", "Additional UOMs", "Additional Uoms", "Nos per Main UOM", "Nos Per Main Uom", "Units", "Main Uom Id", "Alternate Uom Id"],
   weights: ["Semi-Finished Good", "Semi Finished Good Id", "Oil Tag", "Oil Tag Id", "Oil Filling per Unit", "Oil Filling Per Unit", "Filling Units", "Converted Kg", "Packing Weight per Main Unit", "Weight Difference", "SKU Weight", "Sku Weight", "Packing Weight", "Gross Weight"],
   tax: ["Stock Category", "Stock Category Id", "Type of Supply", "Type Of Supply", "GST Rate", "Gst Rate Id", "HSN Code", "Hsn Code Id", "SAC Code", "Sac Code Id"],
   accounting: ["Default Accounting Ledger", "Status", "Batch Tracking Enabled"],

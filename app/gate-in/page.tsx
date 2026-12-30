@@ -13,7 +13,8 @@ import { useAuth } from "@/hooks/use-auth"
 import { useAuthContext } from "@/contexts/auth-context"
 import { gateInApi, orderApi, vehicleMasterApi, skuDetailsApi, driverMasterApi, draftApi } from "@/lib/api-service"
 import { generateGatePassPdf } from "@/lib/gate-pass-pdf-lazy"
-import { isIncomingGatePassCategory } from "@/lib/dispatch-slip-pdf"
+import { isIncomingGatePassCategory, pickLatestAuditTrail } from "@/lib/dispatch-slip-pdf"
+import { dedupeAddressText } from "@/lib/address"
 import { Combobox } from "@/components/ui/combobox"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { StageHistoryTab } from "@/components/workflow/stage-history-tab"
@@ -692,6 +693,7 @@ const buildSlipParties = () => {
           ? (firstRec.salesperson_name || "—") 
           : "Direct"
 
+      const audit = pickLatestAuditTrail(partyRecords.length ? partyRecords : [draft])
       return {
         party,
         incoming: isIncomingGatePassCategory(firstRec.order_category ?? firstRec.orderCategory),
@@ -699,16 +701,16 @@ const buildSlipParties = () => {
         date: new Date().toLocaleDateString('en-GB'),
         referenceLabel,
         referenceValue,
-        place: firstRec.delivery_address || "—",
+        place: dedupeAddressText(firstRec.delivery_address) || "—",
         partyMo: firstRec.whatsapp_no || "—",
         status: "Original",
         processId: firstRec.process_id || "—",
-        punchBy: draft.order_punch_user || "—",
-        punchAt: draft.order_punch_at || null,
-        preApproveBy: draft.pre_approval_user || "—",
-        preApproveAt: draft.pre_approval_at || null,
-        approveBy: draft.order_approval_user || "—",
-        approveAt: draft.order_approval_at || null,
+        punchBy: audit.punchBy,
+        punchAt: audit.punchAt,
+        preApproveBy: audit.preApproveBy,
+        preApproveAt: audit.preApproveAt,
+        approveBy: audit.approveBy,
+        approveAt: audit.approveAt,
         vehicleNo: firstRec.vehicle_no || firstRec.registration_no || "",
         driverName: firstRec.driver_name || "",
         driverMobile: firstRec.driver_mobile_no || "",

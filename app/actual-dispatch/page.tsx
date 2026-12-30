@@ -30,6 +30,9 @@ import { buildDriverBadgeState, EMPTY_DRIVER_VALIDITY_STATE } from "@/lib/dropdo
 import { DriverDetailsBadges } from "@/components/workflow/driver-details-badges"
 import { isStaleWriteError } from "@/lib/stale-write"
 import { generateDispatchSlipPdf } from "@/lib/dispatch-slip-pdf-lazy"
+import { isDepotSale } from "@/lib/depot-sale"
+import { pickLatestAuditTrail } from "@/lib/dispatch-slip-pdf"
+import { dedupeAddressText } from "@/lib/address"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
 import { useAuth } from "@/hooks/use-auth"
@@ -1223,15 +1226,10 @@ export default function ActualDispatchPage() {
               ? (firstProd.salespersonName || firstProd.salesperson_name || "—")
               : "Direct";
           const rawAddress = firstProd.address || firstProd.customer_delivery_address || firstProd.customer_address || "";
-          const place = rawAddress || "—";
+          const place = dedupeAddressText(rawAddress) || "—";
           const partyMo = firstProd.whatsapp || firstProd.customer_contact_person_whatsapp_no || firstProd.party_mo || firstProd.mobile || "—";
           const processId = firstProd.processid || firstProd.process_id || firstProd.processId || "—";
-          const punchBy = firstProd.order_punch_user || "—";
-          const punchAt = firstProd.order_punch_at || null;
-          const preApproveBy = firstProd.pre_approval_user || "—";
-          const preApproveAt = firstProd.pre_approval_at || null;
-          const approveBy = firstProd.order_approval_user || "—";
-          const approveAt = firstProd.order_approval_at || null;
+          const { punchBy, punchAt, preApproveBy, preApproveAt, approveBy, approveAt } = pickLatestAuditTrail(partyProducts);
           const status = firstProd.has_prior_dispatch ? "Pending" : "Original";
 
           const categories: Record<string, any[]> = {
@@ -1358,22 +1356,23 @@ export default function ActualDispatchPage() {
         : orderThrough === "Salesperson"
           ? (firstProd.salespersonName || firstProd.salesperson_name || "—")
           : "Direct";
+      const { punchBy, punchAt, preApproveBy, preApproveAt, approveBy, approveAt } = pickLatestAuditTrail(partyProducts);
       return {
         party,
         commitmentNo: firstProd.orderNo || "—",
         date: new Date().toLocaleDateString('en-GB'),
         referenceLabel,
         referenceValue,
-        place: firstProd.address || firstProd.customer_delivery_address || firstProd.customer_address || "—",
+        place: dedupeAddressText(firstProd.address || firstProd.customer_delivery_address || firstProd.customer_address) || "—",
         partyMo: firstProd.whatsapp || firstProd.customer_contact_person_whatsapp_no || firstProd.party_mo || firstProd.mobile || "—",
         status: firstProd.has_prior_dispatch ? "Pending" : "Original",
         processId: firstProd.processid || firstProd.process_id || firstProd.processId || "—",
-        punchBy: firstProd.order_punch_user || "—",
-        punchAt: firstProd.order_punch_at || null,
-        preApproveBy: firstProd.pre_approval_user || "—",
-        preApproveAt: firstProd.pre_approval_at || null,
-        approveBy: firstProd.order_approval_user || "—",
-        approveAt: firstProd.order_approval_at || null,
+        punchBy,
+        punchAt,
+        preApproveBy,
+        preApproveAt,
+        approveBy,
+        approveAt,
         products: partyProducts.map((prod: any) => {
           const qty = parseFloat(qtyOr(confirmDetails[prod._rowKey]?.qty, prod.qtyToDispatch) || "0");
           return {
@@ -1446,6 +1445,15 @@ export default function ActualDispatchPage() {
     }
   };
 
+  // Every selected line is a depot sale: no Gate In, and the driver is optional.
+  const selectedDialogProducts = selectedGroups
+    .flatMap((g: any) => g._allProducts)
+    .filter((p: any) => dialogSelectedProducts.includes(p._rowKey))
+  const isDepotSaleSelection =
+    selectedDialogProducts.length > 0 &&
+    selectedDialogProducts.every((p: any) =>
+      isDepotSale(p.depo_name || p.depoName || selectedDepoTab, p.order_category ?? p.orderCategory))
+
   const performDispatchConfirmation = async () => {
     // A rejected load must not move on to the next stage.
     if (loadData.checkStatus === "Reject") {
@@ -1456,8 +1464,8 @@ export default function ActualDispatchPage() {
       })
       return
     }
-    // Gate-In must be completed before a dispatch can be confirmed.
-    if (!gateInData) {
+    // Gate-In must be completed before a dispatch can be confirmed (not needed for depot sales).
+    if (!gateInData && !isDepotSaleSelection) {
       toast({
         title: "Gate-In pending",
         description: "Complete Gate-In for this order first. Dispatch can be confirmed only after Gate-In.",
@@ -1499,7 +1507,7 @@ export default function ActualDispatchPage() {
     if (!loadData.tareWeight || parseFloat(loadData.tareWeight) <= 0) {
       validationErrors.push("Valid Tare Weight is required");
     }
-    if (!driverName.trim()) {
+    if (!isDepotSaleSelection && !driverName.trim()) {
       validationErrors.push("Driver selection is required");
     }
 
@@ -2143,8 +2151,8 @@ export default function ActualDispatchPage() {
               </DialogDescription>
             </DialogHeader>
 
-            {/* Gate-In Status Banner */}
-            <div className={`flex items-start sm:items-center gap-3 px-3 sm:px-5 py-3 rounded-xl mb-4 border-2 ${gateInData ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200'}`}>
+            {/* Gate-In Status Banner (depot sales have no Gate-In) */}
+            {!isDepotSaleSelection && <div className={`flex items-start sm:items-center gap-3 px-3 sm:px-5 py-3 rounded-xl mb-4 border-2 ${gateInData ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200'}`}>
               <button
                 type="button"
                 onClick={() => { if (gateInData) setIsGateInPopupOpen(true); }}
@@ -2155,7 +2163,7 @@ export default function ActualDispatchPage() {
                   : <><Info className="h-5 w-5 text-slate-400" /> Gate-In Pending (After Slip Generation)</>
                 }
               </button>
-            </div>
+            </div>}
 
             <StageTimestampBar label="Actual Dispatch" dateValue={docRefDate} onDateChange={setDocRefDate} />
 
@@ -2707,7 +2715,7 @@ export default function ActualDispatchPage() {
                         <div className="space-y-3">
                         <div className="space-y-1.5">
                           <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">
-                            Driver Name <span className="text-red-500">*</span>
+                            Driver Name {!isDepotSaleSelection && <span className="text-red-500">*</span>}
                           </Label>
                           <Combobox
                             value={driverName}
@@ -3093,8 +3101,8 @@ export default function ActualDispatchPage() {
                   approve={{
                     label: isProcessing ? "Wait..." : `Confirm Dispatch (${dialogSelectedProducts.length})`,
                     onClick: performDispatchConfirmation,
-                    disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !gateInData || loadData.checkStatus === "Reject",
-                    title: loadData.checkStatus === "Reject" ? "Load is rejected. Dispatch cannot proceed." : !gateInData ? "Gate-In is pending. Complete Gate-In first." : undefined,
+                    disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || (!gateInData && !isDepotSaleSelection) || loadData.checkStatus === "Reject",
+                    title: loadData.checkStatus === "Reject" ? "Load is rejected. Dispatch cannot proceed." : !gateInData && !isDepotSaleSelection ? "Gate-In is pending. Complete Gate-In first." : undefined,
                   }}
                 />
               )

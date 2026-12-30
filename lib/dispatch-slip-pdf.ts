@@ -3,6 +3,7 @@
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
 import { getWeightDecimals } from "@/lib/weight-format"
+import { dedupeAddressText } from "@/lib/address"
 
 export interface SlipProduct {
   productName: string
@@ -174,7 +175,7 @@ export function generateDispatchSlipPdf(parties: SlipPartyData[], filename = "di
       [info([{ label: "DO no.:", value: party.commitmentNo }]), info([{ label: "DO Date:", value: party.date }])],
       [info([{ label: "Customer:", value: party.party }]), info([{ label: party.referenceLabel ? `${party.referenceLabel}:` : "", value: party.referenceValue || "—" }])],
       [
-        info([{ label: "Address:", value: party.place }], 8),
+        info([{ label: "Address:", value: dedupeAddressText(party.place) || party.place }], 8),
         info([{ label: "Mob.:", value: party.partyMo }, { label: "Status:", value: party.status || "—" }]),
       ],
     ]
@@ -332,4 +333,50 @@ export function generateDispatchSlipPdf(parties: SlipPartyData[], filename = "di
 export const isIncomingGatePassCategory = (category: any): boolean => {
   const c = String(category ?? "").toLowerCase().trim()
   return c === "sales return" || c === "stock transfer"
+}
+
+/**
+ * Picks the latest non-empty audit user + timestamp across a group's rows so
+ * multi-item or split-reverted orders always print the most recent puncher and
+ * approver instead of whichever item happens to sit at index 0.
+ */
+export function pickLatestAuditTrail(rows: any[]) {
+  const pickLatest = (userKey: string, atKeys: string[]) => {
+    let bestUser = "—"
+    let bestAt: string | null = null
+    let bestMs = -Infinity
+    for (const r of rows) {
+      if (!r) continue
+      const u = r[userKey]
+      let at: string | null = null
+      for (const k of atKeys) {
+        if (r[k]) {
+          at = String(r[k])
+          break
+        }
+      }
+      const ms = at ? new Date(at).getTime() : NaN
+      if (Number.isFinite(ms)) {
+        if (ms >= bestMs) {
+          bestMs = ms
+          bestAt = at
+          if (u) bestUser = String(u)
+        }
+      } else if (u && bestUser === "—") {
+        bestUser = String(u)
+      }
+    }
+    return { user: bestUser, at: bestAt }
+  }
+  const punch = pickLatest("order_punch_user", ["order_punch_at"])
+  const preApprove = pickLatest("pre_approval_user", ["pre_approval_at", "actual_1"])
+  const approve = pickLatest("order_approval_user", ["order_approval_at", "actual_2"])
+  return {
+    punchBy: punch.user,
+    punchAt: punch.at,
+    preApproveBy: preApprove.user,
+    preApproveAt: preApprove.at,
+    approveBy: approve.user,
+    approveAt: approve.at,
+  }
 }

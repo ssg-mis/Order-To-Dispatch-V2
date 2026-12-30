@@ -4,8 +4,7 @@ import { useScrollRestoration } from "@/hooks/use-scroll-restoration";
 import React from "react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
-import { Combobox } from "@/components/ui/combobox"
-import { DEFAULT_MASTER_RECORDS } from "@/lib/dropdown-masters"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-field"
 import { Receipt, Building2, ShieldCheck, FileText } from "lucide-react"
 import { SalespersonSectionalHistoryTable } from "../tables/MasterHistoryTables"
@@ -103,11 +102,12 @@ export function PartyParityFields({
           {!hideState && (
           <div className="space-y-2">
             <Label className="text-xs font-semibold text-slate-800">State</Label>
-            <Combobox
-              options={activeStates.map((s: any) => ({ value: String(s.id), label: [s.gst_state_code, s.short_name, s.state_name].filter(Boolean).join(" ") }))}
+            <ReferenceLookupSelect
+              type="state"
+              valueKey="id"
               value={form.state_id ? String(form.state_id) : ""}
-              onValueChange={val => {
-                const selected = activeStates.find((s: any) => String(s.id) === val)
+              onValueChange={(val, item) => {
+                const selected = item || activeStates.find((s: any) => String(s.id) === val)
                 updateField('State', 'gst', () => {
                   onChange({ state_id: val ? parseInt(val, 10) : null, state: selected?.state_name || form.state })
                 })
@@ -149,9 +149,11 @@ export function PartyParityFields({
           </div>
           <div className="space-y-2">
             <Label className="text-xs font-semibold text-slate-800">GST Registration Status</Label>
-            <Combobox
-              options={activeGstRegStatuses.map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="is_gst_registered"
+              valueKey="name"
               value={form.gst_registered ?? ""}
+              legacyValue={form.gst_registered ?? ""}
               onValueChange={val => updateField('GST Registration Status', 'gst', () => onChange({
                 gst_registered: val,
                 ...(val !== 'Registered' ? { gst_registration_type: '', gst_registration_wef: '' } : {})
@@ -165,9 +167,11 @@ export function PartyParityFields({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label className="text-xs font-semibold text-slate-800">GST Registration Type</Label>
-              <Combobox
-                options={activeGstRegTypes.map((r: any) => ({ value: r.name, label: r.name }))}
+              <ReferenceLookupSelect
+                type="gst_registration_type"
+                valueKey="name"
                 value={form.gst_registration_type ?? ""}
+                legacyValue={form.gst_registration_type ?? ""}
                 onValueChange={val => updateField('GST Registration Type', 'gst', () => onChange({ gst_registration_type: val }))}
                 placeholder="Select type"
                 searchPlaceholder="Search..."
@@ -219,9 +223,11 @@ export function PartyParityFields({
           </div>
           <div className="space-y-2">
             <Label className="text-xs font-semibold text-slate-800">MSME Enterprise Type</Label>
-            <Combobox
-              options={activeMsmeRegTypes.map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="msme_registration_type"
+              valueKey="name"
               value={form.msme_registration_type ?? ""}
+              legacyValue={form.msme_registration_type ?? ""}
               onValueChange={val => updateField('MSME Enterprise Type', 'msme', () => onChange({ msme_registration_type: val }))}
               placeholder="Select type"
               searchPlaceholder="Search..."
@@ -229,9 +235,11 @@ export function PartyParityFields({
           </div>
           <div className="space-y-2">
             <Label className="text-xs font-semibold text-slate-800">MSME Activity Type</Label>
-            <Combobox
-              options={(activeMsmeActivityTypes && activeMsmeActivityTypes.length > 0 ? activeMsmeActivityTypes : DEFAULT_MASTER_RECORDS.msme_activity_type).map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="msme_activity_type"
+              valueKey="name"
               value={form.msme_activity_type ?? ""}
+              legacyValue={form.msme_activity_type ?? ""}
               onValueChange={val => updateField('MSME Activity Type', 'msme', () => onChange({ msme_activity_type: val }))}
               placeholder="Select activity type"
               searchPlaceholder="Search..."
@@ -282,9 +290,11 @@ export function PartyParityFields({
           </div>
           <div className="space-y-2">
             <Label className="text-xs font-semibold text-slate-800">FSSAI Licence Type</Label>
-            <Combobox
-              options={activeFssaiLicenceTypes.map((r: any) => ({ value: r.name, label: r.name }))}
+            <ReferenceLookupSelect
+              type="fssai_licence_type"
+              valueKey="name"
               value={form.fssai_licence_type ?? ""}
+              legacyValue={form.fssai_licence_type ?? ""}
               onValueChange={val => updateField('FSSAI Licence Type', 'fssai', () => onChange({ fssai_licence_type: val }))}
               placeholder="Select licence type"
               searchPlaceholder="Search..."

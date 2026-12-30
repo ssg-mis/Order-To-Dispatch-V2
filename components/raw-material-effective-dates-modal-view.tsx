@@ -329,7 +329,7 @@ export function RawMaterialEffectiveDatesModalView({
     return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
-  const { lockState, isLocked } = useHistoryLockStatus("raw_materials", rawMaterialId)
+  const { lockState, isLocked } = useHistoryLockStatus("raw_materials", rawMaterialId, activeSection)
 
   const handleSaveNewVersion = async () => {
     if (!newVersionForm.wefDate) {

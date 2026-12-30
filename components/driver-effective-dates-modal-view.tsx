@@ -288,7 +288,7 @@ export function DriverEffectiveDatesModalView({
     return activeItem ? activeItem.wefDate : null
   }, [groupedVersions])
 
-  const { lockState, isLocked } = useHistoryLockStatus("driver_master", driverId)
+  const { lockState, isLocked } = useHistoryLockStatus("driver_master", driverId, activeSection)
 
   const handleSaveNewVersion = async () => {
     if (!newVersionForm.wefDate) {

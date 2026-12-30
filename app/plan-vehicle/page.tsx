@@ -29,7 +29,9 @@ import { getVehicleDocFileErrors } from "@/lib/vehicle-doc-validation"
 import { VehicleEffectiveDatesModalView } from "@/components/vehicle-effective-dates-modal-view"
 import { isStaleWriteError } from "@/lib/stale-write"
 import { generateGatePassPdf } from "@/lib/gate-pass-pdf-lazy"
-import { isIncomingGatePassCategory } from "@/lib/dispatch-slip-pdf"
+import { isDepotSale } from "@/lib/depot-sale"
+import { isIncomingGatePassCategory, pickLatestAuditTrail } from "@/lib/dispatch-slip-pdf"
+import { dedupeAddressText } from "@/lib/address"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
 import { useAuth } from "@/hooks/use-auth"
@@ -1503,9 +1505,13 @@ export default function PlanVehiclePage() {
     }
   }
 
+  // Depot sales get no Gate Pass.
+  const needsGatePass = (p: any) =>
+    !isDepotSale(p.depo_name || p.depoName || selectedDepoTab, p.order_category ?? p.orderCategory)
+
   const buildSlipParties = () => {
     const productsForSlip = selectedGroups.flatMap((group: any) =>
-      group._allProducts.filter((p: any) => dialogSelectedProducts.includes(p._rowKey))
+      group._allProducts.filter((p: any) => dialogSelectedProducts.includes(p._rowKey) && needsGatePass(p))
     );
     const partyGroups: Record<string, any[]> = {};
     productsForSlip.forEach((p: any) => {
@@ -1522,6 +1528,7 @@ export default function PlanVehiclePage() {
         : orderThrough === "Salesperson"
           ? (firstProd.salespersonName || firstProd.salesperson_name || "—")
           : "Direct";
+      const { punchBy, punchAt, preApproveBy, preApproveAt, approveBy, approveAt } = pickLatestAuditTrail(partyProducts);
       return {
         party,
         incoming: isIncomingGatePassCategory(firstProd.order_category ?? firstProd.orderCategory),
@@ -1529,16 +1536,16 @@ export default function PlanVehiclePage() {
         date: new Date().toLocaleDateString('en-GB'),
         referenceLabel,
         referenceValue,
-        place: firstProd.address || firstProd.customer_delivery_address || firstProd.customer_address || "—",
+        place: dedupeAddressText(firstProd.address || firstProd.customer_delivery_address || firstProd.customer_address) || "—",
         partyMo: firstProd.whatsapp || firstProd.customer_contact_person_whatsapp_no || firstProd.party_mo || firstProd.mobile || "—",
         status: firstProd.has_prior_dispatch ? "Pending" : "Original",
         processId: firstProd.processid || firstProd.process_id || firstProd.processId || "—",
-        punchBy: firstProd.order_punch_user || "—",
-        punchAt: firstProd.order_punch_at || null,
-        preApproveBy: firstProd.pre_approval_user || "—",
-        preApproveAt: firstProd.pre_approval_at || null,
-        approveBy: firstProd.order_approval_user || "—",
-        approveAt: firstProd.order_approval_at || null,
+        punchBy,
+        punchAt,
+        preApproveBy,
+        preApproveAt,
+        approveBy,
+        approveAt,
         saudaNo: firstProd.manual_sauda_no || "",
         products: partyProducts.map((prod: any) => {
           const qty = parseFloat(prod.qtyToDispatch || "0");
@@ -1653,16 +1660,20 @@ export default function PlanVehiclePage() {
       }
 
       if (successfulItems.length > 0) {
+        const gatePassNeeded = successfulItems.some(needsGatePass)
         toast({
           title: "Vehicle Plan Confirmed",
-          description: `${successfulItems.length} item(s) assigned a vehicle/transporter. Generate the Gate Pass below.`,
+          description: gatePassNeeded
+            ? `${successfulItems.length} item(s) assigned a vehicle/transporter. Generate the Gate Pass below.`
+            : `${successfulItems.length} item(s) confirmed. Depot sale: no Gate Pass or Gate In needed.`,
         });
 
         setIsDialogOpen(false);
         // selectedGroups/dialogSelectedProducts intentionally NOT cleared yet —
         // the Gate Pass slip dialog (opened below) still needs them. They're
         // reset when that dialog is closed (see closeSlipDialog).
-        setIsSlipDialogOpen(true);
+        if (gatePassNeeded) setIsSlipDialogOpen(true);
+        else closeSlipDialog();
 
         await refetchPending();
         queryClient.invalidateQueries({ queryKey: ["plan-vehicle-history"] });
@@ -2319,7 +2330,7 @@ export default function PlanVehiclePage() {
                             align="start"
                             side="bottom"
                             sideOffset={4}
-                            avoidCollisions={false}
+                            collisionPadding={8}
                             sticky="always"
                             hideWhenDetached={true}
                             updatePositionStrategy="always"
@@ -2347,7 +2358,7 @@ export default function PlanVehiclePage() {
 
                             <Command>
                               <CommandInput placeholder="Search vehicle number, type, transporter..." className="h-9 text-xs" />
-                              <CommandList className="max-h-[280px] overflow-y-auto overscroll-contain">
+                              <CommandList className="max-h-[min(280px,calc(var(--radix-popover-content-available-height)-100px))] overflow-y-auto overscroll-contain">
                                 <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">No vehicle found.</CommandEmpty>
                                 <CommandGroup>
                                   {vehicleMaster
@@ -2486,7 +2497,7 @@ export default function PlanVehiclePage() {
                             align="start"
                             side="bottom"
                             sideOffset={4}
-                            avoidCollisions={false}
+                            collisionPadding={8}
                             sticky="always"
                             hideWhenDetached={true}
                             updatePositionStrategy="always"
@@ -2514,7 +2525,7 @@ export default function PlanVehiclePage() {
 
                             <Command filter={(value, search) => matchesSearch(value, search.trim().toLowerCase()) ? 1 : 0}>
                               <CommandInput placeholder="Search driver name, mobile, licence..." className="h-9 text-xs" />
-                              <CommandList className="max-h-[280px] overflow-y-auto overscroll-contain">
+                              <CommandList className="max-h-[min(280px,calc(var(--radix-popover-content-available-height)-100px))] overflow-y-auto overscroll-contain">
                                 <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">No driver found.</CommandEmpty>
                                 <CommandGroup>
                                   {driverMaster
@@ -2875,7 +2886,7 @@ export default function PlanVehiclePage() {
 
                     <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1.5">
-                        <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Check Status <span className="text-red-500">*</span></Label>
+                        <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Check Status {selectedDepoTab?.toUpperCase() === 'BANARI' ? <span className="text-red-500">*</span> : <span className="text-slate-400 font-normal normal-case">(Optional)</span>}</Label>
                         <Select value={vehicleData.checkStatus} onValueChange={(v) => setVehicleData(p => ({ ...p, checkStatus: v }))}>
                           <SelectTrigger className="h-12 data-[size=default]:h-12 w-full border-2 border-slate-200 rounded-xl font-bold bg-white">
                             <SelectValue placeholder="Status" />
@@ -2901,7 +2912,7 @@ export default function PlanVehiclePage() {
 
                     <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1.5">
-                        <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Transporter <span className="text-red-500">*</span></Label>
+                        <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Transporter {selectedDepoTab?.toUpperCase() === 'BANARI' ? <span className="text-red-500">*</span> : <span className="text-slate-400 font-normal normal-case">(Optional)</span>}</Label>
                         <Popover open={transporterDropdownOpen} onOpenChange={setTransporterDropdownOpen}>
                           <PopoverTrigger asChild>
                             <Button
@@ -2934,7 +2945,7 @@ export default function PlanVehiclePage() {
                             align="start"
                             side="bottom"
                             sideOffset={4}
-                            avoidCollisions={false}
+                            collisionPadding={8}
                             sticky="always"
                             hideWhenDetached={true}
                             updatePositionStrategy="always"
@@ -2962,7 +2973,7 @@ export default function PlanVehiclePage() {
 
                             <Command filter={(value, search) => matchesSearch(value, search.trim().toLowerCase()) ? 1 : 0}>
                               <CommandInput placeholder="Search by name, city, state, GST, mobile or contact person..." className="h-9 text-xs" />
-                              <CommandList className="max-h-[280px] overflow-y-auto overscroll-contain">
+                              <CommandList className="max-h-[min(280px,calc(var(--radix-popover-content-available-height)-100px))] overflow-y-auto overscroll-contain">
                                 <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">No transporter found.</CommandEmpty>
                                 <CommandGroup>
                                   {freightTransporterRows.map(({ name, record }) => {

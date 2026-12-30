@@ -3,6 +3,7 @@
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
 import { getWeightDecimals } from "@/lib/weight-format"
+import { dedupeAddressText } from "@/lib/address"
 
 interface VoucherProduct {
   product_name: string
@@ -115,7 +116,7 @@ export function generateOilDispatchVoucherPdf(vouchers: OilDispatchVoucher[], fi
         { content: `${v.agent_label}: ${v.agent_name}`, colSpan: 3, styles: { halign: "left", fontStyle: "bold", fontSize: 9, fillColor: WHITE } },
       ],
       [
-        { content: `Address: ${v.address}`, colSpan: 4, styles: { halign: "left", fontStyle: "normal", fontSize: 8, fillColor: WHITE } },
+        { content: `Address: ${dedupeAddressText(v.address) || v.address}`, colSpan: 4, styles: { halign: "left", fontStyle: "normal", fontSize: 8, fillColor: WHITE } },
         { content: `Mob.: ${v.mobile}\nStatus: ${v.status}`, colSpan: 3, styles: { halign: "left", fontStyle: "bold", fontSize: 9, fillColor: WHITE } },
       ],
       [

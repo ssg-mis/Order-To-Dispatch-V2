@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { MultiCombobox } from "@/components/ui/multi-combobox"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { masterHistoryApi, insuranceDetailApi, orderApi } from "@/lib/api-service"
 import { FileUploadField } from "@/components/file-upload-field"
@@ -521,21 +522,30 @@ export function InsuranceDetailEffectiveDatesModalView({
 
             <div className="space-y-1.5">
               <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Insurance Company Name</Label>
-              <Input
-                className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
-                value={newVersionForm.insurance_company_name}
-                onChange={(e) => setNewVersionForm(prev => ({ ...prev, insurance_company_name: e.target.value }))}
-                placeholder="Enter company name"
+              <ReferenceLookupSelect
+                type="insurance_company"
+                valueKey="name"
+                value={newVersionForm.insurance_company_name || ""}
+                legacyValue={newVersionForm.insurance_company_name || ""}
+                onValueChange={(val, item) => {
+                  setNewVersionForm((prev) => ({
+                    ...prev,
+                    insurance_company_name: val,
+                    short_name: item ? (item.short_name || "") : (val ? prev.short_name : ""),
+                  }))
+                }}
+                placeholder="Select insurance company..."
+                searchPlaceholder="Search insurance company or short name..."
               />
             </div>
 
             <div className="space-y-1.5">
               <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Short Name</Label>
               <Input
-                className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs hover:border-emerald-300 focus-visible:ring-2 focus-visible:ring-emerald-500/30 transition-colors"
+                className="h-9 text-xs bg-slate-50 rounded-lg border-slate-200 shadow-xs cursor-not-allowed"
                 value={newVersionForm.short_name}
-                onChange={(e) => setNewVersionForm(prev => ({ ...prev, short_name: e.target.value }))}
-                placeholder="e.g. ICICI"
+                readOnly
+                placeholder="Auto-filled from Insurance Company"
               />
             </div>
 

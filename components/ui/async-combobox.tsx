@@ -51,7 +51,9 @@ interface AsyncComboboxProps {
   /** Return false to stop an option from being selected (the dropdown stays open). */
   onBeforeSelect?: (option: AsyncComboboxOption) => boolean
   /** Change this value to reload the options (e.g. after a record is added or edited). */
-  reloadToken?: number
+  reloadToken?: number | string
+  /** Fallback text to render when `value` is set (e.g. hydrated record) before options include it. */
+  displayLabel?: string
   /** Keep the dropdown pinned under its trigger (no flipping/shifting) and close it when the page is scrolled. */
   fixedPosition?: boolean
   /** Show a clear (×) button while a value is selected, to unselect it. */
@@ -74,6 +76,7 @@ export function AsyncCombobox({
   renderItemAction,
   onBeforeSelect,
   reloadToken,
+  displayLabel,
   fixedPosition = false,
   clearable = true,
 }: AsyncComboboxProps) {
@@ -110,7 +113,7 @@ export function AsyncCombobox({
   }, [fixedPosition, open])
 
   // Selected label state to show current value even before options are loaded
-  const [selectedLabel, setSelectedLabel] = React.useState<string>(value || "")
+  const [selectedLabel, setSelectedLabel] = React.useState<string>(() => (value ? (displayLabel || value) : ""))
 
   const loadOptions = React.useCallback(async (currentSearch: string, currentPage: number, isNewSearch: boolean) => {
     setIsLoading(true)
@@ -176,15 +179,16 @@ export function AsyncCombobox({
     }
   }, [inView, hasMore, isLoading, search, page, open, loadOptions])
 
-  // Update selected label when value changes locally if possible
+  // Update selected label when value changes locally or options load
   React.useEffect(() => {
     if (value) {
       const found = options.find(o => o.value === value)
       if (found) setSelectedLabel(found.label)
+      else if (displayLabel) setSelectedLabel(displayLabel)
     } else {
       setSelectedLabel("")
     }
-  }, [value, options])
+  }, [value, options, displayLabel])
 
   const canClear = Boolean(clearable && value && !disabled)
   const clearSelection = () => {
@@ -210,7 +214,7 @@ export function AsyncCombobox({
           )}
         >
           <span className="min-w-0 flex-1 truncate text-left">
-            {selectedLabel || placeholder}
+            {selectedLabel || (value ? displayLabel : "") || placeholder}
           </span>
           {canClear && (
             <DropdownClearButton

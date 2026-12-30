@@ -328,6 +328,34 @@ export function getRefCsvConfig(category: LookupType): RefCsvConfig {
         },
       }
 
+    case "insurance_company":
+      return {
+        headers: ["Insurance Company Name", "Short Name", "Status"],
+        sampleRow: ["The New India Assurance Co. Ltd.", "TNIA", "Active"],
+        toExportRow: (i) => [clean(i.name), clean(i.short_name), clean(i.status || "Active")],
+        parseRow: (r, index, _l, existing, seen) => {
+          const name = clean(r["insurance company name"] || r["name"])
+          const shortName = clean(r["short name"] || r["short_name"]).toUpperCase()
+          const status = normalizeStatus(r["status"])
+          const errors: string[] = []
+          if (!name) errors.push("Insurance Company Name is required")
+          if (!shortName) errors.push("Short Name is required")
+          if (!status) errors.push("Status must be Active or Inactive")
+          const dupKey = `insurance_company:${norm(name)}`
+          if (name && existing.some((x) => norm(x.name) === norm(name))) errors.push(`Insurance Company "${name}" already exists`)
+          else if (seen.has(dupKey)) errors.push("Duplicate row in file")
+          if (name) seen.add(dupKey)
+          return {
+            index,
+            cells: [name, shortName, status || clean(r["status"])],
+            displayName: name,
+            payload: { name, short_name: shortName, status: status || "Active" },
+            isValid: errors.length === 0,
+            errors,
+          }
+        },
+      }
+
     case "uqc":
       return {
         headers: ["UQC Code", "Unit Description", "Status"],
