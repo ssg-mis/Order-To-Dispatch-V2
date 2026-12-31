@@ -526,7 +526,11 @@ export function InsuranceDetailEffectiveDatesModalView({
                 type="insurance_company"
                 valueKey="name"
                 value={newVersionForm.insurance_company_name || ""}
-                legacyValue={newVersionForm.insurance_company_name || ""}
+                legacyValue={
+                  newVersionForm.short_name && newVersionForm.insurance_company_name
+                    ? `${newVersionForm.short_name} - ${newVersionForm.insurance_company_name}`
+                    : (newVersionForm.insurance_company_name || "")
+                }
                 onValueChange={(val, item) => {
                   setNewVersionForm((prev) => ({
                     ...prev,

@@ -2072,7 +2072,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
   } = useInfiniteQuery({
     queryKey: ["master-customers", searchTerm],
     queryFn: async ({ pageParam = 1 }) => {
-      const res = await customerApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true", scope: "master" })
+      const res = await customerApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true" })
       return res.success ? res.data : { customers: [], pagination: { total: 0 } }
     },
     initialPageParam: 1,
@@ -2400,7 +2400,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
   } = useInfiniteQuery({
     queryKey: ["master-depots", searchTerm],
     queryFn: async ({ pageParam = 1 }) => {
-      const res = await depotApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true", scope: "master" })
+      const res = await depotApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true" })
       return res.success ? res.data : { depots: [], pagination: { total: 0 } }
     },
     initialPageParam: 1,
@@ -2596,7 +2596,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
   } = useInfiniteQuery({
     queryKey: ["master-brokers", searchTerm],
     queryFn: async ({ pageParam = 1 }) => {
-      const res = await brokerApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true", scope: "master" })
+      const res = await brokerApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true" })
       return res.success ? res.data : { brokers: [], pagination: { total: 0 } }
     },
     initialPageParam: 1,
@@ -2617,7 +2617,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
   } = useInfiniteQuery({
     queryKey: ["master-salespersons", searchTerm],
     queryFn: async ({ pageParam = 1 }) => {
-      const res = await salespersonApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true", scope: "master" })
+      const res = await salespersonApi.getAll({ page: pageParam, limit: 20, search: searchTerm, all: "true" })
       return res.success ? res.data : { salespersons: [], pagination: { total: 0 } }
     },
     initialPageParam: 1,
@@ -5702,6 +5702,13 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
 
   const filteredInsuranceDetails = insuranceDetailsList.filter((r: any) =>
     matchesSearch(r?.insurance_company_name, searchTerm) ||
+    matchesSearch(r?.short_name, searchTerm) ||
+    matchesSearch(
+      r?.short_name && r?.insurance_company_name
+        ? `${r.short_name} - ${r.insurance_company_name}`
+        : r?.insurance_company_name,
+      searchTerm
+    ) ||
     matchesSearch(r?.insurance_code, searchTerm) ||
     matchesSearch(r?.policy_number, searchTerm)
   )
@@ -6214,6 +6221,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                   unitOptions={activeUnits}
                   semiFinishedGoodOptions={semiFinishedGoodOptions}
                   oilTagsList={oilTagOptions}
+                  activeOilTypes={activeOilTypes}
                   activeStockCategories={activeStockCategories}
                   activeGstRates={activeGstRates}
                   activeSacCodes={activeSacCodes}

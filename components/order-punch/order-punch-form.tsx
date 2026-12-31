@@ -926,11 +926,29 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   // when there's more than one to choose from.
   const statesById = useStatesMap()
   const [selectedAddressId, setSelectedAddressId] = useState<"default" | number>("default")
+  const [selectedDeliveryAddressId, setSelectedDeliveryAddressId] = useState<"default" | number>("default")
   const { addresses: customerAddressOptions, hasMultiple: hasMultipleAddresses } = useCustomerAddresses(selectedCustomerRecord?.id ?? null, statesById)
 
   useEffect(() => {
-    setSelectedAddressId("default")
-  }, [selectedCustomerRecord?.id])
+    if (!customerAddressOptions.length) {
+      setSelectedAddressId("default")
+      setSelectedDeliveryAddressId("default")
+      return
+    }
+    if (initialOrder && selectedCustomerRecord?.id === initialOrder.customer_id) {
+      const billMatch = initialOrder.billing_address_code
+        ? customerAddressOptions.find((a: CustomerAddressOption) => a.addressCode === initialOrder.billing_address_code)
+        : undefined
+      const shipMatch = initialOrder.delivery_address_code
+        ? customerAddressOptions.find((a: CustomerAddressOption) => a.addressCode === initialOrder.delivery_address_code)
+        : undefined
+      setSelectedAddressId(billMatch ? billMatch.id : "default")
+      setSelectedDeliveryAddressId(shipMatch ? shipMatch.id : (billMatch ? billMatch.id : "default"))
+    } else {
+      setSelectedAddressId("default")
+      setSelectedDeliveryAddressId("default")
+    }
+  }, [selectedCustomerRecord?.id, customerAddressOptions.length])
 
   useEffect(() => {
     const picked = customerAddressOptions.find((a: CustomerAddressOption) => a.id === selectedAddressId)
@@ -976,9 +994,16 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   // Same as Customer Address Logic
   useEffect(() => {
     if (sameAsCustomerAddress) {
+      setSelectedDeliveryAddressId(selectedAddressId)
       setDeliveryAddress(customerAddress)
+    } else if (customerAddressOptions.length > 0) {
+      const picked = customerAddressOptions.find((a: CustomerAddressOption) => a.id === selectedDeliveryAddressId) || customerAddressOptions[0]
+      if (picked && !deliveryAddress) {
+        setSelectedDeliveryAddressId(picked.id)
+        setDeliveryAddress(formatCustomerAddress(picked))
+      }
     }
-  }, [sameAsCustomerAddress, customerAddress])
+  }, [sameAsCustomerAddress, customerAddress, selectedAddressId, customerAddressOptions])
 
   // Handle Order Category Change Logic
   useEffect(() => {
@@ -1208,6 +1233,15 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
         ? salespersons.find((s: any) => (s.salesman_name || "").toLowerCase() === (salespersonName || "").toLowerCase())
         : null
 
+      const selectedBillOpt = customerAddressOptions.find((a: CustomerAddressOption) => a.id === selectedAddressId)
+      const effectiveDelivId = sameAsCustomerAddress ? selectedAddressId : selectedDeliveryAddressId
+      const selectedDelivOpt = customerAddressOptions.find((a: CustomerAddressOption) => a.id === effectiveDelivId)
+      const fallbackPrimaryCode = (selectedCustomerRecord as any)?.primary_address_code || (selectedCustomerRecord?.customer_id ? `${selectedCustomerRecord.customer_id}/P101` : null)
+      const billingAddressCode = selectedBillOpt?.addressCode || (selectedAddressId === "default" ? fallbackPrimaryCode : null)
+      const deliveryAddressCode = sameAsCustomerAddress
+        ? billingAddressCode
+        : (selectedDelivOpt?.addressCode || (effectiveDelivId === "default" ? fallbackPrimaryCode : null))
+
       // Prepare common order data (v2 schema: real FK ids, not name strings)
       const orderData: any = {
         customerId: selectedCustomerRecord.id,
@@ -1225,6 +1259,8 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
         customerContactPersonWhatsappNo: whatsappNo || null,
         customerAddress: customerAddress || null,
         customerDeliveryAddress: (sameAsCustomerAddress ? customerAddress : deliveryAddress) || null,
+        billingAddressCode,
+        deliveryAddressCode,
         paymentTerms: paymentTerms || null,
         advancePaymentToBeTaken: advancePaymentTaken === "YES",
         advanceAmount: advanceAmount ? parseFloat(advanceAmount) : null,
@@ -1623,6 +1659,8 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
     setCustomerAddress("")
     setDeliveryAddress("")
     setSameAsCustomerAddress(true)
+    setSelectedAddressId("default")
+    setSelectedDeliveryAddressId("default")
     setPreApprovalProducts([])
     setCurrentPreApproval({
       oilType: "Palm Oil",
@@ -1663,7 +1701,8 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
   // Customer/shipping state comes from the customer's billing address (customerAddress)
   // Customer / ship-to state comes from the MASTER: the selected saved address (the default one is the
   // customer master's own state), falling back to the customer record - never parsed from free text.
-  const pickedShipAddress = customerAddressOptions.find((a: CustomerAddressOption) => a.id === selectedAddressId)
+  const effectiveShipAddressId = sameAsCustomerAddress ? selectedAddressId : selectedDeliveryAddressId
+  const pickedShipAddress = customerAddressOptions.find((a: CustomerAddressOption) => a.id === effectiveShipAddressId)
   const shippingState = pickedShipAddress?.stateName || resolveStateName(selectedCustomerRecord, statesById)
 
   // Same / Other State comes only from the masters; null (a state is missing) means nothing is assumed.
@@ -2031,7 +2070,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
           </div>
 
           <div className="space-y-2 md:col-span-2">
-            <Label htmlFor="customerAddress">Customer Address<span className="text-red-500">*</span></Label>
+            <Label htmlFor="customerAddress">Customer Address (Bill To)<span className="text-red-500">*</span></Label>
             <Input
               id="customerAddress"
               placeholder="Enter full address"
@@ -2054,14 +2093,35 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                 Same as Customer Address
               </Label>
             </div>
-            <Label htmlFor="deliveryAddress">Delivery Address</Label>
+            <Label htmlFor="deliveryAddress">Delivery Address (Ship To)</Label>
+            {!sameAsCustomerAddress && customerAddressOptions.length > 0 && (
+              <Select
+                clearable={false}
+                value={String(selectedDeliveryAddressId)}
+                onValueChange={(v) => {
+                  const nextId = v === "default" ? "default" : Number(v)
+                  setSelectedDeliveryAddressId(nextId)
+                  const picked = customerAddressOptions.find((a: CustomerAddressOption) => a.id === nextId)
+                  if (picked) setDeliveryAddress(formatCustomerAddress(picked))
+                }}
+              >
+                <SelectTrigger id="deliveryAddressSelect">
+                  <SelectValue placeholder="Select delivery address" />
+                </SelectTrigger>
+                <SelectContent>
+                  {customerAddressOptions.map((a) => (
+                    <SelectItem key={String(a.id)} value={String(a.id)}>{a.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             <Input
               id="deliveryAddress"
-              placeholder="Enter delivery address"
+              placeholder={!sameAsCustomerAddress && customerAddressOptions.length > 0 ? "Select delivery address above" : "Enter delivery address"}
               value={deliveryAddress}
               onChange={(e) => setDeliveryAddress(e.target.value)}
-              readOnly={sameAsCustomerAddress}
-              className={sameAsCustomerAddress ? "bg-muted" : ""}
+              readOnly={sameAsCustomerAddress || customerAddressOptions.length > 0}
+              className={sameAsCustomerAddress || customerAddressOptions.length > 0 ? "bg-muted" : ""}
             />
           </div>
 

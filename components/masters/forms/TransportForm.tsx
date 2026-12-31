@@ -11,6 +11,7 @@ import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-f
 import { Truck, MapPin, Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AddressLocationFields } from "@/components/masters/forms/AddressLocationFields"
+import { previewAdditionalAddressCode } from "@/lib/address"
 import { STATUS_OPTIONS, blankCustomerAddress, blankCustomerBankAccount, IFSC_REGEX, type CustomerAddress, type CustomerBankAccount } from "../types"
 import { PartyParityFields } from "./PartyParityFields"
 import { BankDetailsSection } from "./BankDetailsSection"
@@ -273,6 +274,11 @@ export function TransportForm({
         <div className="rounded-lg border border-slate-200 p-3 space-y-3 bg-slate-50/40">
           <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
             <span className="text-xs font-bold text-slate-900">Primary Address</span>
+            {(transportForm.primary_address_code || transportForm.transport_master_id) && (
+              <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                {transportForm.primary_address_code || `${transportForm.transport_master_id}/P101`}
+              </span>
+            )}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="address_line1" className="text-xs font-medium text-slate-800">Address Line</Label>
@@ -334,7 +340,14 @@ export function TransportForm({
         {addresses.map((addr, index) => (
           <div key={index} className="rounded-lg border border-slate-200 p-3 space-y-3 bg-slate-50/40">
             <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-              <span className="text-xs font-bold text-slate-900">{"Additional Address " + (index + 1)}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-slate-900">{"Additional Address " + (index + 1)}</span>
+                {previewAdditionalAddressCode(transportForm.transport_master_id, addresses, index) && (
+                  <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                    {previewAdditionalAddressCode(transportForm.transport_master_id, addresses, index)}
+                  </span>
+                )}
+              </div>
               <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs text-red-600 hover:text-red-700 hover:bg-red-50 font-semibold" onClick={() => removeAddressRow(index)}>Remove</Button>
             </div>
             <div className="space-y-1.5">

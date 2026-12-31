@@ -13,6 +13,8 @@ import { matchesSearch } from "@/lib/search-utils"
 import { useAuth } from "@/hooks/use-auth"
 import { useToast } from "@/hooks/use-toast"
 
+const EMPTY_ITEMS: any[] = []
+
 const APPROVAL_BADGE: Record<"pending" | "edit_pending" | "approved", { label: string; className: string }> = {
   pending: { label: "Pending Approval", className: "text-amber-700 border-amber-300 bg-amber-50" },
   edit_pending: { label: "Edit Pending", className: "text-blue-700 border-blue-300 bg-blue-50" },
@@ -78,7 +80,7 @@ export function ReferenceLookupSelect({
   const stateIdParam = parentFilter?.stateId ? String(parentFilter.stateId) : ""
   const districtIdParam = parentFilter?.districtId ? String(parentFilter.districtId) : ""
 
-  const { data: allItems = [] } = useQuery<any[]>({
+  const { data: allItems = EMPTY_ITEMS } = useQuery<any[]>({
     queryKey: ["ref-lookup", type, stateIdParam, districtIdParam, reloadToken],
     staleTime: 60 * 1000,
     queryFn: async () => {
@@ -176,11 +178,9 @@ export function ReferenceLookupSelect({
         const approvalState = getApprovalState(item)
         const badge = APPROVAL_BADGE[approvalState]
         const extraSub =
-          type === "insurance_company" && item.short_name
-            ? `Short: ${item.short_name}`
-            : type === "bank_name" && item.short_name
-              ? `Short: ${item.short_name}${item.country ? ` · ${item.country}` : ""}`
-              : undefined
+          type === "bank_name" && item.short_name
+            ? `Short: ${item.short_name}${item.country ? ` · ${item.country}` : ""}`
+            : undefined
         return {
           value: optVal,
           label,

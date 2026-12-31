@@ -16,6 +16,7 @@ import { FileUploadField, confirmBeforePicker } from "@/components/file-upload-f
 import { BankDetailsSection } from "@/components/masters/forms/BankDetailsSection"
 import { CustomerSectionalHistoryTable } from "@/components/customer-sectional-history-table"
 import { AddressLocationFields } from "@/components/masters/forms/AddressLocationFields"
+import { previewAdditionalAddressCode } from "@/lib/address"
 import { Customer, CustomerAddress, STATUS_OPTIONS, formatDocDate } from "@/components/masters/types"
 
 export interface CustomerFormProps {
@@ -230,6 +231,11 @@ export function CustomerForm({
             <div className="rounded-lg border border-slate-200 p-3 space-y-3 bg-slate-50/40">
               <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
                 <span className="text-xs font-bold text-slate-900">Primary Address</span>
+                {(customerForm.primary_address_code || customerForm.customer_id) && (
+                  <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                    {customerForm.primary_address_code || `${customerForm.customer_id}/P101`}
+                  </span>
+                )}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="address_line_1" className="text-xs font-medium text-slate-800">Address Line</Label>
@@ -285,9 +291,16 @@ export function CustomerForm({
           return (
             <div key={index} className="rounded-lg border border-slate-200 p-3 space-y-3 bg-slate-50/40">
               <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-                <span className="text-xs font-bold text-slate-900">
-                  {`Additional Address ${index + 1}`}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-900">
+                    {`Additional Address ${index + 1}`}
+                  </span>
+                  {previewAdditionalAddressCode(customerForm.customer_id, customerForm.addresses || [], index) && (
+                    <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                      {previewAdditionalAddressCode(customerForm.customer_id, customerForm.addresses || [], index)}
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-2">
                   <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs text-red-600 hover:text-red-700 hover:bg-red-50 font-semibold" onClick={() => removeAddressRow(index)}>Remove</Button>
                 </div>

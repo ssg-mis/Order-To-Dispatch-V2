@@ -482,6 +482,24 @@ export function FinishedGoodsForm({
               </SelectContent>
             </Select>
           </div>
+          <div className="space-y-1.5 min-w-0">
+            <Label htmlFor="oil_type_id" className="text-xs font-semibold text-slate-800">
+              Oil Type
+            </Label>
+            <ReferenceLookupSelect
+              type="oil_type"
+              valueKey="id"
+              value={skuDetailsForm.oil_type_id ? String(skuDetailsForm.oil_type_id) : ""}
+              onValueChange={(val) =>
+                handleSkuFieldChangeAttempt("Oil Type", "weights", () =>
+                  setSkuDetailsForm((prev) => ({ ...prev, oil_type_id: val || null }))
+                )
+              }
+              placeholder="Select oil type..."
+              searchPlaceholder="Search oil type..."
+              emptyText="No oil types found."
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

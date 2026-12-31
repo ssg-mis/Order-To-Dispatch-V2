@@ -88,7 +88,7 @@ export function SkuHistoryModalView({
   const sectionFields: Record<string, string[]> = {
     basic: ["Sku Name", "Status", "Tag Name", "Tag for Reliance"],
     uom: ["Main Uom", "Alternate Uom", "Nos Per Main Uom", "Units", "Main Uom Id", "Alternate Uom Id"],
-    weights: ["Semi Finished Good Id", "Oil Tag Id", "Oil Filling Per Unit", "Filling Units", "Converted Kg", "Packing Weight Per Main Unit", "Weight Difference", "Sku Weight", "Packing Weight", "Gross Weight"],
+    weights: ["Semi Finished Good Id", "Oil Tag Id", "Oil Type", "Oil Type Id", "Oil Filling Per Unit", "Filling Units", "Converted Kg", "Packing Weight Per Main Unit", "Weight Difference", "Sku Weight", "Packing Weight", "Gross Weight"],
     tax: ["Stock Category Id", "Type Of Supply", "Gst Rate Id", "Hsn Code Id", "Sac Code Id", "Uqc Id"],
     depots: ["Depot", "Opening Stock", "Godown"],
   }

@@ -1008,7 +1008,7 @@ export default function PlanVehiclePage() {
 
   const fetchSkus = async () => {
     try {
-      const response = await skuApi.getAll({ limit: 1000 })
+      const response = await skuApi.getAll({ limit: 1000, scope: "weight_lookup" })
       if (response.success && response.data) {
         let skuArray = []
         if (Array.isArray(response.data)) {

@@ -14,6 +14,7 @@ import { Fuel, Receipt, Building2, ShieldCheck, FileText, MapPin, Plus } from "l
 import { STATUS_OPTIONS, blankCustomerAddress, blankCustomerBankAccount, IFSC_REGEX, type CustomerAddress, type CustomerBankAccount } from "../types"
 import { BankDetailsSection } from "./BankDetailsSection"
 import { AddressLocationFields } from "@/components/masters/forms/AddressLocationFields"
+import { previewAdditionalAddressCode } from "@/lib/address"
 import { PetrolPumpSectionalHistoryTable } from "@/components/petrol-pump-sectional-history-table"
 
 export interface PetrolPumpFormProps {
@@ -126,14 +127,14 @@ export function PetrolPumpForm({
             <Input
               id="petrol_pump_name"
               value={petrolPumpForm.petrol_pump_name || ""}
-              readOnly
-              onFocus={() => handlePetrolPumpFieldChangeAttempt('Petrol Pump Name', 'basic', () => {})}
+              readOnly={Boolean(editingItem)}
+              onFocus={editingItem ? () => handlePetrolPumpFieldChangeAttempt('Petrol Pump Name', 'basic', () => {}) : undefined}
               onChange={e => {
                 const val = e.target.value
                 handlePetrolPumpFieldChangeAttempt('Petrol Pump Name', 'basic', () => setPetrolPumpForm((prev: any) => ({ ...prev, petrol_pump_name: val })))
               }}
               placeholder="Enter name"
-              className="text-xs font-medium cursor-pointer"
+              className={`text-xs font-medium${editingItem ? " cursor-pointer" : ""}`}
             />
           </div>
           <div className="space-y-1.5">
@@ -153,15 +154,15 @@ export function PetrolPumpForm({
             <Input
               id="mobile_no"
               value={petrolPumpForm.mobile_no || ""}
-              readOnly
+              readOnly={Boolean(editingItem)}
               maxLength={10}
-              onFocus={() => handlePetrolPumpFieldChangeAttempt('Mobile Number', 'basic', () => {})}
+              onFocus={editingItem ? () => handlePetrolPumpFieldChangeAttempt('Mobile Number', 'basic', () => {}) : undefined}
               onChange={e => {
                 const val = e.target.value.replace(/[^0-9]/g, '').slice(0, 10)
                 handlePetrolPumpFieldChangeAttempt('Mobile Number', 'basic', () => setPetrolPumpForm((prev: any) => ({ ...prev, mobile_no: val })))
               }}
               placeholder="10-digit mobile number"
-              className="text-xs font-mono cursor-pointer"
+              className={`text-xs font-mono${editingItem ? " cursor-pointer" : ""}`}
             />
           </div>
           <div className="space-y-1.5">
@@ -169,14 +170,14 @@ export function PetrolPumpForm({
             <Input
               id="email_id"
               value={petrolPumpForm.email_id || ""}
-              readOnly
-              onFocus={() => handlePetrolPumpFieldChangeAttempt('Email ID', 'basic', () => {})}
+              readOnly={Boolean(editingItem)}
+              onFocus={editingItem ? () => handlePetrolPumpFieldChangeAttempt('Email ID', 'basic', () => {}) : undefined}
               onChange={e => {
                 const val = e.target.value
                 handlePetrolPumpFieldChangeAttempt('Email ID', 'basic', () => setPetrolPumpForm((prev: any) => ({ ...prev, email_id: val })))
               }}
               placeholder="email@example.com"
-              className="text-xs cursor-pointer"
+              className={`text-xs${editingItem ? " cursor-pointer" : ""}`}
             />
           </div>
           <div className="space-y-1.5">
@@ -197,6 +198,11 @@ export function PetrolPumpForm({
           <div className="rounded-lg border border-slate-200 p-3 space-y-3 bg-slate-50/40">
             <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
               <span className="text-xs font-bold text-slate-900">Primary Address</span>
+              {(petrolPumpForm.primary_address_code || petrolPumpForm.petrol_pump_code) && (
+                <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                  {petrolPumpForm.primary_address_code || `${petrolPumpForm.petrol_pump_code}/P101`}
+                </span>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="address_line1" className="text-xs font-medium text-slate-800">Address Line</Label>
@@ -253,7 +259,14 @@ export function PetrolPumpForm({
           {addresses.map((addr, index) => (
             <div key={index} className="rounded-lg border border-slate-200 p-3 space-y-3 bg-slate-50/40">
               <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-                <span className="text-xs font-bold text-slate-900">{"Additional Address " + (index + 1)}</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-900">{"Additional Address " + (index + 1)}</span>
+                  {previewAdditionalAddressCode(petrolPumpForm.petrol_pump_code, addresses, index) && (
+                    <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                      {previewAdditionalAddressCode(petrolPumpForm.petrol_pump_code, addresses, index)}
+                    </span>
+                  )}
+                </div>
                 <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs text-red-600 hover:text-red-700 hover:bg-red-50 font-semibold" onClick={() => removeAddressRow(index)}>Remove</Button>
               </div>
               <div className="space-y-1.5">
@@ -315,12 +328,12 @@ export function PetrolPumpForm({
             <Label className="text-xs font-semibold text-slate-800">PAN</Label>
             <Input
               value={petrolPumpForm.pan ?? ""}
-              readOnly
-              onFocus={() => handlePetrolPumpFieldChangeAttempt('PAN', 'gst', () => {})}
+              readOnly={Boolean(editingItem)}
+              onFocus={editingItem ? () => handlePetrolPumpFieldChangeAttempt('PAN', 'gst', () => {}) : undefined}
               onChange={e => handlePetrolPumpFieldChangeAttempt('PAN', 'gst', () => setPetrolPumpForm((prev: any) => ({ ...prev, pan: e.target.value })))}
               onBlur={handlePartyPanBlur}
               placeholder="ABCDE1234F"
-              className={`text-xs cursor-pointer ${partyFormErrors.pan ? 'border-red-500 focus-visible:ring-red-400' : ''}`}
+              className={`text-xs${editingItem ? " cursor-pointer" : ""} ${partyFormErrors.pan ? 'border-red-500 focus-visible:ring-red-400' : ''}`}
             />
             {partyFormErrors.pan && <p className="text-xs text-red-500 mt-1">{partyFormErrors.pan}</p>}
           </div>
@@ -328,12 +341,12 @@ export function PetrolPumpForm({
             <Label className="text-xs font-semibold text-slate-800">GSTIN</Label>
             <Input
               value={petrolPumpForm.gstin ?? ""}
-              readOnly
-              onFocus={() => handlePetrolPumpFieldChangeAttempt('GSTIN', 'gst', () => {})}
+              readOnly={Boolean(editingItem)}
+              onFocus={editingItem ? () => handlePetrolPumpFieldChangeAttempt('GSTIN', 'gst', () => {}) : undefined}
               onChange={e => handlePetrolPumpFieldChangeAttempt('GSTIN', 'gst', () => setPetrolPumpForm((prev: any) => ({ ...prev, gstin: e.target.value })))}
               onBlur={handlePartyGstinBlur}
               placeholder="22ABCDE1234F1Z5"
-              className={`text-xs cursor-pointer ${partyFormErrors.gstin ? 'border-red-500 focus-visible:ring-red-400' : ''}`}
+              className={`text-xs${editingItem ? " cursor-pointer" : ""} ${partyFormErrors.gstin ? 'border-red-500 focus-visible:ring-red-400' : ''}`}
             />
             {partyFormErrors.gstin && <p className="text-xs text-red-500 mt-1">{partyFormErrors.gstin}</p>}
           </div>
@@ -395,10 +408,10 @@ export function PetrolPumpForm({
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-800">MSME Registration No</Label>
             <Input
-              className="text-xs cursor-pointer"
+              className={`text-xs${editingItem ? " cursor-pointer" : ""}`}
               value={petrolPumpForm.msme_registration_no ?? ""}
-              readOnly
-              onFocus={() => handlePetrolPumpFieldChangeAttempt('MSME Registration No', 'msme', () => {})}
+              readOnly={Boolean(editingItem)}
+              onFocus={editingItem ? () => handlePetrolPumpFieldChangeAttempt('MSME Registration No', 'msme', () => {}) : undefined}
               onChange={e => handlePetrolPumpFieldChangeAttempt('MSME Registration No', 'msme', () => setPetrolPumpForm((prev: any) => ({ ...prev, msme_registration_no: e.target.value })))}
               placeholder="Enter MSME registration no"
             />
@@ -453,10 +466,10 @@ export function PetrolPumpForm({
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-800">FSSAI No</Label>
             <Input
-              className="text-xs cursor-pointer"
+              className={`text-xs${editingItem ? " cursor-pointer" : ""}`}
               value={petrolPumpForm.fssai_no ?? ""}
-              readOnly
-              onFocus={() => handlePetrolPumpFieldChangeAttempt('FSSAI No', 'fssai', () => {})}
+              readOnly={Boolean(editingItem)}
+              onFocus={editingItem ? () => handlePetrolPumpFieldChangeAttempt('FSSAI No', 'fssai', () => {}) : undefined}
               onChange={e => handlePetrolPumpFieldChangeAttempt('FSSAI No', 'fssai', () => setPetrolPumpForm((prev: any) => ({ ...prev, fssai_no: e.target.value })))}
               placeholder="Enter FSSAI no"
             />

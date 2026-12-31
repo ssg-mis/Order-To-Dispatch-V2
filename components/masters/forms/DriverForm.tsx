@@ -294,6 +294,11 @@ export function DriverForm({
         <div className="rounded-lg border border-slate-200 p-3 space-y-3 bg-slate-50/40">
           <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
             <span className="text-xs font-bold text-slate-900">Address</span>
+            {(driverForm.primary_address_code || driverForm.driver_master_id) && (
+              <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                {driverForm.primary_address_code || `${driverForm.driver_master_id}/P101`}
+              </span>
+            )}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="address_line1" className="text-xs font-medium text-slate-800">Address Line</Label>

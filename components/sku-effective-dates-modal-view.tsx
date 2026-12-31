@@ -33,6 +33,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Combobox } from "@/components/ui/combobox"
+import { ReferenceLookupSelect } from "@/components/ui/reference-lookup-select"
 import { masterHistoryApi, skuDetailsApi, inventoryApi } from "@/lib/api-service"
 import { HistoryPendingBanner } from "@/components/masters/HistoryPendingBanner"
 import { invalidateMasterHistoryAndLocks, submitHistoryVersion, submitHistoryVersionDelete, useHistoryLockStatus } from "@/lib/history-version-submit"
@@ -50,6 +51,7 @@ interface SkuEffectiveDatesModalViewProps {
   unitOptions?: any[]
   semiFinishedGoodOptions?: any[]
   oilTagsList?: any[]
+  activeOilTypes?: any[]
   activeStockCategories?: any[]
   activeGstRates?: any[]
   activeSacCodes?: any[]
@@ -71,6 +73,7 @@ export function SkuEffectiveDatesModalView({
   unitOptions = [],
   semiFinishedGoodOptions = [],
   oilTagsList = [],
+  activeOilTypes = [],
   activeStockCategories = [],
   activeGstRates = [],
   activeSacCodes = [],
@@ -132,6 +135,7 @@ export function SkuEffectiveDatesModalView({
     // Weights
     semi_finished_good_id: skuForm.semi_finished_good_id ? String(skuForm.semi_finished_good_id) : "",
     oil_tag_id: skuForm.oil_tag_id ? String(skuForm.oil_tag_id) : "",
+    oil_type_id: skuForm.oil_type_id ? String(skuForm.oil_type_id) : "",
     oil_filling_per_unit: skuForm.oil_filling_per_unit !== undefined && skuForm.oil_filling_per_unit !== null ? String(skuForm.oil_filling_per_unit) : "",
     filling_units: skuForm.filling_units || "Ltr",
     converted_kg: skuForm.converted_kg !== undefined && skuForm.converted_kg !== null ? String(skuForm.converted_kg) : "",
@@ -249,7 +253,7 @@ export function SkuEffectiveDatesModalView({
   const sectionFieldsMap: Record<SkuSectionType, string[]> = {
     basic: ["Finished Goods Name", "Sku Name", "Tag Name", "Tag for Reliance"],
     uom: ["Main UOM", "Main Uom", "Alternate UOM", "Alternate Uom", "Additional UOMs", "Additional Uoms", "Nos per Main UOM", "Nos Per Main Uom", "Units", "Main Uom Id", "Alternate Uom Id"],
-    weights: ["Semi-Finished Good", "Semi Finished Good Id", "Oil Tag", "Oil Tag Id", "Oil Filling per Unit", "Oil Filling Per Unit", "Filling Units", "Converted Kg", "Packing Weight per Main Unit", "Weight Difference", "SKU Weight", "Sku Weight", "Packing Weight", "Gross Weight"],
+    weights: ["Semi-Finished Good", "Semi Finished Good Id", "Oil Tag", "Oil Tag Id", "Oil Type", "Oil Type Id", "Oil Filling per Unit", "Oil Filling Per Unit", "Filling Units", "Converted Kg", "Packing Weight per Main Unit", "Weight Difference", "SKU Weight", "Sku Weight", "Packing Weight", "Gross Weight"],
     tax: ["Stock Category", "Stock Category Id", "Type of Supply", "Type Of Supply", "GST Rate", "Gst Rate Id", "HSN Code", "Hsn Code Id", "SAC Code", "Sac Code Id"],
     accounting: ["Default Accounting Ledger", "Status", "Batch Tracking Enabled"],
     depots: ["Depot", "Opening Stock", "Godown"],
@@ -271,7 +275,7 @@ export function SkuEffectiveDatesModalView({
   const DEDICATED_COLUMNS: Record<SkuSectionType, string[]> = {
     basic: ["Finished Goods Name", "Tag for Reliance"],
     uom: ["Main UOM", "Nos per Main UOM", "Additional UOMs"],
-    weights: ["Semi-Finished Good", "Oil Tag", "Oil Filling per Unit", "Filling Units", "Converted Kg", "Packing Weight per Main Unit", "Weight Difference", "SKU Weight", "Packing Weight", "Gross Weight"],
+    weights: ["Semi-Finished Good", "Oil Tag", "Oil Type", "Oil Filling per Unit", "Filling Units", "Converted Kg", "Packing Weight per Main Unit", "Weight Difference", "SKU Weight", "Packing Weight", "Gross Weight"],
     tax: ["Stock Category", "Type of Supply", "GST Rate", "HSN Code", "SAC Code"],
     accounting: ["Default Accounting Ledger", "Status", "Batch Tracking Enabled"],
     depots: activeDepots.map((depot: any) => `Opening Stock - ${depot.depot_name}`),
@@ -408,6 +412,12 @@ export function SkuEffectiveDatesModalView({
     return found ? (found.name || found.tag_name || id) : id
   }
 
+  const getOilTypeLabel = (id: any) => {
+    if (!id) return "—"
+    const found = activeOilTypes.find(o => String(o.id) === String(id))
+    return found ? (found.name || id) : id
+  }
+
   const getStockCategoryLabel = (id: any) => {
     if (!id) return "—"
     const found = activeStockCategories.find(c => String(c.id) === String(id))
@@ -476,6 +486,7 @@ export function SkuEffectiveDatesModalView({
       } else if (activeSection === "weights") {
         logEntries.push({ fieldName: "Semi-Finished Good", oldValue: getSfgLabel(skuForm.semi_finished_good_id), newValue: getSfgLabel(newVersionForm.semi_finished_good_id) })
         logEntries.push({ fieldName: "Oil Tag", oldValue: getOilTagLabel(skuForm.oil_tag_id), newValue: getOilTagLabel(newVersionForm.oil_tag_id) })
+        logEntries.push({ fieldName: "Oil Type", oldValue: getOilTypeLabel(skuForm.oil_type_id), newValue: getOilTypeLabel(newVersionForm.oil_type_id) })
         logEntries.push({ fieldName: "Oil Filling per Unit", oldValue: skuForm.oil_filling_per_unit ?? "—", newValue: newVersionForm.oil_filling_per_unit || "—" })
         logEntries.push({ fieldName: "Filling Units", oldValue: skuForm.filling_units || "Ltr", newValue: newVersionForm.filling_units || "—" })
         logEntries.push({ fieldName: "Converted Kg", oldValue: skuForm.converted_kg ?? "—", newValue: newVersionForm.converted_kg || "—" })
@@ -536,6 +547,7 @@ export function SkuEffectiveDatesModalView({
           masterUpdatePayload = {
             semi_finished_good_id: newVersionForm.semi_finished_good_id ? parseInt(newVersionForm.semi_finished_good_id, 10) : null,
             oil_tag_id: newVersionForm.oil_tag_id || null,
+            oil_type_id: newVersionForm.oil_type_id || null,
             oil_filling_per_unit: newVersionForm.oil_filling_per_unit,
             filling_units: newVersionForm.filling_units,
             converted_kg: newVersionForm.converted_kg,
@@ -919,6 +931,18 @@ export function SkuEffectiveDatesModalView({
                     </SelectContent>
                   </Select>
                 </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Type</Label>
+                  <ReferenceLookupSelect
+                    type="oil_type"
+                    valueKey="id"
+                    value={newVersionForm.oil_type_id ? String(newVersionForm.oil_type_id) : ""}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, oil_type_id: val }))}
+                    placeholder="Select Oil Type..."
+                    searchPlaceholder="Search oil type..."
+                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+                  />
+                </div>
               </>
             )}
 
@@ -942,6 +966,18 @@ export function SkuEffectiveDatesModalView({
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Type</Label>
+                  <ReferenceLookupSelect
+                    type="oil_type"
+                    valueKey="id"
+                    value={newVersionForm.oil_type_id ? String(newVersionForm.oil_type_id) : ""}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, oil_type_id: val }))}
+                    placeholder="Select Oil Type..."
+                    searchPlaceholder="Search oil type..."
+                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">No.s per Primary UOM</Label>
@@ -1051,6 +1087,18 @@ export function SkuEffectiveDatesModalView({
                   </Select>
                 </div>
                 <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Type</Label>
+                  <ReferenceLookupSelect
+                    type="oil_type"
+                    valueKey="id"
+                    value={newVersionForm.oil_type_id ? String(newVersionForm.oil_type_id) : ""}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, oil_type_id: val }))}
+                    placeholder="Select Oil Type..."
+                    searchPlaceholder="Search oil type..."
+                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
                   <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">Oil Filling per Unit</Label>
                   <Input
                     type="number"
@@ -1078,6 +1126,18 @@ export function SkuEffectiveDatesModalView({
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Type</Label>
+                  <ReferenceLookupSelect
+                    type="oil_type"
+                    valueKey="id"
+                    value={newVersionForm.oil_type_id ? String(newVersionForm.oil_type_id) : ""}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, oil_type_id: val }))}
+                    placeholder="Select Oil Type..."
+                    searchPlaceholder="Search oil type..."
+                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">Converted Kg</Label>
@@ -1174,6 +1234,18 @@ export function SkuEffectiveDatesModalView({
                   </Select>
                 </div>
                 <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Type</Label>
+                  <ReferenceLookupSelect
+                    type="oil_type"
+                    valueKey="id"
+                    value={newVersionForm.oil_type_id ? String(newVersionForm.oil_type_id) : ""}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, oil_type_id: val }))}
+                    placeholder="Select Oil Type..."
+                    searchPlaceholder="Search oil type..."
+                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
                   <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Type of Supply</Label>
                   <Select
                     value={newVersionForm.type_of_supply || ""}
@@ -1187,6 +1259,18 @@ export function SkuEffectiveDatesModalView({
                       <SelectItem value="Services">Services</SelectItem>
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Type</Label>
+                  <ReferenceLookupSelect
+                    type="oil_type"
+                    valueKey="id"
+                    value={newVersionForm.oil_type_id ? String(newVersionForm.oil_type_id) : ""}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, oil_type_id: val }))}
+                    placeholder="Select Oil Type..."
+                    searchPlaceholder="Search oil type..."
+                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">GST Rate</Label>
@@ -1205,6 +1289,18 @@ export function SkuEffectiveDatesModalView({
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Type</Label>
+                  <ReferenceLookupSelect
+                    type="oil_type"
+                    valueKey="id"
+                    value={newVersionForm.oil_type_id ? String(newVersionForm.oil_type_id) : ""}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, oil_type_id: val }))}
+                    placeholder="Select Oil Type..."
+                    searchPlaceholder="Search oil type..."
+                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+                  />
                 </div>
                 {newVersionForm.type_of_supply !== "Services" && (
                   <div className="space-y-1.5">
@@ -1266,6 +1362,18 @@ export function SkuEffectiveDatesModalView({
                   </Select>
                 </div>
                 <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Type</Label>
+                  <ReferenceLookupSelect
+                    type="oil_type"
+                    valueKey="id"
+                    value={newVersionForm.oil_type_id ? String(newVersionForm.oil_type_id) : ""}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, oil_type_id: val }))}
+                    placeholder="Select Oil Type..."
+                    searchPlaceholder="Search oil type..."
+                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
                   <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Status</Label>
                   <Select
                     value={newVersionForm.status || "Active"}
@@ -1281,6 +1389,18 @@ export function SkuEffectiveDatesModalView({
                   </Select>
                 </div>
                 <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Type</Label>
+                  <ReferenceLookupSelect
+                    type="oil_type"
+                    valueKey="id"
+                    value={newVersionForm.oil_type_id ? String(newVersionForm.oil_type_id) : ""}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, oil_type_id: val }))}
+                    placeholder="Select Oil Type..."
+                    searchPlaceholder="Search oil type..."
+                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
                   <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Batch Tracking Enabled</Label>
                   <Select
                     value={newVersionForm.batch_tracking_enabled ? "Yes" : "No"}
@@ -1294,6 +1414,18 @@ export function SkuEffectiveDatesModalView({
                       <SelectItem value="No">No</SelectItem>
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Oil Type</Label>
+                  <ReferenceLookupSelect
+                    type="oil_type"
+                    valueKey="id"
+                    value={newVersionForm.oil_type_id ? String(newVersionForm.oil_type_id) : ""}
+                    onValueChange={(val) => setNewVersionForm(prev => ({ ...prev, oil_type_id: val }))}
+                    placeholder="Select Oil Type..."
+                    searchPlaceholder="Search oil type..."
+                    className="h-9 text-xs bg-white rounded-lg border-slate-200 shadow-xs"
+                  />
                 </div>
               </>
             )}

@@ -260,7 +260,7 @@ export function formatDropdownLabel(type: LookupType, item: any): string {
       return formatBankLabel(item);
 
     case 'insurance_company':
-      return item.short_name ? `${item.name} (${item.short_name})` : item.name;
+      return item.short_name ? `${item.short_name} - ${item.name}` : item.name;
 
     case 'fuel_type': {
       const pucc = item.pucc_applicable ?? item.puccApplicable;

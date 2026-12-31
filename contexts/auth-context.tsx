@@ -26,7 +26,17 @@ export interface DropdownAccessBucket {
   ids: number[]
 }
 
-export type DropdownAccessConfig = Record<"customer" | "broker" | "salesperson" | "depot", DropdownAccessBucket>
+export type DropdownAccessKey =
+  | "customer"
+  | "broker"
+  | "salesperson"
+  | "depot"
+  | "vehicle"
+  | "driver"
+  | "transporter"
+  | "sku"
+
+export type DropdownAccessConfig = Record<DropdownAccessKey, DropdownAccessBucket>
 
 export interface DepartmentAccessConfig {
   all: boolean

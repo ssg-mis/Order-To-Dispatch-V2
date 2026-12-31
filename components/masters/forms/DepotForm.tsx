@@ -121,6 +121,11 @@ export function DepotForm({
             <MapPin className="h-4.5 w-4.5 text-blue-600" />
             <span>Depot Address</span>
           </Label>
+          {(depotForm.primary_address_code || depotForm.depot_id) && (
+            <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+              {depotForm.primary_address_code || `${depotForm.depot_id}/P101`}
+            </span>
+          )}
         </div>
         <div className="rounded-lg border border-slate-200 p-3 space-y-3 bg-slate-50/40">
           <div className="space-y-1.5">
