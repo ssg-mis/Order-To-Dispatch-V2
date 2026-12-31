@@ -2004,24 +2004,6 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
             )}
           </div>
 
-          {/* Only shown once the selected customer actually has more than one
-                  saved address (its default row + customer_addresses rows). */}
-          {hasMultipleAddresses && (
-            <div className="space-y-2 md:col-span-2">
-              <Label htmlFor="customerAddressSelect">Address</Label>
-              <Select clearable={false} value={String(selectedAddressId)} onValueChange={(v) => setSelectedAddressId(v === "default" ? "default" : Number(v))}>
-                <SelectTrigger id="customerAddressSelect">
-                  <SelectValue placeholder="Select an address" />
-                </SelectTrigger>
-                <SelectContent>
-                  {customerAddressOptions.map((a) => (
-                    <SelectItem key={String(a.id)} value={String(a.id)}>{a.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
           {gst && (
             <div className="space-y-2 md:col-span-2">
               <Label htmlFor="gst">GST Number</Label>
@@ -2071,6 +2053,21 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
 
           <div className="space-y-2 md:col-span-2">
             <Label htmlFor="customerAddress">Customer Address (Bill To)<span className="text-red-500">*</span></Label>
+            <Select
+              clearable={false}
+              disabled={customerAddressOptions.length === 0}
+              value={customerAddressOptions.length > 0 ? String(selectedAddressId) : ""}
+              onValueChange={(v) => setSelectedAddressId(v === "default" ? "default" : Number(v))}
+            >
+              <SelectTrigger id="customerAddressSelect">
+                <SelectValue placeholder={customerAddressOptions.length === 0 ? "Select customer first" : "Select an address"} />
+              </SelectTrigger>
+              <SelectContent>
+                {customerAddressOptions.map((a) => (
+                  <SelectItem key={String(a.id)} value={String(a.id)}>{a.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Input
               id="customerAddress"
               placeholder="Enter full address"
@@ -2094,10 +2091,11 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
               </Label>
             </div>
             <Label htmlFor="deliveryAddress">Delivery Address (Ship To)</Label>
-            {!sameAsCustomerAddress && customerAddressOptions.length > 0 && (
+            {!sameAsCustomerAddress && (
               <Select
                 clearable={false}
-                value={String(selectedDeliveryAddressId)}
+                disabled={customerAddressOptions.length === 0}
+                value={customerAddressOptions.length > 0 ? String(selectedDeliveryAddressId) : ""}
                 onValueChange={(v) => {
                   const nextId = v === "default" ? "default" : Number(v)
                   setSelectedDeliveryAddressId(nextId)
@@ -2106,7 +2104,7 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                 }}
               >
                 <SelectTrigger id="deliveryAddressSelect">
-                  <SelectValue placeholder="Select delivery address" />
+                  <SelectValue placeholder={customerAddressOptions.length === 0 ? "Select customer first" : "Select delivery address"} />
                 </SelectTrigger>
                 <SelectContent>
                   {customerAddressOptions.map((a) => (
@@ -2583,118 +2581,6 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
                     <Plus className="h-4 w-4" /> Add Product
                   </Button>
                 </div>
-                <LedgerChargesEditor rows={chargeRows} onChange={setChargeRows} disabled={isReadOnly} />
-                {products.length > 0 && (
-                  <div className="flex items-center justify-between px-4 py-3 bg-blue-50 border border-blue-100 rounded-lg">
-                    <div className="space-y-0.5">
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Weight (KG)</p>
-                      <p className="text-sm font-bold text-blue-700">
-                        {fmtWeight(products.reduce((sum, p) => sum + (parseFloat(p.skuWeight) || 0) * (parseFloat(p.orderQty) || 0), 0), wd)}
-                      </p>
-                    </div>
-                    <div className="space-y-0.5">
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Qty</p>
-                      <p className="text-sm font-bold text-blue-700">
-                        {fmtNum(products.reduce((sum, p) => sum + (parseFloat(p.orderQty) || 0), 0), 3)}
-                      </p>
-                    </div>
-                    <div className="space-y-0.5">
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Taxable Amount (₹)</p>
-                      <p className={cn("text-sm font-bold", missingGstRate ? "text-red-600" : "text-blue-700")}>
-                        {taxableWithCharges === null ? "—" : fmtAmount(taxableWithCharges, 2)}
-                      </p>
-                    </div>
-                  </div>
-                )}
-                {products.length > 0 && (
-                  <div className="border border-slate-200 rounded-xl bg-white overflow-hidden shadow-xs">
-                    <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 flex-wrap">
-                      <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">GST Breakdown (Indicative)</p>
-                      <div className="flex items-center gap-1.5">
-                        <span className={cn(
-                          "rounded-full px-2.5 py-0.5 text-[10px] font-bold",
-                          missingGstRate
-                            ? "bg-red-100 text-red-700"
-                            : distinctRates.length > 0
-                              ? "bg-blue-50 text-blue-700 border border-blue-200"
-                              : "bg-slate-100 text-slate-600"
-                        )}>
-                          {missingGstRate
-                            ? "GST Rate: Missing in SKU Master"
-                            : uniformRate !== null
-                              ? `GST Rate: ${uniformRate}% (SKU Master)`
-                              : distinctRates.length > 1
-                                ? `GST Rates: ${distinctRates.map((r) => `${r}%`).join(", ")} (SKU Master)`
-                                : "GST Rate: From SKU Master"}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="p-4 max-w-sm ml-auto space-y-2 text-xs">
-                      {missingGstRate && (
-                        <p className="mb-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700">
-                          GST rate not set for {missingProducts.join(", ") || "a product"} in the SKU master. Set it there first - the tax summary and the amount cannot be calculated without it.
-                        </p>
-                      )}
-                      {/* Same / Other State is auto-detected from the Depot and Customer masters */}
-                      <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide", gstSupplyType === null ? (gstWaitingFor ? "bg-slate-100 text-slate-600" : "bg-red-100 text-red-700") : gstSupplyType === "INTRA" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}>
-                            {gstSupplyType === null ? (gstWaitingFor ? `Select ${gstWaitingFor}` : "State unknown") : gstSupplyType === "INTRA" ? "Same State" : "Other State"}
-                          </span>
-                          <span className="font-medium text-slate-600">
-                            {billingState || "—"} <span className="text-slate-400">→</span> {shippingState || "—"}
-                          </span>
-                        </div>
-                        {(!billingState || !shippingState) && (
-                          <p className={cn("mt-1 text-[10px] font-medium", gstWaitingFor ? "text-slate-500" : "text-red-600")}>
-                            {gstWaitingFor ? `Select the ${gstWaitingFor} to detect Same / Other State.` : null}
-                            {!gstWaitingFor && <>
-                              {!billingState ? "Depot" : "Customer"} state is not set in Master (no state, State Master link or GSTIN), so GST cannot be calculated. Update it in Master to see the breakdown.</>}
-                          </p>
-                        )}
-                      </div>
-
-                      {missingGstRate || gstSupplyType === null ? (
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-black uppercase text-slate-500">CGST / SGST / IGST (₹)</span>
-                          <span className="font-mono font-bold text-slate-400">—</span>
-                        </div>
-                      ) : gstSupplyType === "INTRA" ? (
-                        <>
-                          <div className="flex justify-between items-center">
-                            <span className="font-black uppercase text-slate-500 text-[10px]">
-                              CGST{uniformRate != null ? ` (${halfRate.toFixed(1)}%)` : ""} (₹)
-                            </span>
-                            <span className="font-mono font-bold text-slate-700">{fmtAmount(orderCgst, 2)}</span>
-                          </div>
-                          <div className="flex justify-between items-center">
-                            <span className="font-black uppercase text-slate-500 text-[10px]">
-                              SGST{uniformRate != null ? ` (${halfRate.toFixed(1)}%)` : ""} (₹)
-                            </span>
-                            <span className="font-mono font-bold text-slate-700">{fmtAmount(orderSgst, 2)}</span>
-                          </div>
-                        </>
-                      ) : (
-                        <div className="flex justify-between items-center">
-                          <span className="font-black uppercase text-slate-500 text-[10px]">
-                            IGST{uniformRate != null ? ` (${uniformRate.toFixed(1)}%)` : ""} (₹)
-                          </span>
-                          <span className="font-mono font-bold text-slate-700">{fmtAmount(orderIgst, 2)}</span>
-                        </div>
-                      )}
-                      <div className="flex justify-between items-center">
-                        <span className="font-black uppercase text-slate-500 text-[10px]">Round Off (₹)</span>
-                        <span className="font-mono font-bold text-slate-500">
-                          {missingGstRate || gstSupplyType === null || orderRoundOff === null ? "—" : `${orderRoundOff >= 0 ? "+" : "-"}${fmtAmount(Math.abs(orderRoundOff), 2)}`}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center border-t border-slate-200 pt-2 mt-1">
-                        <span className="font-black uppercase text-slate-800 text-[11px]">Total Order Value (₹)</span>
-                        <span className="font-mono font-black text-blue-700 text-sm">{missingGstRate || gstSupplyType === null || orderRoundedTotal === null ? "—" : fmtAmount(orderRoundedTotal, 2)}</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
           )}
@@ -2873,6 +2759,123 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
             />
           </div>
         </div>
+
+        {(orderType === "regular" || orderType === "pre-approval") && (
+          <div className="space-y-4">
+            <LedgerChargesEditor rows={chargeRows} onChange={setChargeRows} disabled={isReadOnly} />
+            {products.length > 0 && (
+              <div className="flex items-center justify-between px-4 py-3 bg-blue-50 border border-blue-100 rounded-lg">
+                <div className="space-y-0.5">
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Weight (KG)</p>
+                  <p className="text-sm font-bold text-blue-700">
+                    {fmtWeight(products.reduce((sum, p) => sum + (parseFloat(p.skuWeight) || 0) * (parseFloat(p.orderQty) || 0), 0), wd)}
+                  </p>
+                </div>
+                <div className="space-y-0.5">
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Order Qty</p>
+                  <p className="text-sm font-bold text-blue-700">
+                    {fmtNum(products.reduce((sum, p) => sum + (parseFloat(p.orderQty) || 0), 0), 3)}
+                  </p>
+                </div>
+                <div className="space-y-0.5">
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Total Taxable Amount (₹)</p>
+                  <p className={cn("text-sm font-bold", missingGstRate ? "text-red-600" : "text-blue-700")}>
+                    {taxableWithCharges === null ? "—" : fmtAmount(taxableWithCharges, 2)}
+                  </p>
+                </div>
+              </div>
+            )}
+            {products.length > 0 && (
+              <div className="border border-slate-200 rounded-xl bg-white overflow-hidden shadow-xs">
+                <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 flex-wrap">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">GST Breakdown (Indicative)</p>
+                  <div className="flex items-center gap-1.5">
+                    <span className={cn(
+                      "rounded-full px-2.5 py-0.5 text-[10px] font-bold",
+                      missingGstRate
+                        ? "bg-red-100 text-red-700"
+                        : distinctRates.length > 0
+                          ? "bg-blue-50 text-blue-700 border border-blue-200"
+                          : "bg-slate-100 text-slate-600"
+                    )}>
+                      {missingGstRate
+                        ? "GST Rate: Missing in SKU Master"
+                        : uniformRate !== null
+                          ? `GST Rate: ${uniformRate}% (SKU Master)`
+                          : distinctRates.length > 1
+                            ? `GST Rates: ${distinctRates.map((r) => `${r}%`).join(", ")} (SKU Master)`
+                            : "GST Rate: From SKU Master"}
+                    </span>
+                  </div>
+                </div>
+                <div className="p-4 max-w-sm ml-auto space-y-2 text-xs">
+                  {missingGstRate && (
+                    <p className="mb-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700">
+                      GST rate not set for {missingProducts.join(", ") || "a product"} in the SKU master. Set it there first - the tax summary and the amount cannot be calculated without it.
+                    </p>
+                  )}
+                  {/* Same / Other State is auto-detected from the Depot and Customer masters */}
+                  <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide", gstSupplyType === null ? (gstWaitingFor ? "bg-slate-100 text-slate-600" : "bg-red-100 text-red-700") : gstSupplyType === "INTRA" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}>
+                        {gstSupplyType === null ? (gstWaitingFor ? `Select ${gstWaitingFor}` : "State unknown") : gstSupplyType === "INTRA" ? "Same State" : "Other State"}
+                      </span>
+                      <span className="font-medium text-slate-600">
+                        {billingState || "—"} <span className="text-slate-400">→</span> {shippingState || "—"}
+                      </span>
+                    </div>
+                    {(!billingState || !shippingState) && (
+                      <p className={cn("mt-1 text-[10px] font-medium", gstWaitingFor ? "text-slate-500" : "text-red-600")}>
+                        {gstWaitingFor ? `Select the ${gstWaitingFor} to detect Same / Other State.` : null}
+                        {!gstWaitingFor && <>
+                          {!billingState ? "Depot" : "Customer"} state is not set in Master (no state, State Master link or GSTIN), so GST cannot be calculated. Update it in Master to see the breakdown.</>}
+                      </p>
+                    )}
+                  </div>
+
+                  {missingGstRate || gstSupplyType === null ? (
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase text-slate-500">CGST / SGST / IGST (₹)</span>
+                      <span className="font-mono font-bold text-slate-400">—</span>
+                    </div>
+                  ) : gstSupplyType === "INTRA" ? (
+                    <>
+                      <div className="flex justify-between items-center">
+                        <span className="font-black uppercase text-slate-500 text-[10px]">
+                          CGST{uniformRate != null ? ` (${halfRate.toFixed(1)}%)` : ""} (₹)
+                        </span>
+                        <span className="font-mono font-bold text-slate-700">{fmtAmount(orderCgst, 2)}</span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="font-black uppercase text-slate-500 text-[10px]">
+                          SGST{uniformRate != null ? ` (${halfRate.toFixed(1)}%)` : ""} (₹)
+                        </span>
+                        <span className="font-mono font-bold text-slate-700">{fmtAmount(orderSgst, 2)}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex justify-between items-center">
+                      <span className="font-black uppercase text-slate-500 text-[10px]">
+                        IGST{uniformRate != null ? ` (${uniformRate.toFixed(1)}%)` : ""} (₹)
+                      </span>
+                      <span className="font-mono font-bold text-slate-700">{fmtAmount(orderIgst, 2)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between items-center">
+                    <span className="font-black uppercase text-slate-500 text-[10px]">Round Off (₹)</span>
+                    <span className="font-mono font-bold text-slate-500">
+                      {missingGstRate || gstSupplyType === null || orderRoundOff === null ? "—" : `${orderRoundOff >= 0 ? "+" : "-"}${fmtAmount(Math.abs(orderRoundOff), 2)}`}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center border-t border-slate-200 pt-2 mt-1">
+                    <span className="font-black uppercase text-slate-800 text-[11px]">Total Order Value (₹)</span>
+                    <span className="font-mono font-black text-blue-700 text-sm">{missingGstRate || gstSupplyType === null || orderRoundedTotal === null ? "—" : fmtAmount(orderRoundedTotal, 2)}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap justify-end gap-3">
           {onCancel && (

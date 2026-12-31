@@ -468,12 +468,17 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                 <span>Address Details</span>
               </Label>
             </div>
-            {hasMultipleAddresses && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="space-y-1.5">
-                <Label htmlFor="modifyAddressSelect" className="text-xs font-semibold text-slate-800">Saved Addresses</Label>
-                <Select clearable={false} value={String(selectedAddressId)} onValueChange={(v) => setSelectedAddressId(v === "default" ? "default" : Number(v))}>
+                <Label htmlFor="modifyCustomerAddress" className="text-xs font-semibold text-slate-800">Customer Address (Bill To)</Label>
+                <Select
+                  clearable={false}
+                  disabled={addressOptions.length === 0}
+                  value={addressOptions.length > 0 ? String(selectedAddressId) : ""}
+                  onValueChange={(v) => setSelectedAddressId(v === "default" ? "default" : Number(v))}
+                >
                   <SelectTrigger id="modifyAddressSelect">
-                    <SelectValue placeholder="Select an address" />
+                    <SelectValue placeholder={addressOptions.length === 0 ? "Loading addresses..." : "Select an address"} />
                   </SelectTrigger>
                   <SelectContent>
                     {addressOptions.map((a) => (
@@ -481,11 +486,6 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div className="space-y-1.5">
-                <Label htmlFor="modifyCustomerAddress" className="text-xs font-semibold text-slate-800">Customer Address (Bill To)</Label>
                 <Input
                   id="modifyCustomerAddress"
                   value={customerAddress}
@@ -502,10 +502,11 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                     <Label htmlFor="modifySameAsCustomer" className="text-xs font-normal cursor-pointer text-slate-600">Same as Customer Address</Label>
                   </div>
                 </div>
-                {!sameAsCustomerAddress && addressOptions.length > 0 && (
+                {!sameAsCustomerAddress && (
                   <Select
                     clearable={false}
-                    value={String(selectedDeliveryAddressId)}
+                    disabled={addressOptions.length === 0}
+                    value={addressOptions.length > 0 ? String(selectedDeliveryAddressId) : ""}
                     onValueChange={(v) => {
                       const nextId = v === "default" ? "default" : Number(v)
                       setSelectedDeliveryAddressId(nextId)
@@ -514,7 +515,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
                     }}
                   >
                     <SelectTrigger id="modifyDeliveryAddressSelect">
-                      <SelectValue placeholder="Select delivery address" />
+                      <SelectValue placeholder={addressOptions.length === 0 ? "Loading addresses..." : "Select delivery address"} />
                     </SelectTrigger>
                     <SelectContent>
                       {addressOptions.map((a) => (
