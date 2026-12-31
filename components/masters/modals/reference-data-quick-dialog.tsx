@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useEffect, useMemo, useState } from "react"
+import React, { useEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   Dialog,
@@ -22,6 +22,8 @@ import { districtApi, lookupApi, stateApi, subDistrictApi, type LookupType } fro
 import { formatBankLabel } from "@/lib/dropdown-masters"
 
 const COUNTRIES = ["India", "Nepal", "Bangladesh", "Bhutan", "Sri Lanka", "United Arab Emirates", "United States", "United Kingdom", "Singapore", "Other"]
+
+const EMPTY_ITEMS: any[] = []
 
 const DRIVER_VALID_UPTO_OPTIONS = [
   { value: "trans_valid_upto", label: "Trans Valid Upto" },
@@ -83,11 +85,12 @@ export function ReferenceDataQuickDialog({
   const [formData, setFormData] = useState<Record<string, any>>({ status: "Active" })
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState(false)
+  const initializedForKeyRef = useRef<string>("")
 
   const needsStates = category === "district" || category === "sub_district"
   const needsDistricts = category === "sub_district"
 
-  const { data: statesList = [] } = useQuery<any[]>({
+  const { data: statesList = EMPTY_ITEMS } = useQuery<any[]>({
     queryKey: ["ref-quick-states"],
     enabled: open && needsStates,
     staleTime: 60 * 1000,
@@ -97,7 +100,7 @@ export function ReferenceDataQuickDialog({
     },
   })
 
-  const { data: districtsList = [] } = useQuery<any[]>({
+  const { data: districtsList = EMPTY_ITEMS } = useQuery<any[]>({
     queryKey: ["ref-quick-districts"],
     enabled: open && needsDistricts,
     staleTime: 60 * 1000,
@@ -112,8 +115,17 @@ export function ReferenceDataQuickDialog({
     [districtsList]
   )
 
+  const defaultsKey = useMemo(() => JSON.stringify(defaults || {}), [defaults])
+
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      initializedForKeyRef.current = ""
+      return
+    }
+    const initKey = `${category}:${editingItem?.id ?? "new"}:${defaultsKey}`
+    if (initializedForKeyRef.current === initKey) return
+    initializedForKeyRef.current = initKey
+
     setErrors({})
     if (editingItem) {
       const src = editingItem
@@ -150,7 +162,15 @@ export function ReferenceDataQuickDialog({
         ...(defaults || {}),
       })
     }
-  }, [open, editingItem, category, defaults, districtMapById])
+  }, [open, editingItem, category, defaults, defaultsKey, districtMapById])
+
+  // Back-fill state_id once districts finish loading when editing a sub_district whose row omitted state_id
+  useEffect(() => {
+    if (!open || category !== "sub_district" || !editingItem?.district_id) return
+    const resolvedStateId = districtMapById[String(editingItem.district_id)]?.state_id
+    if (!resolvedStateId) return
+    setFormData((prev) => (prev.state_id ? prev : { ...prev, state_id: String(resolvedStateId) }))
+  }, [open, category, editingItem, districtMapById])
 
   const filteredDistricts = useMemo(() => {
     if (!formData.state_id) return districtsList
@@ -431,6 +451,11 @@ export function ReferenceDataQuickDialog({
                 <Input value={formData.short_name || ""} maxLength={20} onChange={(e) => setField("short_name", e.target.value.toUpperCase())} placeholder="e.g. TNIA" />
                 {errors.short_name && <p className="text-[11px] text-red-500">{errors.short_name}</p>}
               </div>
+              {(formData.short_name?.trim() || formData.name?.trim()) && (
+                <p className="text-[11px] text-slate-500">
+                  Preview: {formData.short_name?.trim() && formData.name?.trim() ? `${formData.short_name.trim()} - ${formData.name.trim()}` : formData.name?.trim() || formData.short_name?.trim()}
+                </p>
+              )}
             </>
           )}
 

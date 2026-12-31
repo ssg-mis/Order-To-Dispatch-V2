@@ -941,7 +941,7 @@ export function ReferenceDataTab({
       } else if (selectedCategory === "insurance_company") {
         payload.name = formData.name.trim()
         payload.short_name = (formData.short_name || "").trim().toUpperCase()
-        formattedDisplayName = payload.short_name ? `${payload.name} (${payload.short_name})` : payload.name
+        formattedDisplayName = payload.short_name ? `${payload.short_name} - ${payload.name}` : payload.name
       } else if (selectedCategory === "thana") {
         payload.name = formData.name.trim()
         payload.state_id = parseInt(formData.state_id, 10)
@@ -1289,6 +1289,16 @@ export function ReferenceDataTab({
             label: "Short Name",
             sort: (i) => i.short_name || "",
             cell: (i) => <TableCell className="font-mono font-bold text-primary text-xs">{i.short_name || "—"}</TableCell>,
+          },
+          {
+            key: "dropdown_display",
+            label: "Dropdown Display",
+            sort: (i) => (i.short_name ? `${i.short_name} - ${i.name}` : i.name),
+            cell: (i) => (
+              <TableCell className="text-[11px] text-slate-500 font-medium">
+                {i.short_name ? `${i.short_name} - ${i.name}` : i.name}
+              </TableCell>
+            ),
           },
         ]
         break

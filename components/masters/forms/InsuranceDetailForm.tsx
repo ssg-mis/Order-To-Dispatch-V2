@@ -71,7 +71,11 @@ export function InsuranceDetailForm({
             type="insurance_company"
             valueKey="name"
             value={insuranceDetailForm.insurance_company_name || ""}
-            legacyValue={insuranceDetailForm.insurance_company_name || ""}
+            legacyValue={
+              insuranceDetailForm.short_name && insuranceDetailForm.insurance_company_name
+                ? `${insuranceDetailForm.short_name} - ${insuranceDetailForm.insurance_company_name}`
+                : (insuranceDetailForm.insurance_company_name || "")
+            }
             onValueChange={(val, item) => {
               attemptChange("Insurance Company Name", () =>
                 setInsuranceDetailForm((prev: any) => ({
