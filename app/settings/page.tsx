@@ -13,11 +13,29 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useToast } from "@/hooks/use-toast"
-import { userApi, depotApi, brokerApi, salespersonApi, customerApi, departmentApi } from "@/lib/api-service"
+import {
+  userApi,
+  depotApi,
+  brokerApi,
+  salespersonApi,
+  customerApi,
+  departmentApi,
+  vehicleMasterApi,
+  driverMasterApi,
+  transportMasterApi,
+  skuDetailsApi,
+} from "@/lib/api-service"
 import { sortDepotsBanariFirst } from "@/lib/depot-sort"
 import { MultiCombobox, type MultiComboboxOption } from "@/components/ui/multi-combobox"
 import { useAuth } from "@/hooks/use-auth"
-import { useAuthContext, type MappedToBucket, type MappedToConfig, type DepartmentAccessConfig, type DropdownAccessConfig } from "@/contexts/auth-context"
+import {
+  useAuthContext,
+  type MappedToBucket,
+  type MappedToConfig,
+  type DepartmentAccessConfig,
+  type DropdownAccessConfig,
+  type DropdownAccessKey,
+} from "@/contexts/auth-context"
 import { Pencil, Trash2, Loader2, RefreshCw, Settings, Shield, Eye, EyeOff, Search, Users, UserPlus, FileCheck2 } from "lucide-react"
 import { PLAN_VEHICLE_DOC_OPTIONS, getDefaultPlanVehicleDocFeatures, isPlanVehicleDocRequired } from "@/lib/plan-vehicle-docs"
 import { useInfiniteQuery } from "@tanstack/react-query"
@@ -72,6 +90,10 @@ const emptyDropdownAccess = (): DropdownAccessConfig => ({
   broker: { all: true, ids: [] },
   salesperson: { all: true, ids: [] },
   depot: { all: true, ids: [] },
+  vehicle: { all: true, ids: [] },
+  driver: { all: true, ids: [] },
+  transporter: { all: true, ids: [] },
+  sku: { all: true, ids: [] },
 })
 
 function parseDropdownAccess(raw: any): DropdownAccessConfig {
@@ -80,17 +102,21 @@ function parseDropdownAccess(raw: any): DropdownAccessConfig {
     try { obj = JSON.parse(obj) } catch { obj = null }
   }
   const out = emptyDropdownAccess()
-  for (const key of Object.keys(out) as MappedToKey[]) {
+  for (const key of Object.keys(out) as DropdownAccessKey[]) {
     if (obj?.[key]?.all === false) out[key] = { all: false, ids: (obj[key].ids || []).map(Number) }
   }
   return out
 }
 
-const DROPDOWN_ACCESS_ROWS: { key: MappedToKey; label: string; plural: string }[] = [
+const DROPDOWN_ACCESS_ROWS: { key: DropdownAccessKey; label: string; plural: string }[] = [
   { key: "customer", label: "Customers", plural: "customers" },
   { key: "broker", label: "Brokers", plural: "brokers" },
   { key: "salesperson", label: "Salespersons", plural: "salespersons" },
   { key: "depot", label: "Depots", plural: "depots" },
+  { key: "vehicle", label: "Vehicles", plural: "vehicles" },
+  { key: "driver", label: "Drivers", plural: "drivers" },
+  { key: "transporter", label: "Transporters", plural: "transporters" },
+  { key: "sku", label: "Finished Goods", plural: "finished goods" },
 ]
 
 function buildUniqueOptions<T>(
@@ -165,6 +191,7 @@ const PAGE_ACCESS_OPTIONS = [
   "Security Guard Approval",
   "Make Invoice",
   "Check Invoice",
+  "Make Final Invoice",
   "Gate Out",
   "Reach Vehicle",
   "Unloading",
@@ -200,6 +227,7 @@ const PAGE_STAGE_NUMBER: Record<string, number> = {
   "Security Guard Approval": 8,
   "Make Invoice": 9,
   "Check Invoice": 10,
+  "Make Final Invoice": 11,
   "Gate Out": 12,
   "Reach Vehicle": 13,
   "Unloading": 14,
@@ -323,6 +351,14 @@ export default function SettingsPage() {
   const [isBrokersLoading, setIsBrokersLoading] = useState(false)
   const [salespersons, setSalespersons] = useState<any[]>([])
   const [isSalespersonsLoading, setIsSalespersonsLoading] = useState(false)
+  const [vehicles, setVehicles] = useState<any[]>([])
+  const [isVehiclesLoading, setIsVehiclesLoading] = useState(false)
+  const [drivers, setDrivers] = useState<any[]>([])
+  const [isDriversLoading, setIsDriversLoading] = useState(false)
+  const [transporters, setTransporters] = useState<any[]>([])
+  const [isTransportersLoading, setIsTransportersLoading] = useState(false)
+  const [finishedGoods, setFinishedGoods] = useState<any[]>([])
+  const [isFinishedGoodsLoading, setIsFinishedGoodsLoading] = useState(false)
   const [departmentsList, setDepartmentsList] = useState<any[]>([])
   const [isDepartmentsLoading, setIsDepartmentsLoading] = useState(false)
 
@@ -332,7 +368,7 @@ export default function SettingsPage() {
     const fetchDepots = async () => {
       setIsDepotsLoading(true)
       try {
-        const depotRes = await depotApi.getAll({ all: "true", scope: "master" });
+        const depotRes = await depotApi.getAll({ all: "true", scope: "settings" });
         if (depotRes.success && depotRes.data?.depots) {
           setDepots(sortDepotsBanariFirst(depotRes.data.depots || []))
         }
@@ -350,7 +386,7 @@ export default function SettingsPage() {
     const fetchCustomers = async () => {
       setIsCustomersLoading(true)
       try {
-        const custRes = await customerApi.getAll({ all: "true", scope: "master" });
+        const custRes = await customerApi.getAll({ all: "true", scope: "settings" });
         if (custRes.success) {
           const list = custRes.data?.customers || (Array.isArray(custRes.data) ? custRes.data : [])
           setCustomers(list)
@@ -369,7 +405,7 @@ export default function SettingsPage() {
     const fetchBrokers = async () => {
       setIsBrokersLoading(true)
       try {
-        const brokerRes = await brokerApi.getAll({ all: "true", scope: "master" });
+        const brokerRes = await brokerApi.getAll({ all: "true", scope: "settings" });
         if (brokerRes.success) {
           const list = brokerRes.data?.brokers || (Array.isArray(brokerRes.data) ? brokerRes.data : [])
           setBrokers(list)
@@ -388,7 +424,7 @@ export default function SettingsPage() {
     const fetchSalespersons = async () => {
       setIsSalespersonsLoading(true)
       try {
-        const salespersonRes = await salespersonApi.getAll({ all: "true", scope: "master" });
+        const salespersonRes = await salespersonApi.getAll({ all: "true", scope: "settings" });
         if (salespersonRes.success) {
           const list = salespersonRes.data?.salespersons || (Array.isArray(salespersonRes.data) ? salespersonRes.data : [])
           setSalespersons(list)
@@ -400,6 +436,70 @@ export default function SettingsPage() {
       }
     }
     fetchSalespersons()
+  }, [])
+
+  // Fetch Vehicles, Drivers, Transporters, Finished Goods for Dropdown & Master Visibility
+  useEffect(() => {
+    const fetchVehicles = async () => {
+      setIsVehiclesLoading(true)
+      try {
+        const res = await vehicleMasterApi.getAll({ all: "true", scope: "settings" })
+        if (res.success) {
+          const list = res.data?.vehicles || (Array.isArray(res.data) ? res.data : [])
+          setVehicles(list)
+        }
+      } catch (error) {
+        console.error("Failed to fetch vehicles", error)
+      } finally {
+        setIsVehiclesLoading(false)
+      }
+    }
+    const fetchDrivers = async () => {
+      setIsDriversLoading(true)
+      try {
+        const res = await driverMasterApi.getAll({ all: "true", scope: "settings" })
+        if (res.success) {
+          const list = res.data?.drivers || (Array.isArray(res.data) ? res.data : [])
+          setDrivers(list)
+        }
+      } catch (error) {
+        console.error("Failed to fetch drivers", error)
+      } finally {
+        setIsDriversLoading(false)
+      }
+    }
+    const fetchTransporters = async () => {
+      setIsTransportersLoading(true)
+      try {
+        const res = await transportMasterApi.getAll({ all: "true", scope: "settings" })
+        if (res.success) {
+          const list = res.data?.transporters || (Array.isArray(res.data) ? res.data : [])
+          setTransporters(list)
+        }
+      } catch (error) {
+        console.error("Failed to fetch transporters", error)
+      } finally {
+        setIsTransportersLoading(false)
+      }
+    }
+    const fetchFinishedGoods = async () => {
+      setIsFinishedGoodsLoading(true)
+      try {
+        const res = await skuDetailsApi.getAll({ all: "true", scope: "settings" })
+        if (res.success) {
+          const list = res.data?.skuDetails || res.data?.skus || (Array.isArray(res.data) ? res.data : [])
+          setFinishedGoods(list)
+        }
+      } catch (error) {
+        console.error("Failed to fetch finished goods", error)
+      } finally {
+        setIsFinishedGoodsLoading(false)
+      }
+    }
+    fetchVehicles()
+    fetchDrivers()
+    fetchTransporters()
+    fetchFinishedGoods()
   }, [])
 
   // Fetch active departments from Department master
@@ -550,7 +650,7 @@ export default function SettingsPage() {
           title: "Success",
           description: "User created successfully",
         })
-        refetchUsers()
+        await refetchUsers()
         setIsDialogOpen(false)
         resetForm()
       }
@@ -596,10 +696,10 @@ export default function SettingsPage() {
           title: "Success",
           description: "User updated successfully",
         })
+        await refetchUsers()
         setIsDialogOpen(false)
         setSelectedUser(null)
         resetForm()
-        refetchUsers()
       }
     } catch (error: any) {
       toast({
@@ -858,6 +958,22 @@ export default function SettingsPage() {
     () => buildUniqueOptions(sortDepotsBanariFirst(depots), (d) => d.id, (d) => d.depot_name, (d) => d.depot_id),
     [depots]
   )
+  const vehicleOptions = useMemo(
+    () => buildUniqueOptions(vehicles, (v) => v.id, (v) => v.registration_no, (v) => v.vehicle_master_id),
+    [vehicles]
+  )
+  const driverOptions = useMemo(
+    () => buildUniqueOptions(drivers, (d) => d.id, (d) => d.driver_name, (d) => d.driver_master_id),
+    [drivers]
+  )
+  const transporterOptions = useMemo(
+    () => buildUniqueOptions(transporters, (t) => t.id, (t) => t.transporter_name, (t) => t.transport_master_id),
+    [transporters]
+  )
+  const skuOptions = useMemo(
+    () => buildUniqueOptions(finishedGoods, (s) => s.id, (s) => s.sku_name, (s) => s.sku_code),
+    [finishedGoods]
+  )
   const departmentOptions = useMemo(
     () => buildUniqueOptions(departmentsList, (d) => d.id, (d) => d.name),
     [departmentsList]
@@ -915,6 +1031,20 @@ export default function SettingsPage() {
     [customerOptions, brokerOptions, salespersonOptions, depotOptions]
   )
 
+  const dropdownOptionsByKey: Record<DropdownAccessKey, MultiComboboxOption[]> = useMemo(
+    () => ({
+      customer: customerOptions,
+      broker: brokerOptions,
+      salesperson: salespersonOptions,
+      depot: depotOptions,
+      vehicle: vehicleOptions,
+      driver: driverOptions,
+      transporter: transporterOptions,
+      sku: skuOptions,
+    }),
+    [customerOptions, brokerOptions, salespersonOptions, depotOptions, vehicleOptions, driverOptions, transporterOptions, skuOptions]
+  )
+
   const getMappedValues = (key: MappedToKey): string[] => {
     const bucket = formData.mapped_to[key]
     if (!bucket.enabled) return []
@@ -925,8 +1055,8 @@ export default function SettingsPage() {
     return bucket.ids.map(String)
   }
 
-  const updateDropdownAccess = (key: MappedToKey, selectedStrIds: string[]) => {
-    const opts = optionsByKey[key]
+  const updateDropdownAccess = (key: DropdownAccessKey, selectedStrIds: string[]) => {
+    const opts = dropdownOptionsByKey[key]
     // "All" is stored as a flag so records added later stay visible too
     const all = opts.length > 0 && opts.every((o) => selectedStrIds.includes(o.value))
     setFormData((prev) => ({
@@ -2006,25 +2136,29 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            {/* Dropdown visibility */}
+            {/* Dropdown & Master Visibility */}
             <div className="space-y-2">
-              <Label className="text-md">Dropdown Visibility</Label>
+              <Label className="text-md">Dropdown & Master Visibility</Label>
               <div className="space-y-3 p-4 border rounded-md">
                 <p className="text-xs text-muted-foreground">
                   {isAdminRoleName(formData.role)
-                    ? "Admins always see every record in dropdowns."
-                    : "This user will see only the records selected here in dropdowns across the project. If nothing is selected, the dropdown stays empty."}
+                    ? "Admins always see every record in dropdowns and masters."
+                    : "This user will see only the records selected here in dropdowns and Master pages across the project. If nothing is selected, both stay empty."}
                 </p>
                 {!isAdminRoleName(formData.role) &&
                   DROPDOWN_ACCESS_ROWS.map((row) => {
                     const bucket = formData.dropdown_access[row.key]
-                    const opts = optionsByKey[row.key]
+                    const opts = dropdownOptionsByKey[row.key]
                     const vals = bucket.all ? opts.map((o) => o.value) : bucket.ids.map(String)
                     const loading = {
                       customer: isCustomersLoading,
                       broker: isBrokersLoading,
                       salesperson: isSalespersonsLoading,
                       depot: isDepotsLoading,
+                      vehicle: isVehiclesLoading,
+                      driver: isDriversLoading,
+                      transporter: isTransportersLoading,
+                      sku: isFinishedGoodsLoading,
                     }[row.key]
                     return (
                       <div key={row.key} className="grid md:grid-cols-2 gap-3 items-start pt-2 border-t border-slate-100">

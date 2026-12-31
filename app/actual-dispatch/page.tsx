@@ -591,7 +591,7 @@ export default function ActualDispatchPage() {
   const fetchSkus = async () => {
     try {
       console.log('[ACTUAL DISPATCH] Fetching SKUs for weight calculation...')
-      const response = await skuApi.getAll({ limit: 1000 })
+      const response = await skuApi.getAll({ limit: 1000, scope: "weight_lookup" })
       console.log('[ACTUAL DISPATCH] SKU API Response:', response)
 
       if (response.success && response.data) {

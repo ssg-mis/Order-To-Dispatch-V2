@@ -250,9 +250,9 @@ export default function GateOutPage() {
 
   // SKU weight lookup
   const { data: skuDetailsData } = useQuery({
-    queryKey: ["sku-details-all"],
+    queryKey: ["sku-details-weight-lookup"],
     queryFn: async () => {
-      const res = await skuApi.getAll({ all: "true" })
+      const res = await skuApi.getAll({ all: "true", scope: "weight_lookup" })
       return res.success ? res.data?.skuDetails ?? [] : []
     },
     staleTime: 5 * 60 * 1000,

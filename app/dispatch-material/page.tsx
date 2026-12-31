@@ -664,7 +664,7 @@ export default function DispatchMaterialPage() {
 
   const fetchSkus = async () => {
     try {
-      const response = await skuApi.getAll({ limit: 1000 })
+      const response = await skuApi.getAll({ limit: 1000, scope: "weight_lookup" })
       let skuArray: any[] = []
       if (response?.data) {
         if (Array.isArray(response.data)) skuArray = response.data

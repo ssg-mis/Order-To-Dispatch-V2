@@ -1598,6 +1598,7 @@ export const skuApi = {
     page?: number;
     limit?: number;
     search?: string;
+    scope?: string;
   }): Promise<ApiResponse> => {
     const queryString = params
       ? '?' + new URLSearchParams(params as any).toString()
