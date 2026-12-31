@@ -51,8 +51,7 @@ const ITEM_COLUMNS: { id: string; label: string; type: ColType; width?: string }
 ]
 const DEFAULT_ITEM_COLUMN_IDS = ITEM_COLUMNS.map((c) => c.id)
 const NUMBER_ITEM_COLS = new Set(["order_quantity", "alternate_qty_kg", "rate_of_material"])
-// Only the KG quantity is summed (order qty is in mixed UOMs, rate is not summable).
-const TOTAL_ITEM_COLS = ["alternate_qty_kg"]
+const TOTAL_ITEM_COLS = ["order_quantity", "alternate_qty_kg"]
 const DECIMALS: Record<string, number> = { order_quantity: 3, alternate_qty_kg: 3, rate_of_material: 2 }
 const ITEM_COL_WIDTH: Record<string, string> = Object.fromEntries(ITEM_COLUMNS.map((c) => [c.id, c.width || ""]))
 
