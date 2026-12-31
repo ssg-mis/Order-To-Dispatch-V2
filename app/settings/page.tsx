@@ -1,7 +1,7 @@
 "use client"
 
 import { matchesSearch } from "@/lib/search-utils"
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { ALL_MASTER_TABS, TAB_META } from "@/lib/masterTabConfig"
@@ -38,7 +38,7 @@ import {
 } from "@/contexts/auth-context"
 import { Pencil, Trash2, Loader2, RefreshCw, Settings, Shield, Eye, EyeOff, Search, Users, UserPlus, FileCheck2 } from "lucide-react"
 import { PLAN_VEHICLE_DOC_OPTIONS, getDefaultPlanVehicleDocFeatures, isPlanVehicleDocRequired } from "@/lib/plan-vehicle-docs"
-import { useInfiniteQuery } from "@tanstack/react-query"
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query"
 import { useInView } from "react-intersection-observer"
 import {
   AlertDialog,
@@ -300,6 +300,7 @@ const isAdminRoleName = (role: string) => role === "super_admin" || role === "ad
 
 export default function SettingsPage() {
   const { toast } = useToast()
+  const queryClient = useQueryClient()
   const { isReadOnly, user: currentUser } = useAuth()
   const { refreshUser } = useAuthContext()
   const currentUserRole = currentUser?.role ?? ''
@@ -318,6 +319,8 @@ export default function SettingsPage() {
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const [selectedUser, setSelectedUser] = useState<User | null>(null)
   const [showPassword, setShowPassword] = useState(false)
+  const editTargetIdRef = useRef<number | null>(null)
+  const dropdownTouchedRef = useRef(false)
 
   // Form state
   const [formData, setFormData] = useState({
@@ -606,6 +609,8 @@ export default function SettingsPage() {
 
   // Open create dialog
   const openCreateDialog = () => {
+    editTargetIdRef.current = null
+    dropdownTouchedRef.current = false
     resetForm()
     setSelectedUser(null)
     setIsDialogOpen(true)
@@ -687,6 +692,20 @@ export default function SettingsPage() {
 
       const response = await userApi.update(selectedUser.id, updateData)
       if (response.success) {
+        if (response.data && typeof response.data === "object") {
+          queryClient.setQueriesData({ queryKey: ["settings-users"] }, (old: any) => {
+            if (!old?.pages) return old
+            return {
+              ...old,
+              pages: old.pages.map((p: any) => ({
+                ...p,
+                users: Array.isArray(p.users)
+                  ? p.users.map((u: any) => (u.id === selectedUser.id ? { ...u, ...response.data } : u))
+                  : p.users,
+              })),
+            }
+          })
+        }
         // If we just edited the currently logged-in user, refresh auth context immediately
         if (currentUser?.id === selectedUser.id) {
           refreshUser()
@@ -699,6 +718,7 @@ export default function SettingsPage() {
         await refetchUsers()
         setIsDialogOpen(false)
         setSelectedUser(null)
+        editTargetIdRef.current = null
         resetForm()
       }
     } catch (error: any) {
@@ -856,6 +876,8 @@ export default function SettingsPage() {
       }
     }
 
+    editTargetIdRef.current = user.id
+    dropdownTouchedRef.current = false
     setFormData({
       username: user.username,
       password: "",
@@ -869,10 +891,21 @@ export default function SettingsPage() {
       master_tab_access: masterTabAccess,
       order_punch_access: orderPunchAccess,
       mapped_to: normalizedMappedTo,
-      dropdown_access: parseDropdownAccess(user.dropdown_access),
+      dropdown_access: parseDropdownAccess(user.dropdown_access ?? (user as any).dropdownAccess),
       departments: normalizedDepartments,
     })
     setIsDialogOpen(true)
+
+    userApi.getById(user.id).then((res) => {
+      if (!res?.success || !res?.data) return
+      if (editTargetIdRef.current !== user.id || dropdownTouchedRef.current) return
+      const fresh = res.data as User & { dropdownAccess?: any }
+      setSelectedUser(fresh)
+      setFormData((prev) => ({
+        ...prev,
+        dropdown_access: parseDropdownAccess(fresh.dropdown_access ?? fresh.dropdownAccess),
+      }))
+    }).catch(() => {})
   }
 
   // Open delete dialog
@@ -1056,6 +1089,7 @@ export default function SettingsPage() {
   }
 
   const updateDropdownAccess = (key: DropdownAccessKey, selectedStrIds: string[]) => {
+    dropdownTouchedRef.current = true
     const opts = dropdownOptionsByKey[key]
     // "All" is stored as a flag so records added later stay visible too
     const all = opts.length > 0 && opts.every((o) => selectedStrIds.includes(o.value))

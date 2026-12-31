@@ -24,6 +24,7 @@ import {
 export interface AsyncComboboxOption {
   value: string
   label: string
+  selectedLabel?: string
   dropdownLabel?: React.ReactNode
   original?: any
 }
@@ -183,7 +184,7 @@ export function AsyncCombobox({
   React.useEffect(() => {
     if (value) {
       const found = options.find(o => o.value === value)
-      if (found) setSelectedLabel(found.label)
+      if (found) setSelectedLabel(found.selectedLabel ?? found.label)
       else if (displayLabel) setSelectedLabel(displayLabel)
     } else {
       setSelectedLabel("")
@@ -292,6 +293,7 @@ export function AsyncCombobox({
                       setSelectedLabel("")
                     } else if (selected) {
                       onSelectOption?.(selected)
+                      setSelectedLabel(selected.selectedLabel ?? selected.label)
                     }
                     setOpen(false)
                   }}

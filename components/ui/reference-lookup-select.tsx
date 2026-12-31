@@ -42,6 +42,8 @@ export interface ReferenceLookupSelectProps {
   filterOption?: (item: any) => boolean
   /** Custom option label formatter (defaults to formatDropdownLabel). */
   formatLabel?: (item: any) => string
+  /** Optional custom formatter for the closed trigger label once an option is selected. */
+  formatSelectedLabel?: (item: any) => string
   placeholder?: string
   searchPlaceholder?: string
   emptyText?: string
@@ -49,6 +51,8 @@ export interface ReferenceLookupSelectProps {
   className?: string
   /** Legacy saved value still allowed to display if absent from master rows. */
   legacyValue?: string | null
+  /** Optional distinct label for a legacy un-listed value inside the open dropdown list. */
+  legacyDropdownLabel?: string | null
   allowModify?: boolean
 }
 
@@ -60,12 +64,14 @@ export function ReferenceLookupSelect({
   parentFilter,
   filterOption,
   formatLabel,
+  formatSelectedLabel,
   placeholder,
   searchPlaceholder,
   emptyText,
   disabled = false,
   className,
   legacyValue,
+  legacyDropdownLabel,
   allowModify = true,
 }: ReferenceLookupSelectProps) {
   const { toast } = useToast()
@@ -127,6 +133,15 @@ export function ReferenceLookupSelect({
     [formatLabel, type]
   )
 
+  const getSelectedText = useCallback(
+    (item: any): string => {
+      if (formatSelectedLabel) return formatSelectedLabel(item)
+      if (type === "insurance_company") return String(item.name || "")
+      return getOptionText(item)
+    },
+    [formatSelectedLabel, getOptionText, type]
+  )
+
   const visibleItems = useMemo(() => {
     return allItems.filter((item: any) => {
       const st = String(item?.status || "").trim().toLowerCase()
@@ -143,11 +158,11 @@ export function ReferenceLookupSelect({
   const displayLabel = useMemo(() => {
     if (!stringValue) return ""
     const matched = visibleItems.find((it) => getOptionValue(it) === stringValue)
-    if (matched) return getOptionText(matched)
+    if (matched) return getSelectedText(matched)
     const fromAll = allItems.find((it) => getOptionValue(it) === stringValue)
-    if (fromAll) return getOptionText(fromAll)
+    if (fromAll) return getSelectedText(fromAll)
     return legacyValue || stringValue
-  }, [stringValue, visibleItems, allItems, getOptionValue, getOptionText, legacyValue])
+  }, [stringValue, visibleItems, allItems, getOptionValue, getSelectedText, legacyValue])
 
   const fetchOptions = useCallback(
     async (search: string, page: number) => {
@@ -184,6 +199,7 @@ export function ReferenceLookupSelect({
         return {
           value: optVal,
           label,
+          selectedLabel: getSelectedText(item),
           original: item,
           dropdownLabel: (
             <div className="flex flex-col min-w-0 py-0.5 text-left">
@@ -200,16 +216,18 @@ export function ReferenceLookupSelect({
       })
 
       // Ensure legacy un-listed value on an old record stays visible cleanly
+      const legacyOptionLabel = legacyDropdownLabel || legacyValue || stringValue
       if (
         page === 1 &&
-        !search &&
         stringValue &&
         !visibleItems.some((it) => getOptionValue(it) === stringValue) &&
-        !allItems.some((it) => getOptionValue(it) === stringValue)
+        !allItems.some((it) => getOptionValue(it) === stringValue) &&
+        (!search || matchesSearch(legacyOptionLabel, search))
       ) {
         options.unshift({
           value: stringValue,
-          label: legacyValue || stringValue,
+          label: legacyOptionLabel,
+          selectedLabel: legacyValue || stringValue,
           original: null,
         })
       }
@@ -219,7 +237,7 @@ export function ReferenceLookupSelect({
         hasMore: page * pageSize < filtered.length,
       }
     },
-    [visibleItems, allItems, getOptionText, getOptionValue, type, stringValue, legacyValue]
+    [visibleItems, allItems, getOptionText, getSelectedText, getOptionValue, type, stringValue, legacyValue, legacyDropdownLabel]
   )
 
   const defaultModalFields = useMemo(() => {
