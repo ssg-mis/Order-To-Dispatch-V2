@@ -73,6 +73,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
   const [deliveryAddress, setDeliveryAddress] = useState("")
   const [sameAsCustomerAddress, setSameAsCustomerAddress] = useState(true)
   const [selectedAddressId, setSelectedAddressId] = useState<"default" | number>("default")
+  const [selectedDeliveryAddressId, setSelectedDeliveryAddressId] = useState<"default" | number>("default")
 
   // Editable order items. `id` is the order_item id (absent for a line added here).
   type ItemRow = { key: string; id?: number; skuId?: number; skuName: string; qty: string; rate: string }
@@ -102,7 +103,8 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
   const skuOf = (skuId?: number) => skuList.find((s: any) => s.id === skuId)
   const billingState = resolveStateName(depotRecord, statesById)
   // ship-to state from the MASTER (selected saved address, else the customer record) - not parsed from text
-  const pickedShipAddress = addressOptions.find((a: CustomerAddressOption) => a.id === selectedAddressId)
+  const effectiveShipAddressId = sameAsCustomerAddress ? selectedAddressId : selectedDeliveryAddressId
+  const pickedShipAddress = addressOptions.find((a: CustomerAddressOption) => a.id === effectiveShipAddressId)
   const shippingState = pickedShipAddress?.stateName || resolveStateName(customerRecord, statesById)
   // Same / Other State comes only from the masters; null (a state is missing) means nothing is assumed.
   const gstSupplyType = gstSupplyTypeOf(billingState, shippingState)
@@ -166,6 +168,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
     setSameAsCustomerAddress(shipSameAsBill)
     setDeliveryAddress(cleanShip)
     setSelectedAddressId("default")
+    setSelectedDeliveryAddressId("default")
     setBrokerId(order.broker_id ? String(order.broker_id) : "")
     const rows: ItemRow[] = (order.items || []).map((it: any) => ({
       key: newKey(),
@@ -229,8 +232,23 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
   }, [open, skuList.length])
 
   useEffect(() => {
-    if (sameAsCustomerAddress) setDeliveryAddress(customerAddress)
-  }, [sameAsCustomerAddress, customerAddress])
+    if (!addressOptions.length || !order) return
+    const billMatch = order.billing_address_code
+      ? addressOptions.find((a: CustomerAddressOption) => a.addressCode === order.billing_address_code)
+      : undefined
+    const shipMatch = order.delivery_address_code
+      ? addressOptions.find((a: CustomerAddressOption) => a.addressCode === order.delivery_address_code)
+      : undefined
+    if (billMatch) setSelectedAddressId(billMatch.id)
+    if (shipMatch) setSelectedDeliveryAddressId(shipMatch.id)
+  }, [addressOptions.length, order?.id])
+
+  useEffect(() => {
+    if (sameAsCustomerAddress) {
+      setSelectedDeliveryAddressId(selectedAddressId)
+      setDeliveryAddress(customerAddress)
+    }
+  }, [sameAsCustomerAddress, customerAddress, selectedAddressId])
 
   useEffect(() => {
     const picked = addressOptions.find((a: CustomerAddressOption) => a.id === selectedAddressId)
@@ -307,6 +325,14 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
           return
         }
       }
+      const billOpt = addressOptions.find((a: CustomerAddressOption) => a.id === selectedAddressId)
+      const effectiveDelivId = sameAsCustomerAddress ? selectedAddressId : selectedDeliveryAddressId
+      const delivOpt = addressOptions.find((a: CustomerAddressOption) => a.id === effectiveDelivId)
+      const fallbackPrimaryCode = (customerRecord as any)?.primary_address_code || (customerRecord?.customer_id ? `${customerRecord.customer_id}/P101` : null)
+      const billingAddressCode = billOpt?.addressCode || (selectedAddressId === "default" ? fallbackPrimaryCode : order?.billing_address_code || null)
+      const deliveryAddressCode = sameAsCustomerAddress
+        ? billingAddressCode
+        : (delivOpt?.addressCode || (effectiveDelivId === "default" ? fallbackPrimaryCode : order?.delivery_address_code || null))
       const patch: Record<string, any> = {
         customerId: customerRecord.id,
         depotId: depotRecord?.id ?? null,
@@ -317,6 +343,8 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
         deliveryDate: expectedDeliveryDate || null,
         customerAddress: customerAddress || null,
         customerDeliveryAddress: (sameAsCustomerAddress ? customerAddress : deliveryAddress) || null,
+        billingAddressCode,
+        deliveryAddressCode,
         paymentTerms: paymentTerms || null,
         typeOfTransporting: transportType || null,
         advancePaymentToBeTaken: advancePaymentTaken === "YES",
@@ -457,7 +485,7 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="space-y-1.5">
-                <Label htmlFor="modifyCustomerAddress" className="text-xs font-semibold text-slate-800">Customer Address</Label>
+                <Label htmlFor="modifyCustomerAddress" className="text-xs font-semibold text-slate-800">Customer Address (Bill To)</Label>
                 <Input
                   id="modifyCustomerAddress"
                   value={customerAddress}
@@ -468,19 +496,40 @@ export function ModifyOrderDialog({ order, open, onOpenChange, onSaved }: Modify
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <Label htmlFor="modifyDeliveryAddress" className="text-xs font-semibold text-slate-800">Delivery Address</Label>
+                  <Label htmlFor="modifyDeliveryAddress" className="text-xs font-semibold text-slate-800">Delivery Address (Ship To)</Label>
                   <div className="flex items-center space-x-1.5">
                     <Checkbox id="modifySameAsCustomer" checked={sameAsCustomerAddress} onCheckedChange={(c) => setSameAsCustomerAddress(c as boolean)} />
                     <Label htmlFor="modifySameAsCustomer" className="text-xs font-normal cursor-pointer text-slate-600">Same as Customer Address</Label>
                   </div>
                 </div>
+                {!sameAsCustomerAddress && addressOptions.length > 0 && (
+                  <Select
+                    clearable={false}
+                    value={String(selectedDeliveryAddressId)}
+                    onValueChange={(v) => {
+                      const nextId = v === "default" ? "default" : Number(v)
+                      setSelectedDeliveryAddressId(nextId)
+                      const picked = addressOptions.find((a: CustomerAddressOption) => a.id === nextId)
+                      if (picked) setDeliveryAddress(formatCustomerAddress(picked))
+                    }}
+                  >
+                    <SelectTrigger id="modifyDeliveryAddressSelect">
+                      <SelectValue placeholder="Select delivery address" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {addressOptions.map((a) => (
+                        <SelectItem key={String(a.id)} value={String(a.id)}>{a.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
                 <Input
                   id="modifyDeliveryAddress"
                   value={deliveryAddress}
                   onChange={(e) => setDeliveryAddress(e.target.value)}
-                  readOnly={sameAsCustomerAddress}
-                  className={cn(sameAsCustomerAddress ? "bg-slate-100" : "")}
-                  placeholder="Enter delivery address"
+                  readOnly={sameAsCustomerAddress || addressOptions.length > 0}
+                  className={cn(sameAsCustomerAddress || addressOptions.length > 0 ? "bg-slate-100" : "")}
+                  placeholder={!sameAsCustomerAddress && addressOptions.length > 0 ? "Select delivery address above" : "Enter delivery address"}
                 />
               </div>
             </div>

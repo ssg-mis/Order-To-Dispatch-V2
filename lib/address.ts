@@ -44,3 +44,30 @@ export function formatAddressForPrint(a: AddressParts | null | undefined): strin
     .join(", ")
   return dedupeAddressText(raw)
 }
+
+/**
+ * Computes the preview Address ID (`<CODE>/A101`, `<CODE>/A102`, ...) for an additional
+ * address card in master forms when a newly-added row doesn't yet have a saved `address_code`.
+ */
+export function previewAdditionalAddressCode(
+  masterCode: string | null | undefined,
+  addresses: Array<{ address_code?: string | null }>,
+  index: number,
+): string {
+  const existing = addresses[index]?.address_code?.trim()
+  if (existing) return existing
+  const code = String(masterCode || "").trim()
+  if (!code) return ""
+  let nextSeq = 101
+  const prefix = `${code}/A`.toLowerCase()
+  for (let i = 0; i < addresses.length; i++) {
+    const raw = String(addresses[i]?.address_code || "").trim()
+    if (raw.toLowerCase().startsWith(prefix)) {
+      const n = parseInt(raw.slice(prefix.length), 10)
+      if (Number.isFinite(n) && n >= nextSeq) nextSeq = n + 1
+    } else if (i < index) {
+      nextSeq += 1
+    }
+  }
+  return `${code}/A${nextSeq}`
+}

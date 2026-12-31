@@ -67,6 +67,7 @@ export interface Customer {
   fssai_certificate_upload?: string | null
   addresses?: CustomerAddress[]
   primary_address_status?: string // Active / Inactive status of the Primary Address
+  primary_address_code?: string
   godown_ids?: number[]
   is_required_for_commitment?: string
   bank_accounts?: CustomerBankAccount[]
@@ -111,6 +112,7 @@ export interface Depot {
   post?: string | null
   city?: string | null
   pincode?: string | null
+  primary_address_code?: string
   assigned_to?: number | null // customer id this depot is assigned to
   salesman_broker_name: string
   agent_tags?: { agent_type: 'broker' | 'salesperson'; agent_id: number }[]
@@ -310,6 +312,7 @@ export interface Driver {
   state: string
   state_id?: number | null
   pincode: string
+  primary_address_code?: string
   aadhaar_no: string
   pan_no: string
   aadhaar_upload: string
@@ -335,6 +338,7 @@ export interface Transport extends PartyParityFields {
   sub_district?: string
   district?: string
   primary_address_status?: string // Active / Inactive status of the Primary Address
+  primary_address_code?: string
   addresses?: CustomerAddress[] // additional addresses (transporter_addresses child table)
   pan: string
   gstin: string
@@ -346,6 +350,7 @@ export interface Transport extends PartyParityFields {
 
 export interface CustomerAddress {
   id?: number
+  address_code?: string
   status?: string // Active / Inactive (Inactive addresses are not offered for new orders)
   address_line_1?: string
   address_line_2?: string

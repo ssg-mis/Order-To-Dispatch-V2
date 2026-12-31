@@ -7,6 +7,7 @@ import { formatAddressForPrint } from "@/lib/address"
 
 export type CustomerAddressOption = {
   id: "default" | number
+  addressCode?: string
   label: string
   addressLine1: string | null
   addressLine2: string | null
@@ -60,8 +61,10 @@ export function useCustomerAddresses(customerId: number | null | undefined, stat
       .then((res: any) => {
         if (cancelled || !res?.success) return
         const c = res.data
+        const primaryCode: string | undefined = c.primary_address_code || (c.customer_id ? `${c.customer_id}/P101` : undefined)
         const defaultOpt: CustomerAddressOption = {
           id: "default",
+          addressCode: primaryCode,
           label: "Registered Address (Default)",
           addressLine1: c.address_line_1 || null,
           addressLine2: c.address_line_2 || null,
@@ -73,19 +76,24 @@ export function useCustomerAddresses(customerId: number | null | undefined, stat
           stateName: c.state || null,
           pincode: c.pincode || null,
         }
-        const extra: CustomerAddressOption[] = (c.addresses || []).filter((a: any) => a.status !== "Inactive").map((a: any) => ({
-          id: a.id,
-          label: [a.city, a.address_line_1].filter(Boolean).join(" - ") || `Address #${a.id}`,
-          addressLine1: a.address_line_1 || null,
-          addressLine2: a.address_line_2 || null,
-          city: a.city || null,
-          post: a.post || null,
-          thana: a.thana || null,
-          subDistrict: a.sub_district || null,
-          district: a.district || null,
-          stateName: a.state_id ? statesById.get(a.state_id)?.name || null : null,
-          pincode: a.pincode || null,
-        }))
+        const extra: CustomerAddressOption[] = (c.addresses || []).filter((a: any) => a.status !== "Inactive").map((a: any) => {
+          const textLabel = [a.city, a.address_line_1].filter(Boolean).join(" - ") || `Address #${a.id}`
+          const addrCode: string | undefined = a.address_code || undefined
+          return {
+            id: a.id,
+            addressCode: addrCode,
+            label: textLabel,
+            addressLine1: a.address_line_1 || null,
+            addressLine2: a.address_line_2 || null,
+            city: a.city || null,
+            post: a.post || null,
+            thana: a.thana || null,
+            subDistrict: a.sub_district || null,
+            district: a.district || null,
+            stateName: a.state_id ? statesById.get(a.state_id)?.name || null : null,
+            pincode: a.pincode || null,
+          }
+        })
         // Inactive addresses are not offered for new orders. (If everything is inactive, still offer the
         // Registered Address so an order can always be placed.)
         const primaryInactive = c.primary_address_status === "Inactive"

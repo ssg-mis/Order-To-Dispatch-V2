@@ -97,6 +97,8 @@ function base(row: any): Record<string, any> {
   r.customer_contact_person_whatsapp_no = o.customerContactPersonWhatsappNo ?? null;
   r.customer_address = o.customerAddress ?? null;
   r.customer_delivery_address = o.customerDeliveryAddress ?? null;
+  r.billing_address_code = o.billingAddressCode ?? null;
+  r.delivery_address_code = o.deliveryAddressCode ?? null;
   r.payment_terms = o.paymentTerms ?? null;
   r.advance_payment_to_be_taken = o.advancePaymentToBeTaken ?? null;
   r.advance_amount = o.advanceAmount ?? null;

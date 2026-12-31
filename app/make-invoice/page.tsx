@@ -24,14 +24,17 @@ import {
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { FileUploadField } from "@/components/file-upload-field"
-import { Upload, Settings2, FileText, Plus, X, Truck, ExternalLink, ArrowUpDown, ArrowUp, ArrowDown, Printer } from "lucide-react"
+import { Upload, Settings2, FileText, Plus, Pencil, X, Truck, ExternalLink, ArrowUpDown, ArrowUp, ArrowDown, Printer } from "lucide-react"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { WORKFLOW_STAGE_COLUMNS as ALL_COLUMNS } from "@/lib/workflow-columns"
 import { ColumnToggleContent } from "@/components/ui/column-toggle-content"
 import { makeInvoiceApi, orderApi, skuApi, petrolPumpApi, insuranceDetailApi } from "@/lib/api-service"
-import { Combobox } from "@/components/ui/combobox"
+import { AsyncCombobox, type AsyncComboboxOption } from "@/components/ui/async-combobox"
+import { WithdrawEditButton } from "@/components/masters/PendingEditBadge"
+import { InsuranceDetailMasterDialog } from "@/components/masters/modals/insurance-detail-master-dialog"
+import { PetrolPumpMasterDialog } from "@/components/masters/modals/petrol-pump-master-dialog"
 import { isStaleWriteError } from "@/lib/stale-write"
 import { extractErrorMessage, formatBatchFailureMessage } from "@/lib/error-message"
 import { cn } from "@/lib/utils"
@@ -51,6 +54,20 @@ import { RateWithoutGstHeading } from "@/components/workflow/rate-without-gst-he
 import { GstTaxRows } from "@/components/workflow/gst-tax-rows"
 import { rateWithoutGstText, summarizeGst, sumTaxable, taxableOf } from "@/lib/gst"
 import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
+
+const EMPTY_ITEMS: any[] = []
+
+const DROPDOWN_APPROVAL_BADGE: Record<"pending" | "edit_pending" | "approved", { label: string; className: string }> = {
+  pending: { label: "Pending Approval", className: "text-amber-700 border-amber-300 bg-amber-50" },
+  edit_pending: { label: "Edit Pending", className: "text-blue-700 border-blue-300 bg-blue-50" },
+  approved: { label: "Approved", className: "text-emerald-700 border-emerald-300 bg-emerald-50" },
+}
+
+const getMasterApprovalState = (item: any): "pending" | "edit_pending" | "approved" => {
+  if (item?.approval_status === "pending" || item?.is_pending_new) return "pending"
+  if (item?.has_pending_edit) return "edit_pending"
+  return "approved"
+}
 
 /**
  * The invoice total shown in the GST Breakdown (taxable + GST + ledger charges, rounded). Make Invoice's
@@ -216,9 +233,9 @@ export default function MakeInvoicePage() {
 
   // SKU weight lookup
   const { data: skuDetailsData } = useQuery({
-    queryKey: ["sku-details-all"],
+    queryKey: ["sku-details-weight-lookup"],
     queryFn: async () => {
-      const res = await skuApi.getAll({ all: "true" })
+      const res = await skuApi.getAll({ all: "true", scope: "weight_lookup" })
       return res.success ? res.data?.skuDetails ?? [] : []
     },
     staleTime: 5 * 60 * 1000,
@@ -281,37 +298,180 @@ export default function MakeInvoicePage() {
   const [productCdData, setProductCdData] = useState<{[key: string]: {isCd: string, cdAmount: string}}>({})
 
 
-  // Fetch Petrol Pumps
-  const { data: petrolPumpsRes } = useQuery({
-    queryKey: ['petrol-pumps'],
-    queryFn: () => petrolPumpApi.getAll({ all: "true" }),
-    staleTime: 5 * 60 * 1000,
-  })
-  const petrolPumpOptions = useMemo(() => {
-    return (petrolPumpsRes?.data?.petrol_pumps || []).map((p: any) => ({
-      value: p.petrol_pump_name,
-      label: p.petrol_pump_name
-    }))
-  }, [petrolPumpsRes])
+  // Inline Add/Edit modal states for Petrol Pump and Insurance Policy
+  const [isPetrolPumpModalOpen, setIsPetrolPumpModalOpen] = useState(false)
+  const [editingPetrolPump, setEditingPetrolPump] = useState<any | null>(null)
+  const [petrolPumpReloadToken, setPetrolPumpReloadToken] = useState(0)
 
-  // Fetch Insurance Details
-  const { data: insuranceRes } = useQuery({
-    queryKey: ['insurance-details'],
-    queryFn: () => insuranceDetailApi.getAll({ all: "true" }),
+  const [isInsurancePolicyModalOpen, setIsInsurancePolicyModalOpen] = useState(false)
+  const [editingInsurancePolicy, setEditingInsurancePolicy] = useState<any | null>(null)
+  const [insurancePolicyReloadToken, setInsurancePolicyReloadToken] = useState(0)
+
+  // Fetch Petrol Pumps (including Pending Approval records so users can see status; only Approved ones are selectable)
+  const { data: petrolPumpsRes } = useQuery({
+    queryKey: ['petrol-pumps', petrolPumpReloadToken],
+    queryFn: () => petrolPumpApi.getAll({ all: "true", includePending: "true" }),
     staleTime: 5 * 60 * 1000,
   })
-  const insuranceOptions = useMemo(() => {
-    return (insuranceRes?.data?.insurance_details || [])
-      .filter((ins: any) =>
-        String(ins.status || '').toLowerCase() === 'active' ||
-        ins.insurance_company_name === invoiceData.insuranceDetails
-      )
-      .map((ins: any) => ({
-        value: ins.insurance_company_name,
-        label: ins.insurance_company_name,
-        subLabel: `${ins.short_name ? `${ins.short_name}  •  ` : ''}Policy No: ${ins.policy_number || '—'}  •  Expires: ${ins.valid_upto ? formatDate(ins.valid_upto) : '—'}  •  Sum Insured: ${ins.sum_insured != null && ins.sum_insured !== '' ? `₹${fmtAmount(ins.sum_insured, 2)}` : '—'}`
-      }))
-  }, [insuranceRes, invoiceData.insuranceDetails])
+  const allPetrolPumps: any[] = petrolPumpsRes?.data?.petrol_pumps || EMPTY_ITEMS
+  const visiblePetrolPumps = useMemo(() => {
+    return allPetrolPumps.filter((p: any) => {
+      const st = String(p?.status || "").trim().toLowerCase()
+      const isPending = p?.approval_status === "pending" || p?.is_pending_new
+      if (p?.approval_status === "rejected") return false
+      return st === "active" || isPending || p?.petrol_pump_name === invoiceData.petrolPumpName
+    })
+  }, [allPetrolPumps, invoiceData.petrolPumpName])
+
+  const fetchPetrolPumpOptions = useCallback(
+    async (search: string, page: number) => {
+      const filtered = visiblePetrolPumps.filter((p: any) => {
+        if (!search) return true
+        const hay = [p.petrol_pump_name, p.petrol_pump_code, p.city, p.mobile_no, p.gstin]
+          .filter(Boolean)
+          .join(" ")
+        return matchesSearch(hay, search)
+      })
+      const pageSize = 25
+      const slice = filtered.slice((page - 1) * pageSize, page * pageSize)
+      const options: AsyncComboboxOption[] = slice.map((p: any) => {
+        const state = getMasterApprovalState(p)
+        const badge = DROPDOWN_APPROVAL_BADGE[state]
+        const metaParts = [p.petrol_pump_code, p.city, p.mobile_no].filter(Boolean)
+        return {
+          value: p.petrol_pump_name,
+          label: p.petrol_pump_name,
+          original: p,
+          dropdownLabel: (
+            <div className="flex flex-col min-w-0 py-0.5 text-left">
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="font-medium text-slate-800 truncate">{p.petrol_pump_name}</span>
+                <span className={`shrink-0 rounded-full border px-1.5 text-[9px] font-medium leading-4 ${badge.className}`}>
+                  {badge.label}
+                </span>
+              </span>
+              {metaParts.length > 0 && (
+                <span className="text-[11px] text-slate-500 truncate">{metaParts.join(" · ")}</span>
+              )}
+            </div>
+          ),
+        }
+      })
+      if (
+        page === 1 &&
+        !search &&
+        invoiceData.petrolPumpName &&
+        !visiblePetrolPumps.some((p: any) => p.petrol_pump_name === invoiceData.petrolPumpName)
+      ) {
+        options.unshift({
+          value: invoiceData.petrolPumpName,
+          label: invoiceData.petrolPumpName,
+          original: null,
+        })
+      }
+      return { options, hasMore: page * pageSize < filtered.length }
+    },
+    [visiblePetrolPumps, invoiceData.petrolPumpName]
+  )
+
+  // Fetch Insurance Details (including Pending Approval records so users can see status; only Approved ones are selectable)
+  const { data: insuranceRes } = useQuery({
+    queryKey: ['insurance-details', insurancePolicyReloadToken],
+    queryFn: () => insuranceDetailApi.getAll({ all: "true", includePending: "true" }),
+    staleTime: 5 * 60 * 1000,
+  })
+  const allInsurancePolicies: any[] = insuranceRes?.data?.insurance_details || EMPTY_ITEMS
+  const visibleInsurancePolicies = useMemo(() => {
+    const filtered = allInsurancePolicies.filter((ins: any) => {
+      const st = String(ins?.status || "").trim().toLowerCase()
+      const isPending = ins?.approval_status === "pending" || ins?.is_pending_new
+      if (ins?.approval_status === "rejected") return false
+      return st === "active" || isPending || ins?.insurance_company_name === invoiceData.insuranceDetails
+    })
+    const seenNames = new Map<string, number>()
+    return filtered.map((ins: any) => {
+      const base = String(ins.insurance_company_name || "")
+      const count = (seenNames.get(base) || 0) + 1
+      seenNames.set(base, count)
+      const optValue = count === 1 ? base : `${base}${ins.policy_number ? ` - ${ins.policy_number}` : ` (#${ins.id})`}`
+      return { ...ins, _optionValue: optValue }
+    })
+  }, [allInsurancePolicies, invoiceData.insuranceDetails])
+
+  const insuranceDisplayLabel = useMemo(() => {
+    if (!invoiceData.insuranceDetails) return ""
+    const matched = visibleInsurancePolicies.find(
+      (ins: any) => ins._optionValue === invoiceData.insuranceDetails || ins.insurance_company_name === invoiceData.insuranceDetails
+    )
+    if (!matched) return invoiceData.insuranceDetails
+    return matched.short_name
+      ? `${matched.short_name} - ${matched.insurance_company_name}`
+      : matched.insurance_company_name
+  }, [visibleInsurancePolicies, invoiceData.insuranceDetails])
+
+  const fetchInsuranceOptions = useCallback(
+    async (search: string, page: number) => {
+      const filtered = visibleInsurancePolicies.filter((ins: any) => {
+        if (!search) return true
+        const displayName = ins.short_name
+          ? `${ins.short_name} - ${ins.insurance_company_name}`
+          : ins.insurance_company_name
+        const hay = [
+          displayName,
+          ins.short_name,
+          ins.insurance_company_name,
+          ins.policy_number,
+          ins.insurance_code,
+          ins.type_of_policy,
+        ]
+          .filter(Boolean)
+          .join(" ")
+        return matchesSearch(hay, search)
+      })
+      const pageSize = 25
+      const slice = filtered.slice((page - 1) * pageSize, page * pageSize)
+      const options: AsyncComboboxOption[] = slice.map((ins: any) => {
+        const displayName = ins.short_name
+          ? `${ins.short_name} - ${ins.insurance_company_name}`
+          : ins.insurance_company_name
+        const state = getMasterApprovalState(ins)
+        const badge = DROPDOWN_APPROVAL_BADGE[state]
+        const subText = `${ins.insurance_code ? `${ins.insurance_code}  •  ` : ''}Policy No: ${ins.policy_number || '—'}  •  Expires: ${ins.valid_upto ? formatDate(ins.valid_upto) : '—'}  •  Sum Insured: ${ins.sum_insured != null && ins.sum_insured !== '' ? `₹${fmtAmount(ins.sum_insured, 2)}` : '—'}`
+        return {
+          value: ins._optionValue,
+          label: displayName,
+          original: ins,
+          dropdownLabel: (
+            <div className="flex flex-col min-w-0 py-0.5 text-left">
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="font-medium text-slate-800 truncate">{displayName}</span>
+                <span className={`shrink-0 rounded-full border px-1.5 text-[9px] font-medium leading-4 ${badge.className}`}>
+                  {badge.label}
+                </span>
+              </span>
+              <span className="text-[11px] text-slate-500 truncate">{subText}</span>
+            </div>
+          ),
+        }
+      })
+      if (
+        page === 1 &&
+        !search &&
+        invoiceData.insuranceDetails &&
+        !visibleInsurancePolicies.some(
+          (ins: any) => ins._optionValue === invoiceData.insuranceDetails || ins.insurance_company_name === invoiceData.insuranceDetails
+        )
+      ) {
+        options.unshift({
+          value: invoiceData.insuranceDetails,
+          label: invoiceData.insuranceDetails,
+          original: null,
+        })
+      }
+      return { options, hasMore: page * pageSize < filtered.length }
+    },
+    [visibleInsurancePolicies, invoiceData.insuranceDetails]
+  )
 
   // Fetch pending invoices
   const [isUploadingObj, setIsUploadingObj] = useState<Record<string, boolean>>({})
@@ -425,12 +585,16 @@ export default function MakeInvoicePage() {
       // Normalize vehicle no: trim, uppercase, and remove ALL spaces for consistent grouping
       const vehicleNo = (order.truck_no || "—").trim().toUpperCase().replace(/\s+/g, '')
 
-      // Stage 9 grouping: Vehicle No. + Actual Dispatch date + Customer ID + Address
+      // Stage 9 grouping: Vehicle No. + Actual Dispatch date + Customer ID + Unique Address ID
       // + Order Through condition (Direct / Broker / Salesperson) + Broker ID + Salesperson ID.
-      // Orders keep no address ID (stored as text on the order), so normalized delivery/ship/billing address identifies it.
+      // Prefers the unique delivery_address_code / billing_address_code (e.g. CUS1599/P101 vs CUS1599/A101),
+      // falling back to normalized address text for legacy orders stored before Address IDs existed.
       const customerKey = order.customer_id != null && order.customer_id !== "" ? `C${order.customer_id}` : `N${partyName}`
-      const addressKey = String(order.customer_delivery_address || order.ship_address || order.customer_address || "—")
-        .trim().toUpperCase().replace(/\s+/g, ' ')
+      const rawAddressCode = String(order.delivery_address_code || order.billing_address_code || "").trim().toUpperCase()
+      const addressKey = rawAddressCode
+        ? `CODE:${rawAddressCode}`
+        : `TEXT:${String(order.customer_delivery_address || order.ship_address || order.customer_address || "—")
+            .trim().toUpperCase().replace(/\s+/g, ' ')}`
 
       const rawThrough = String(order.is_order_through || order.order_through || "").trim().toLowerCase()
       const hasBroker = order.broker_id != null && order.broker_id !== ""
@@ -2178,14 +2342,84 @@ export default function MakeInvoicePage() {
                     <div className="hidden lg:block"></div>
                     <div className="space-y-2">
                       <Label>Petrol Pump Name</Label>
-                      <Combobox
+                      <AsyncCombobox
+                        fetchOptions={fetchPetrolPumpOptions}
                         value={invoiceData.petrolPumpName}
+                        displayLabel={invoiceData.petrolPumpName}
+                        reloadToken={`${petrolPumpReloadToken}:${visiblePetrolPumps.length}`}
                         onValueChange={(v) => setInvoiceData({ ...invoiceData, petrolPumpName: v })}
-                        options={petrolPumpOptions}
                         placeholder="Select Petrol Pump"
                         searchPlaceholder="Search pump..."
                         emptyText="No pump found."
+                        fixedPosition
                         className="h-10 w-full"
+                        onBeforeSelect={(opt) => {
+                          if (opt.original && getMasterApprovalState(opt.original) === "pending") {
+                            toast({
+                              title: "Pending Approval",
+                              description: `Petrol Pump "${opt.label}" is awaiting approver verification and cannot be used yet.`,
+                              variant: "destructive",
+                            })
+                            return false
+                          }
+                          return true
+                        }}
+                        headerAction={(close) => (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={isReadOnly}
+                            title={isReadOnly ? "View Only Access" : "Add Petrol Pump"}
+                            onClick={() => {
+                              if (isReadOnly) return
+                              close()
+                              setEditingPetrolPump(null)
+                              setIsPetrolPumpModalOpen(true)
+                            }}
+                            className="w-full justify-center gap-1.5 h-8 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-white border-dashed border-slate-300 bg-white"
+                          >
+                            <Plus className="h-3.5 w-3.5 text-primary" />
+                            <span>Add Petrol Pump</span>
+                          </Button>
+                        )}
+                        renderItemAction={(opt, close) => {
+                          if (!opt.original) return null
+                          const isPendingNew = getMasterApprovalState(opt.original) === "pending"
+                          const hasPendingEdit = Boolean(opt.original?.has_pending_edit)
+                          return (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {hasPendingEdit && !isPendingNew && !isReadOnly && (
+                                <WithdrawEditButton item={opt.original} master="petrol-pumps" />
+                              )}
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={isReadOnly || hasPendingEdit || isPendingNew}
+                                title={
+                                  isReadOnly
+                                    ? "View Only Access"
+                                    : isPendingNew
+                                      ? "Awaiting approval"
+                                      : hasPendingEdit
+                                        ? "Edit pending approval - this petrol pump can be edited again once it is approved, rejected or withdrawn"
+                                        : "Edit / Modify Petrol Pump"
+                                }
+                                onClick={() => {
+                                  if (isReadOnly || hasPendingEdit || isPendingNew) return
+                                  close()
+                                  setEditingPetrolPump(opt.original)
+                                  setIsPetrolPumpModalOpen(true)
+                                }}
+                                className="h-6 px-2 text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 rounded gap-1"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                <span>Edit</span>
+                              </Button>
+                            </div>
+                          )
+                        }}
                       />
                     </div>
                     <div className="space-y-2">
@@ -2225,15 +2459,85 @@ export default function MakeInvoicePage() {
                   </h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
                     <div className="space-y-2">
-                      <Label>Select Insurance Company</Label>
-                      <Combobox
+                      <Label>Select Insurance Policy</Label>
+                      <AsyncCombobox
+                        fetchOptions={fetchInsuranceOptions}
                         value={invoiceData.insuranceDetails}
+                        displayLabel={insuranceDisplayLabel}
+                        reloadToken={`${insurancePolicyReloadToken}:${visibleInsurancePolicies.length}`}
                         onValueChange={(v) => setInvoiceData({ ...invoiceData, insuranceDetails: v })}
-                        options={insuranceOptions}
-                        placeholder="Select Insurance Details"
-                        searchPlaceholder="Search insurance..."
-                        emptyText="No insurance found."
+                        placeholder="Select Insurance Policy"
+                        searchPlaceholder="Search insurance policy..."
+                        emptyText="No insurance policy found."
+                        fixedPosition
                         className="h-10 w-full bg-white border-2 rounded-xl"
+                        onBeforeSelect={(opt) => {
+                          if (opt.original && getMasterApprovalState(opt.original) === "pending") {
+                            toast({
+                              title: "Pending Approval",
+                              description: `Insurance Policy "${opt.label}" is awaiting approver verification and cannot be used yet.`,
+                              variant: "destructive",
+                            })
+                            return false
+                          }
+                          return true
+                        }}
+                        headerAction={(close) => (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={isReadOnly}
+                            title={isReadOnly ? "View Only Access" : "Add Insurance Policy"}
+                            onClick={() => {
+                              if (isReadOnly) return
+                              close()
+                              setEditingInsurancePolicy(null)
+                              setIsInsurancePolicyModalOpen(true)
+                            }}
+                            className="w-full justify-center gap-1.5 h-8 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-white border-dashed border-slate-300 bg-white"
+                          >
+                            <Plus className="h-3.5 w-3.5 text-primary" />
+                            <span>Add Insurance Policy</span>
+                          </Button>
+                        )}
+                        renderItemAction={(opt, close) => {
+                          if (!opt.original) return null
+                          const isPendingNew = getMasterApprovalState(opt.original) === "pending"
+                          const hasPendingEdit = Boolean(opt.original?.has_pending_edit)
+                          return (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {hasPendingEdit && !isPendingNew && !isReadOnly && (
+                                <WithdrawEditButton item={opt.original} master="insurance-details" />
+                              )}
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={isReadOnly || hasPendingEdit || isPendingNew}
+                                title={
+                                  isReadOnly
+                                    ? "View Only Access"
+                                    : isPendingNew
+                                      ? "Awaiting approval"
+                                      : hasPendingEdit
+                                        ? "Edit pending approval - this insurance policy can be edited again once it is approved, rejected or withdrawn"
+                                        : "Edit / Modify Insurance Policy"
+                                }
+                                onClick={() => {
+                                  if (isReadOnly || hasPendingEdit || isPendingNew) return
+                                  close()
+                                  setEditingInsurancePolicy(opt.original)
+                                  setIsInsurancePolicyModalOpen(true)
+                                }}
+                                className="h-6 px-2 text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 rounded gap-1"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                <span>Edit</span>
+                              </Button>
+                            </div>
+                          )
+                        }}
                       />
                     </div>
                   </div>
@@ -2284,6 +2588,19 @@ export default function MakeInvoicePage() {
           </div>
         </DialogContent>
       </Dialog>
+      <PetrolPumpMasterDialog
+        open={isPetrolPumpModalOpen}
+        onOpenChange={setIsPetrolPumpModalOpen}
+        editingPetrolPump={editingPetrolPump}
+        onSaved={() => setPetrolPumpReloadToken((t) => t + 1)}
+      />
+
+      <InsuranceDetailMasterDialog
+        open={isInsurancePolicyModalOpen}
+        onOpenChange={setIsInsurancePolicyModalOpen}
+        editingInsuranceDetail={editingInsurancePolicy}
+        onSaved={() => setInsurancePolicyReloadToken((t) => t + 1)}
+      />
     </WorkflowStageShell>
   )
 }
