@@ -71,7 +71,8 @@ export function InsuranceDetailForm({
             type="insurance_company"
             valueKey="name"
             value={insuranceDetailForm.insurance_company_name || ""}
-            legacyValue={
+            legacyValue={insuranceDetailForm.insurance_company_name || ""}
+            legacyDropdownLabel={
               insuranceDetailForm.short_name && insuranceDetailForm.insurance_company_name
                 ? `${insuranceDetailForm.short_name} - ${insuranceDetailForm.insurance_company_name}`
                 : (insuranceDetailForm.insurance_company_name || "")

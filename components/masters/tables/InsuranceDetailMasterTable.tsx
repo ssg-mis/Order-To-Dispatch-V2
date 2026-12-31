@@ -96,6 +96,9 @@ export const InsuranceDetailMasterTable: React.FC<InsuranceDetailMasterTableProp
               <TableHead className="cursor-pointer select-none hover:bg-slate-100 transition-colors" onClick={() => toggleSort('insurance_company_name', sortState, setSortState)}>
                 Company <SortIcon col="insurance_company_name" sort={sortState} />
               </TableHead>
+              <TableHead className="cursor-pointer select-none hover:bg-slate-100 transition-colors" onClick={() => toggleSort('short_name', sortState, setSortState)}>
+                Short Name <SortIcon col="short_name" sort={sortState} />
+              </TableHead>
               <TableHead>Policy No.</TableHead>
               <TableHead>Valid Upto</TableHead>
               <TableHead>Sum Insured</TableHead>
@@ -111,6 +114,7 @@ export const InsuranceDetailMasterTable: React.FC<InsuranceDetailMasterTableProp
                 <TableRow key={i} className="opacity-40 border-b border-slate-50 h-16">
                   <TableCell className="pl-6"><div className="h-4 w-16 bg-slate-200 animate-pulse rounded" /></TableCell>
                   <TableCell><div className="h-4 w-32 bg-slate-200 animate-pulse rounded" /></TableCell>
+                  <TableCell><div className="h-4 w-16 bg-slate-200 animate-pulse rounded" /></TableCell>
                   <TableCell><div className="h-4 w-20 bg-slate-200 animate-pulse rounded" /></TableCell>
                   <TableCell><div className="h-4 w-20 bg-slate-200 animate-pulse rounded" /></TableCell>
                   <TableCell><div className="h-4 w-20 bg-slate-200 animate-pulse rounded" /></TableCell>
@@ -119,13 +123,14 @@ export const InsuranceDetailMasterTable: React.FC<InsuranceDetailMasterTableProp
                 </TableRow>
               ))
             ) : items.length === 0 ? (
-              <TableRow><TableCell colSpan={7} className="text-center py-20 text-slate-400">No insurance details found</TableCell></TableRow>
+              <TableRow><TableCell colSpan={8} className="text-center py-20 text-slate-400">No insurance details found</TableCell></TableRow>
             ) : (
               <>
                 {sortedItems.map((item: any) => (
                   <TableRow key={item.insurance_code} className="hover:bg-slate-50/30 transition-colors border-b border-slate-50 h-16">
                     <TableCell className="font-medium pl-6">{item.insurance_code}</TableCell>
                     <TableCell className="font-semibold text-slate-900">{item.insurance_company_name}</TableCell>
+                    <TableCell className="font-mono text-xs text-slate-700">{item.short_name || "—"}</TableCell>
                     <TableCell>
                       <div className="flex flex-col gap-0.5">
                         <span>{item.policy_number || "—"}</span>
@@ -163,7 +168,7 @@ export const InsuranceDetailMasterTable: React.FC<InsuranceDetailMasterTableProp
                   </TableRow>
                 ))}
                 <TableRow ref={endRef}>
-                  <TableCell colSpan={7} className="p-0 h-12 border-none">
+                  <TableCell colSpan={8} className="p-0 h-12 border-none">
                     {isFetchingNext && <div className="flex items-center justify-center py-4 text-slate-400 text-xs">Loading more insurance details...</div>}
                   </TableCell>
                 </TableRow>
