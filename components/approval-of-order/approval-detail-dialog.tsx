@@ -100,6 +100,19 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
     return w > 0 && q > 0 ? w * q : null
   })
   const totalKgs = kgs.reduce((n: number, k, i) => n + (!deselected.has(items[i]?.orderItem?.id) ? k || 0 : 0), 0)
+  const totalQty = items.reduce(
+    (n: number, it: any) => n + (!deselected.has(it?.orderItem?.id) ? (Number(it?.orderItem?.orderQuantity) || 0) : 0),
+    0
+  )
+  const selectedUoms = Array.from(
+    new Set<string>(
+      items
+        .filter((it: any) => !deselected.has(it?.orderItem?.id))
+        .map((it: any) => String(it?.sku?.mainUom || it?.orderItem?.uom || "").trim())
+        .filter(Boolean)
+    )
+  )
+  const commonUom = selectedUoms.length === 1 ? selectedUoms[0] : ""
   // One rate across all items -> show it next to the tax label (e.g. CGST @ 2.5%); mixed rates -> label only.
   const gstRates = Array.from(new Set<number>((tax?.itemLines || []).map((l: any) => Number(l.gstPercent) || 0)))
   const gstRate = gstRates.length === 1 ? gstRates[0] : null
@@ -130,10 +143,11 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
     const cgst = sum("cgst")
     const sgst = sum("sgst")
     const igst = sum("igst")
+    const totalGst = cgst + sgst + igst
     const preRound = totalTaxableValue + cgst + sgst + igst
     const grandTotal = Math.round(preRound)
     const roundingOff = +(grandTotal - preRound).toFixed(2)
-    return { totalTaxableValue, cgst, sgst, igst, roundingOff, grandTotal }
+    return { itemsTaxable, totalTaxableValue, cgst, sgst, igst, totalGst, roundingOff, grandTotal }
   }, [tax, charges, deselected, items])
 
   const handleSubmit = async (action: ApprovalAction) => {
@@ -332,7 +346,7 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
                   Order Items &amp; Invoice
                 </span>
                 <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-bold text-primary">
-                  {selectedCount === items.length ? `${items.length} item${items.length === 1 ? "" : "s"}` : `${selectedCount} of ${items.length} items`}{totalKgs > 0 ? ` · ${fmtWeight(totalKgs, wd)} KGF` : ""}
+                  {selectedCount === items.length ? `${items.length} item${items.length === 1 ? "" : "s"}` : `${selectedCount} of ${items.length} items`}{totalQty > 0 ? ` · ${fmtNum(totalQty, 3)}${commonUom ? ` ${commonUom}` : " Qty"}` : ""}{totalKgs > 0 ? ` · ${fmtWeight(totalKgs, wd)} KGF` : ""}
                 </span>
               </div>
               <div className="overflow-x-auto">
@@ -373,7 +387,12 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
                             {(it.sku?.mainUom || it.orderItem?.uom) && <span className="ml-1 inline-block w-10 text-left font-sans text-xs text-slate-500">{it.sku?.mainUom || it.orderItem?.uom}</span>}
                           </td>
                           <td className="px-3 text-right font-mono font-semibold tabular-nums text-slate-800">{kgs[idx] != null ? fmtWeight(kgs[idx] as number, wd) : "—"}</td>
-                          <td className="px-3 text-right font-mono tabular-nums">{fmtMoney(line?.rate)}</td>
+                          <td className="px-3 text-right font-mono tabular-nums">
+                            {fmtMoney(line?.rate)}
+                            {Number(line?.nosPerMainUom ?? it.sku?.nosPerMainUom) > 1 && (
+                              <span className="ml-1 font-sans text-[10px] text-slate-400">×{Number(line?.nosPerMainUom ?? it.sku?.nosPerMainUom)}</span>
+                            )}
+                          </td>
                           <td className="px-3 text-right font-mono tabular-nums text-slate-600">{fmtNum(Number(line?.gstPercent) || 0, 2)}</td>
                           <td className="px-3 text-right font-mono tabular-nums text-slate-800">{fmtMoney((line?.cgst || 0) + (line?.sgst || 0) + (line?.igst || 0))}</td>
                           <td className="px-4 text-right font-mono font-bold tabular-nums text-slate-900">{fmtMoney(line?.taxableValue)}</td>
@@ -392,6 +411,27 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
                     ))}
                   </tbody>
                   <tfoot>
+                    <tr className="border-t border-slate-200 bg-blue-50/60 font-bold text-slate-900">
+                      <td className="w-10 pl-4 pr-0" />
+                      <td className="px-3 py-2.5 text-left text-xs font-extrabold uppercase tracking-wide text-slate-700">
+                        Total ({selectedCount} item{selectedCount === 1 ? "" : "s"})
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-blue-700">
+                        {fmtNum(totalQty, 3)}
+                        <span className="ml-1 inline-block w-10 text-left font-sans text-xs font-semibold text-slate-500">{commonUom}</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-blue-700">
+                        {fmtWeight(totalKgs, wd)}
+                      </td>
+                      <td className="px-3 py-2.5" />
+                      <td className="px-3 py-2.5" />
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-800">
+                        {fmtMoney(previewTotals?.totalGst)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-900">
+                        {fmtMoney(previewTotals?.itemsTaxable)}
+                      </td>
+                    </tr>
                     <SumRow label="Total Taxable Value (₹)" value={previewTotals?.totalTaxableValue} />
                     {tax?.isInterState ? (
                       <SumRow label={`IGST${rateTag(1)} (₹)`} value={previewTotals?.igst} />
