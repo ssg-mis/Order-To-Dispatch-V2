@@ -113,7 +113,6 @@ export function AppSidebar() {
 
     const permissionMapping: Record<string, string> = {
       "Make Invoice (Proforma)": "Make Invoice",
-      "Make Final Invoice": "Check Invoice",
       "CD Exceptions": "Collection", // governed by the Collection permission
       "Confirm Material Receipt": "Confirm Material Receipt",
       "Damage Adjustment": "Damage Adjustment",

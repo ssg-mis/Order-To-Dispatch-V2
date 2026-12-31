@@ -20,7 +20,7 @@ const URL_TO_PAGE: Record<string, string> = {
   '/security-approval': 'Security Guard Approval',
   '/make-invoice': 'Make Invoice',
   '/check-invoice': 'Check Invoice',
-  '/final-invoice': 'Check Invoice', // Make Final Invoice is governed by the Check Invoice permission (see app-sidebar)
+  '/final-invoice': 'Make Final Invoice',
   '/gate-out': 'Gate Out',
   '/reach-vehicle': 'Reach Vehicle',
   '/unloading': 'Unloading',
