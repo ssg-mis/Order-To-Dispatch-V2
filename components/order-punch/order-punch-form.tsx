@@ -388,11 +388,11 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
       const res = await lookupApi.getAll("gst_rate", { page: 1, limit: 1000, all: "true" })
       if (!res?.success) return {}
       const map: Record<string, number> = {}
-      ;(res.data?.items || []).forEach((it: any) => {
-        const id = it.id ?? it.lookup_id
-        const pct = parseFloat(it.rate)
-        if (id != null && Number.isFinite(pct)) map[String(id)] = pct
-      })
+        ; (res.data?.items || []).forEach((it: any) => {
+          const id = it.id ?? it.lookup_id
+          const pct = parseFloat(it.rate)
+          if (id != null && Number.isFinite(pct)) map[String(id)] = pct
+        })
       return map
     },
   })
@@ -1377,8 +1377,8 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
 
           const pickedStateShortName = pickedShipAddress?.stateName
             ? Array.from(statesById.values()).find(
-                (s) => s.name.toLowerCase() === pickedShipAddress.stateName!.toLowerCase()
-              )?.shortName
+              (s) => s.name.toLowerCase() === pickedShipAddress.stateName!.toLowerCase()
+            )?.shortName
             : null
           const stateShortName =
             pickedStateShortName ||
@@ -2091,34 +2091,32 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
               </Label>
             </div>
             <Label htmlFor="deliveryAddress">Delivery Address (Ship To)</Label>
-            {!sameAsCustomerAddress && (
-              <Select
-                clearable={false}
-                disabled={customerAddressOptions.length === 0}
-                value={customerAddressOptions.length > 0 ? String(selectedDeliveryAddressId) : ""}
-                onValueChange={(v) => {
-                  const nextId = v === "default" ? "default" : Number(v)
-                  setSelectedDeliveryAddressId(nextId)
-                  const picked = customerAddressOptions.find((a: CustomerAddressOption) => a.id === nextId)
-                  if (picked) setDeliveryAddress(formatCustomerAddress(picked))
-                }}
-              >
-                <SelectTrigger id="deliveryAddressSelect">
-                  <SelectValue placeholder={customerAddressOptions.length === 0 ? "Select customer first" : "Select delivery address"} />
-                </SelectTrigger>
-                <SelectContent>
-                  {customerAddressOptions.map((a) => (
-                    <SelectItem key={String(a.id)} value={String(a.id)}>{a.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
+            <Select
+              clearable={false}
+              disabled={sameAsCustomerAddress || customerAddressOptions.length === 0}
+              value={customerAddressOptions.length > 0 ? String(selectedDeliveryAddressId) : ""}
+              onValueChange={(v) => {
+                const nextId = v === "default" ? "default" : Number(v)
+                setSelectedDeliveryAddressId(nextId)
+                const picked = customerAddressOptions.find((a: CustomerAddressOption) => a.id === nextId)
+                if (picked) setDeliveryAddress(formatCustomerAddress(picked))
+              }}
+            >
+              <SelectTrigger id="deliveryAddressSelect" className={sameAsCustomerAddress ? "bg-muted" : ""}>
+                <SelectValue placeholder={customerAddressOptions.length === 0 ? "Select customer first" : "Select delivery address"} />
+              </SelectTrigger>
+              <SelectContent>
+                {customerAddressOptions.map((a) => (
+                  <SelectItem key={String(a.id)} value={String(a.id)}>{a.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Input
               id="deliveryAddress"
               placeholder={!sameAsCustomerAddress && customerAddressOptions.length > 0 ? "Select delivery address above" : "Enter delivery address"}
               value={deliveryAddress}
               onChange={(e) => setDeliveryAddress(e.target.value)}
-              readOnly={sameAsCustomerAddress || customerAddressOptions.length > 0}
+              disabled={sameAsCustomerAddress || customerAddressOptions.length > 0}
               className={sameAsCustomerAddress || customerAddressOptions.length > 0 ? "bg-muted" : ""}
             />
           </div>
@@ -2403,188 +2401,6 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
             </div>
           )}
 
-          {/* Show Product List for both regular and pre-approval */}
-          {(orderType === "regular" || orderType === "pre-approval") && (
-            <div className="md:col-span-2 space-y-4 p-4 bg-muted/50 rounded-lg border">
-              <div className="flex justify-between items-center">
-                <Label className="text-lg font-semibold">Product List</Label>
-              </div>
-              <div className="space-y-4">
-                {products.map((product, idx) => (
-                  <div key={product.id} className="flex gap-4 items-end p-4 border rounded-lg bg-card shadow-sm relative pt-8">
-                    <div className="absolute top-2 left-4 text-[10px] font-bold text-blue-500/80 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 uppercase tracking-widest">
-                      Product {idx + 1}
-                    </div>
-                    <div className="grid grid-cols-2 gap-4 flex-1 md:grid-cols-13">
-                      <div className={`space-y-1.5 col-span-2 md:col-span-5`}>
-                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Product Name</Label>
-                        {effectiveItemsLocked ? (
-                          <Input
-                            value={product.productName}
-                            readOnly
-                            disabled
-                            title={salesReturnLocked ? "Taken from the original invoice" : "Line items are locked for this order type"}
-                            className="h-10 bg-muted"
-                          />
-                        ) : (
-                          <AsyncCombobox
-                            placeholder={isLoadingSkus ? "Loading..." : "Select product"}
-                            searchPlaceholder="Search products..."
-                            value={product.productName}
-                            onValueChange={(val) => handleProductSelect(product.id, val)}
-                            onSelectOption={(opt: any) => {
-                              if (!opt) {
-                                handleProductSelect(product.id, "")
-                                return
-                              }
-                              if (opt.original) {
-                                if (opt.original.sku_name) skuRegistryRef.current[opt.original.sku_name] = opt.original
-                                setSkus(prev => {
-                                  const exists = prev.find(s => s.sku_id === opt.original.sku_id);
-                                  return exists ? prev : [...prev, opt.original];
-                                });
-                                handleProductSelect(product.id, opt.original.sku_name, opt.original)
-                              }
-                            }}
-                            fetchOptions={async (search: string, page: number) => {
-                              // Fuzzy search needs the whole list, so filter the SKUs we already
-                              // hold locally and page through them; fall back to the server only
-                              // if that list hasn't loaded.
-                              let list: any[] = skus.length > 0
-                                ? skus.filter((s: any) => isActiveSku(s) && fuzzyMatch(search, s.sku_name || ""))
-                                : ((await skuApi.getAll({ all: "true" })).data.skuDetails || [])
-                                  .filter((s: any) => isActiveSku(s) && fuzzyMatch(search, s.sku_name || ""));
-
-                              // Local filter for pre-approval types if needed
-                              if (orderType === "pre-approval" && preApprovalProducts.length > 0) {
-                                list = list.filter((s: any) => {
-                                  const skuNameLower = s.sku_name.toLowerCase();
-                                  return (Array.isArray(preApprovalProducts) ? preApprovalProducts : []).some(pap => {
-                                    const oilType = pap.oilType.toLowerCase();
-                                    if (oilType.includes("palm")) return skuNameLower.includes("palm") || skuNameLower.includes("p.o.");
-                                    if (oilType.includes("rice")) return skuNameLower.includes("rice") || skuNameLower.includes("r.o.") || skuNameLower.includes("rbo");
-                                    if (oilType.includes("soya")) return skuNameLower.includes("soya") || skuNameLower.includes("s.o.") || skuNameLower.includes("sbo");
-                                    return false;
-                                  });
-                                });
-                              }
-
-                              const pageSize = 20;
-                              const slice = list.slice((page - 1) * pageSize, page * pageSize);
-
-                              return {
-                                options: slice.map((sku: any) => ({
-                                  value: sku.sku_name,
-                                  label: sku.sku_name,
-                                  original: sku
-                                })),
-                                hasMore: page * pageSize < list.length
-                              };
-                            }}
-                            className="h-10"
-                          />
-                        )}
-                      </div>
-
-                      <div className="space-y-1.5 col-span-1 md:col-span-2">
-                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">UOM</Label>
-                        <Input
-                          value={product.uom}
-                          onChange={(e) => updateProduct(product.id, "uom", e.target.value)}
-                          placeholder="UOM"
-                          className="h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400 bg-muted"
-                          readOnly
-                        />
-                      </div>
-
-                      <div className="space-y-1.5 col-span-1 md:col-span-2">
-                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Order Qty <span className="text-red-500">*</span></Label>
-                        <Input
-                          type="number"
-                          name={`qty-${Math.random().toString(36).substring(7)}`}
-                          value={product.orderQty}
-                          readOnly={isItemsLockedForOrder}
-                          disabled={isItemsLockedForOrder}
-                          onChange={(e) => updateProduct(product.id, "orderQty", e.target.value)}
-                          placeholder="0"
-                          autoComplete="new-password"
-                          className={`h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400 ${isItemsLockedForOrder ? "bg-muted cursor-not-allowed" : "bg-background"}`}
-                        />
-                      </div>
-
-                      {/* Rate field for both types, but auto-filled for Pre-Approval */}
-                      <div className="space-y-1.5 col-span-2 md:col-span-2">
-                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Rate {orderCategory !== "Stock Transfer" && <span className="text-red-500">*</span>} {orderCategory === "Stock Transfer" && <span className="text-[10px] lowercase">(Optional)</span>}</Label>
-                        <Input
-                          type="number"
-                          name={`rate-${Math.random().toString(36).substring(7)}`}
-                          value={product.rate}
-                          onChange={(e) => updateProduct(product.id, "rate", e.target.value)}
-                          readOnly={effectiveItemsLocked}
-                          disabled={isItemsLockedForOrder}
-                          title={salesReturnLocked ? "Taken from the original invoice" : isItemsLockedForOrder ? "Rate is locked for this order type" : undefined}
-                          placeholder="0.00"
-                          autoComplete="new-password"
-                          className={`h-11 min-w-[120px] border-slate-200 focus:border-blue-400 focus:ring-blue-400 font-semibold text-blue-600 text-base px-3 ${effectiveItemsLocked ? "bg-muted cursor-not-allowed" : "bg-background"}`}
-                        />
-                      </div>
-
-                      <div className="space-y-1.5 col-span-2 md:col-span-2">
-                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Taxable Amount</Label>
-                        <Input
-                          readOnly
-                          value={(() => {
-                            const lineRes = gstSummary.lineResults[idx];
-                            if (lineRes?.missing) return "—";
-                            return `₹${fmtAmount(lineRes?.taxable ?? 0, 2)}`;
-                          })()}
-                          className={cn(
-                            "bg-background h-11 min-w-[120px] border-slate-200 font-semibold text-base px-3",
-                            gstSummary.lineResults[idx]?.missing ? "border-red-300 bg-red-50 text-red-700" : "text-blue-600"
-                          )}
-                        />
-                        {gstSummary.lineResults[idx]?.missing && (
-                          <p className="text-[10px] font-semibold text-red-600 leading-tight">
-                            GST rate not set in SKU Master
-                          </p>
-                        )}
-                      </div>
-
-
-                    </div>
-
-                    <div className="flex-none mb-1 pt-6">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => removeProduct(product.id)}
-                        disabled={isItemsLockedForOrder || (salesReturnLocked && products.length <= 1)}
-                        className="text-destructive hover:text-destructive hover:bg-destructive/10 h-8 w-8 cursor-pointer"
-                        title={isItemsLockedForOrder ? "Line items are locked for this order type" : products.length > 1 ? "Remove this product" : "Reset / clear product details"}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-                <div className="flex justify-end pt-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={addProduct}
-                    disabled={isReadOnly || effectiveItemsLocked}
-                    className="gap-2 bg-white hover:bg-blue-50 text-blue-600 border-blue-200 shadow-sm"
-                    title={isReadOnly ? "View Only Access" : effectiveItemsLocked ? "Line items are locked for this order" : "Add Product"}
-                  >
-                    <Plus className="h-4 w-4" /> Add Product
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-
           {allowedOrderThroughTypes.length > 0 && (
             <div className="space-y-2">
               <Label htmlFor="isBroker"> Is This Order Through</Label>
@@ -2762,6 +2578,185 @@ export function OrderPunchForm({ onCancel, onSuccess, onSaved, initialOrder = nu
 
         {(orderType === "regular" || orderType === "pre-approval") && (
           <div className="space-y-4">
+            {/* Show Product List for both regular and pre-approval (below Remarks, above Ledgers) */}
+            <div className="space-y-4 p-4 bg-muted/50 rounded-lg border">
+              <div className="flex justify-between items-center">
+                <Label className="text-lg font-semibold">Product List</Label>
+              </div>
+              <div className="space-y-4">
+                {products.map((product, idx) => (
+                  <div key={product.id} className="flex gap-4 items-end p-4 border rounded-lg bg-card shadow-sm relative pt-8">
+                    <div className="absolute top-2 left-4 text-[10px] font-bold text-blue-500/80 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 uppercase tracking-widest">
+                      Product {idx + 1}
+                    </div>
+                    <div className="grid grid-cols-2 gap-4 flex-1 md:grid-cols-13">
+                      <div className={`space-y-1.5 col-span-2 md:col-span-5`}>
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Product Name</Label>
+                        {effectiveItemsLocked ? (
+                          <Input
+                            value={product.productName}
+                            readOnly
+                            disabled
+                            title={salesReturnLocked ? "Taken from the original invoice" : "Line items are locked for this order type"}
+                            className="h-10 bg-muted"
+                          />
+                        ) : (
+                          <AsyncCombobox
+                            placeholder={isLoadingSkus ? "Loading..." : "Select product"}
+                            searchPlaceholder="Search products..."
+                            value={product.productName}
+                            onValueChange={(val) => handleProductSelect(product.id, val)}
+                            onSelectOption={(opt: any) => {
+                              if (!opt) {
+                                handleProductSelect(product.id, "")
+                                return
+                              }
+                              if (opt.original) {
+                                if (opt.original.sku_name) skuRegistryRef.current[opt.original.sku_name] = opt.original
+                                setSkus(prev => {
+                                  const exists = prev.find(s => s.sku_id === opt.original.sku_id);
+                                  return exists ? prev : [...prev, opt.original];
+                                });
+                                handleProductSelect(product.id, opt.original.sku_name, opt.original)
+                              }
+                            }}
+                            fetchOptions={async (search: string, page: number) => {
+                              // Fuzzy search needs the whole list, so filter the SKUs we already
+                              // hold locally and page through them; fall back to the server only
+                              // if that list hasn't loaded.
+                              let list: any[] = skus.length > 0
+                                ? skus.filter((s: any) => isActiveSku(s) && fuzzyMatch(search, s.sku_name || ""))
+                                : ((await skuApi.getAll({ all: "true" })).data.skuDetails || [])
+                                  .filter((s: any) => isActiveSku(s) && fuzzyMatch(search, s.sku_name || ""));
+
+                              // Local filter for pre-approval types if needed
+                              if (orderType === "pre-approval" && preApprovalProducts.length > 0) {
+                                list = list.filter((s: any) => {
+                                  const skuNameLower = s.sku_name.toLowerCase();
+                                  return (Array.isArray(preApprovalProducts) ? preApprovalProducts : []).some(pap => {
+                                    const oilType = pap.oilType.toLowerCase();
+                                    if (oilType.includes("palm")) return skuNameLower.includes("palm") || skuNameLower.includes("p.o.");
+                                    if (oilType.includes("rice")) return skuNameLower.includes("rice") || skuNameLower.includes("r.o.") || skuNameLower.includes("rbo");
+                                    if (oilType.includes("soya")) return skuNameLower.includes("soya") || skuNameLower.includes("s.o.") || skuNameLower.includes("sbo");
+                                    return false;
+                                  });
+                                });
+                              }
+
+                              const pageSize = 20;
+                              const slice = list.slice((page - 1) * pageSize, page * pageSize);
+
+                              return {
+                                options: slice.map((sku: any) => ({
+                                  value: sku.sku_name,
+                                  label: sku.sku_name,
+                                  original: sku
+                                })),
+                                hasMore: page * pageSize < list.length
+                              };
+                            }}
+                            className="h-10"
+                          />
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5 col-span-1 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">UOM</Label>
+                        <Input
+                          value={product.uom}
+                          onChange={(e) => updateProduct(product.id, "uom", e.target.value)}
+                          placeholder="UOM"
+                          className="h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400 bg-muted"
+                          readOnly
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 col-span-1 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Order Qty <span className="text-red-500">*</span></Label>
+                        <Input
+                          type="number"
+                          name={`qty-${Math.random().toString(36).substring(7)}`}
+                          value={product.orderQty}
+                          readOnly={isItemsLockedForOrder}
+                          disabled={isItemsLockedForOrder}
+                          onChange={(e) => updateProduct(product.id, "orderQty", e.target.value)}
+                          placeholder="0"
+                          autoComplete="new-password"
+                          className={`h-10 border-slate-200 focus:border-blue-400 focus:ring-blue-400 ${isItemsLockedForOrder ? "bg-muted cursor-not-allowed" : "bg-background"}`}
+                        />
+                      </div>
+
+                      {/* Rate field for both types, but auto-filled for Pre-Approval */}
+                      <div className="space-y-1.5 col-span-2 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Rate {orderCategory !== "Stock Transfer" && <span className="text-red-500">*</span>} {orderCategory === "Stock Transfer" && <span className="text-[10px] lowercase">(Optional)</span>}</Label>
+                        <Input
+                          type="number"
+                          name={`rate-${Math.random().toString(36).substring(7)}`}
+                          value={product.rate}
+                          onChange={(e) => updateProduct(product.id, "rate", e.target.value)}
+                          readOnly={effectiveItemsLocked}
+                          disabled={isItemsLockedForOrder}
+                          title={salesReturnLocked ? "Taken from the original invoice" : isItemsLockedForOrder ? "Rate is locked for this order type" : undefined}
+                          placeholder="0.00"
+                          autoComplete="new-password"
+                          className={`h-11 min-w-[120px] border-slate-200 focus:border-blue-400 focus:ring-blue-400 font-semibold text-blue-600 text-base px-3 ${effectiveItemsLocked ? "bg-muted cursor-not-allowed" : "bg-background"}`}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 col-span-2 md:col-span-2">
+                        <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider truncate">Taxable Amount</Label>
+                        <Input
+                          readOnly
+                          value={(() => {
+                            const lineRes = gstSummary.lineResults[idx];
+                            if (lineRes?.missing) return "—";
+                            return `₹${fmtAmount(lineRes?.taxable ?? 0, 2)}`;
+                          })()}
+                          className={cn(
+                            "bg-background h-11 min-w-[120px] border-slate-200 font-semibold text-base px-3",
+                            gstSummary.lineResults[idx]?.missing ? "border-red-300 bg-red-50 text-red-700" : "text-blue-600"
+                          )}
+                        />
+                        {gstSummary.lineResults[idx]?.missing && (
+                          <p className="text-[10px] font-semibold text-red-600 leading-tight">
+                            GST rate not set in SKU Master
+                          </p>
+                        )}
+                      </div>
+
+
+                    </div>
+
+                    <div className="flex-none mb-1 pt-6">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => removeProduct(product.id)}
+                        disabled={isItemsLockedForOrder || (salesReturnLocked && products.length <= 1)}
+                        className="text-destructive hover:text-destructive hover:bg-destructive/10 h-8 w-8 cursor-pointer"
+                        title={isItemsLockedForOrder ? "Line items are locked for this order type" : products.length > 1 ? "Remove this product" : "Reset / clear product details"}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex justify-end pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addProduct}
+                    disabled={isReadOnly || effectiveItemsLocked}
+                    className="gap-2 bg-white hover:bg-blue-50 text-blue-600 border-blue-200 shadow-sm"
+                    title={isReadOnly ? "View Only Access" : effectiveItemsLocked ? "Line items are locked for this order" : "Add Product"}
+                  >
+                    <Plus className="h-4 w-4" /> Add Product
+                  </Button>
+                </div>
+              </div>
+            </div>
             <LedgerChargesEditor rows={chargeRows} onChange={setChargeRows} disabled={isReadOnly} />
             {products.length > 0 && (
               <div className="flex items-center justify-between px-4 py-3 bg-blue-50 border border-blue-100 rounded-lg">

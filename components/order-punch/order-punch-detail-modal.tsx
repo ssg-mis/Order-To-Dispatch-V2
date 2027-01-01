@@ -16,7 +16,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { RefreshCw, Settings2, Pencil, X, FileText } from "lucide-react"
+import { RefreshCw, Settings2, Pencil, FileText, Receipt, IndianRupee } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/hooks/use-auth"
 import { orderApi } from "@/lib/api-service"
@@ -27,12 +27,13 @@ import { usePersistedSort } from "@/hooks/use-persisted-sort"
 import { ColumnDragProvider } from "@/components/ui/column-drag-provider"
 import { SortableTableHead } from "@/components/ui/sortable-table-head"
 import { ColumnToggleContent } from "@/components/ui/column-toggle-content"
-import { ModifyOrderDialog } from "@/components/order-punch/modify-order-dialog"
-import { OrderChargesPanel } from "@/components/order-punch/order-charges-panel"
+import { OrderPunchForm } from "@/components/order-punch/order-punch-form"
+import { calcInclusiveLineTaxable } from "@/lib/gst"
 import { cn } from "@/lib/utils"
 import { dedupeAddressText } from "@/lib/address"
 import { formatDate, formatDateTime } from "@/lib/order-punch-format"
 import { fmtNum, fmtAmount } from "@/lib/table-format"
+import { fmtWeight } from "@/lib/weight-format"
 import { useWeightDecimals } from "@/hooks/use-weight-decimals"
 import { Input } from "@/components/ui/input"
 
@@ -45,14 +46,18 @@ const ITEM_COLUMNS: { id: string; label: string; type: ColType; width?: string }
   { id: "uom", label: "UOM", type: "text", width: "w-[90px]" },
   { id: "order_quantity", label: "Order Qty", type: "number", width: "w-[110px]" },
   { id: "alternate_qty_kg", label: "Qty (KG)", type: "number", width: "w-[110px]" },
-  { id: "rate_of_material", label: "Rate (₹)", type: "number", width: "w-[120px]" },
+  { id: "rate_of_material", label: "Rate (₹)", type: "number", width: "w-[125px]" },
+  { id: "gst_rate_percent", label: "GST (%)", type: "number", width: "w-[90px]" },
+  { id: "gst_amount", label: "GST Amt (₹)", type: "number", width: "w-[120px]" },
+  { id: "taxable_value", label: "Taxable Value (₹)", type: "number", width: "w-[140px]" },
   { id: "oil_type", label: "Oil Type", type: "text", width: "w-[110px]" },
   { id: "approval_status", label: "Approval Status", type: "text", width: "w-[150px]" },
 ]
 const DEFAULT_ITEM_COLUMN_IDS = ITEM_COLUMNS.map((c) => c.id)
-const NUMBER_ITEM_COLS = new Set(["order_quantity", "alternate_qty_kg", "rate_of_material"])
-const TOTAL_ITEM_COLS = ["order_quantity", "alternate_qty_kg"]
-const DECIMALS: Record<string, number> = { order_quantity: 3, alternate_qty_kg: 3, rate_of_material: 2 }
+const NEW_ITEM_COLS = ["gst_rate_percent", "gst_amount", "taxable_value"]
+const NUMBER_ITEM_COLS = new Set(["order_quantity", "alternate_qty_kg", "rate_of_material", "gst_rate_percent", "gst_amount", "taxable_value"])
+const TOTAL_ITEM_COLS = ["order_quantity", "alternate_qty_kg", "gst_amount", "taxable_value"]
+const DECIMALS: Record<string, number> = { order_quantity: 3, alternate_qty_kg: 3, rate_of_material: 2, gst_rate_percent: 2, gst_amount: 2, taxable_value: 2 }
 const ITEM_COL_WIDTH: Record<string, string> = Object.fromEntries(ITEM_COLUMNS.map((c) => [c.id, c.width || ""]))
 
 function compareValues(a: any, b: any, type: ColType): number {
@@ -100,14 +105,106 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
   useEffect(() => { loadDetail() }, [loadDetail])
 
   // Deep-link from the list's Modify column (?modify=1) opens the dialog
-  // directly as long as order is marked Required Modification.
+  // directly as long as order is Saved or marked Required Modification.
   useEffect(() => {
-    if (order && searchParams.get("modify") === "1" && order.stage3_status === "Required Modification") {
+    if (
+      order &&
+      searchParams.get("modify") === "1" &&
+      (order.is_saved || order.stage3_status === "Saved" || order.stage3_status === "Required Modification")
+    ) {
       setIsModifyOpen(true)
     }
   }, [order, searchParams])
 
-  const items: any[] = order?.items || []
+  const rawItems: any[] = order?.items || []
+  const charges: any[] = order?.charges || []
+
+  // Enrich items with tax/taxable fallback when viewing against an older backend response without `order.tax`.
+  const isInterStateFallback = Boolean(
+    order?.depot_gst_state_code &&
+    order?.customer_gst_state_code &&
+    order.depot_gst_state_code !== order.customer_gst_state_code
+  )
+  const items: any[] = useMemo(() => {
+    return rawItems.map((it) => {
+      const pct = Number(it.gst_rate_percent) || 0
+      const qty = Number(it.order_quantity) || 0
+      const rate = Number(it.final_rate ?? it.rate_of_material) || 0
+      const nos = Number(it.nos_per_main_uom) > 0 ? Number(it.nos_per_main_uom) : 1
+      const taxable = it.taxable_value != null ? Number(it.taxable_value) : calcInclusiveLineTaxable(rate, nos, qty, pct)
+      const gstAmt = it.gst_amount != null ? Number(it.gst_amount) : +((taxable * pct) / 100).toFixed(2)
+      return {
+        ...it,
+        taxable_value: taxable,
+        gst_amount: gstAmt,
+      }
+    })
+  }, [rawItems])
+
+  const priceSummary = useMemo(() => {
+    const chargesTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0)
+    const totalQty = items.reduce((s, it) => s + (Number(it.order_quantity) || 0), 0)
+    const totalWeightKg = items.reduce((s, it) => s + (Number(it.alternate_qty_kg) || 0), 0)
+    const tax = order?.tax
+    if (tax) {
+      const itemsTaxable = +((tax.totalTaxableValue || 0) - chargesTotal).toFixed(2)
+      return {
+        isInterState: Boolean(tax.isInterState),
+        totalQty,
+        totalWeightKg,
+        itemsTaxable,
+        chargesTotal,
+        totalTaxableValue: Number(tax.totalTaxableValue) || 0,
+        cgst: Number(tax.cgst) || 0,
+        sgst: Number(tax.sgst) || 0,
+        igst: Number(tax.igst) || 0,
+        roundingOff: Number(tax.roundingOff) || 0,
+        grandTotal: Number(tax.grandTotal) || 0,
+      }
+    }
+    const itemsTaxable = +items.reduce((s, it) => s + (Number(it.taxable_value) || 0), 0).toFixed(2)
+    let cgst = 0
+    let sgst = 0
+    let igst = 0
+    items.forEach((it) => {
+      const pct = Number(it.gst_rate_percent) || 0
+      const lineTax = ((Number(it.taxable_value) || 0) * pct) / 100
+      if (isInterStateFallback) igst += Math.round((lineTax + Number.EPSILON) * 100) / 100
+      else {
+        const half = Math.round(((lineTax / 2) + Number.EPSILON) * 100) / 100
+        cgst += half
+        sgst += half
+      }
+    })
+    const totalTaxableValue = +(itemsTaxable + chargesTotal).toFixed(2)
+    const preRound = totalTaxableValue + cgst + sgst + igst
+    const grandTotal = Math.round(preRound)
+    const roundingOff = +(grandTotal - preRound).toFixed(2)
+    return {
+      isInterState: isInterStateFallback,
+      totalQty,
+      totalWeightKg,
+      itemsTaxable,
+      chargesTotal,
+      totalTaxableValue,
+      cgst: +cgst.toFixed(2),
+      sgst: +sgst.toFixed(2),
+      igst: +igst.toFixed(2),
+      roundingOff,
+      grandTotal,
+    }
+  }, [order, items, charges, isInterStateFallback])
+
+  const gstRates = Array.from(new Set<number>(items.map((it) => Number(it.gst_rate_percent) || 0).filter((n) => n > 0)))
+  const uniformGstRate = gstRates.length === 1 ? gstRates[0] : null
+  const missingGstSkuNames = Array.from(
+    new Set(
+      items
+        .filter((it) => it.gst_rate_percent == null || it.gst_rate_percent === "")
+        .map((it) => String(it.sku_name || "Item").trim())
+        .filter(Boolean)
+    )
+  )
 
   const [sort, setSort] = usePersistedSort(STAGE_KEY, null)
   const handleSort = (field: string) => {
@@ -123,7 +220,11 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
         const raw = id === "approval_status"
           ? (row.approval_status === "true" ? "Approved" : row.approval_status === "false" ? "Rejected" : row.approval_status || "Pending")
           : row[id]
-        const hay = NUMBER_ITEM_COLS.has(id) ? fmtNum(raw, decOf(id)) : String(raw ?? "")
+        const hay = NUMBER_ITEM_COLS.has(id)
+          ? (id === "gst_amount" || id === "taxable_value" || id === "rate_of_material" || id === "gst_rate_percent"
+              ? fmtAmount(raw, decOf(id))
+              : fmtNum(raw, decOf(id)))
+          : String(raw ?? "")
         return matchesSearch(hay, v.toLowerCase().trim())
       })
     )
@@ -143,7 +244,7 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
     })
   }, [filteredItems, sort])
 
-  const [visibleColumns, setVisibleColumns] = usePersistedColumns(STAGE_KEY, DEFAULT_ITEM_COLUMN_IDS)
+  const [visibleColumns, setVisibleColumns] = usePersistedColumns(STAGE_KEY, DEFAULT_ITEM_COLUMN_IDS, NEW_ITEM_COLS, DEFAULT_ITEM_COLUMN_IDS)
   const [columnOrder, setColumnOrder] = useColumnOrder(STAGE_KEY, DEFAULT_ITEM_COLUMN_IDS)
   const orderedVisibleCols = useMemo(
     () =>
@@ -173,7 +274,26 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
       case "alternate_qty_kg":
         return <TableCell key={colId} className={alignClass}>{fmtNum(row.alternate_qty_kg, wd)}</TableCell>
       case "rate_of_material":
-        return <TableCell key={colId} className={alignClass}>{fmtAmount(row.rate_of_material, DECIMALS.rate_of_material)}</TableCell>
+        return (
+          <TableCell key={colId} className={alignClass}>
+            {fmtAmount(row.rate_of_material, DECIMALS.rate_of_material)}
+            {Number(row.nos_per_main_uom) > 1 && (
+              <span className="ml-1 font-sans text-[10px] text-slate-400">×{Number(row.nos_per_main_uom)}</span>
+            )}
+          </TableCell>
+        )
+      case "gst_rate_percent":
+        return (
+          <TableCell key={colId} className={alignClass}>
+            {row.gst_rate_percent != null && row.gst_rate_percent !== ""
+              ? fmtNum(row.gst_rate_percent, 2)
+              : <span className="font-sans text-[11px] font-semibold text-amber-700">Not set</span>}
+          </TableCell>
+        )
+      case "gst_amount":
+        return <TableCell key={colId} className={alignClass}>{fmtAmount(row.gst_amount, 2)}</TableCell>
+      case "taxable_value":
+        return <TableCell key={colId} className={cn(alignClass, "font-semibold text-slate-900")}>{fmtAmount(row.taxable_value, 2)}</TableCell>
       case "oil_type":
         return <TableCell key={colId} className={cn("px-4", widthClass)}>{row.oil_type || "—"}</TableCell>
       case "approval_status":
@@ -203,24 +323,44 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
             <div className="flex items-center gap-3">
               {order && (
                 <>
+                  <div className="hidden sm:block text-right mr-2">
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Total Order Amount</p>
+                    <p className="font-mono text-base font-black tabular-nums text-blue-700">₹ {fmtAmount(priceSummary.grandTotal, 2)}</p>
+                  </div>
                   <Button variant="outline" size="sm" onClick={loadDetail} disabled={isLoading} className="h-8 bg-white">
                     <RefreshCw className={cn("h-3.5 w-3.5 mr-1", isLoading && "animate-spin")} /> Refresh
                   </Button>
-                  <Button
-                    size="sm"
-                    className={cn("h-8", order.stage3_status === "Required Modification" ? "bg-amber-500 hover:bg-amber-600 text-white" : "")}
-                    disabled={order.stage3_status !== "Required Modification" || isReadOnly}
-                    title={
-                      isReadOnly
-                        ? "View only access"
-                        : order.stage3_status !== "Required Modification"
-                        ? "Order must be marked 'Required Modification' at Stage 3 to edit"
-                        : "Modify order"
-                    }
-                    onClick={() => setIsModifyOpen(true)}
-                  >
-                    <Pencil className="h-3.5 w-3.5 mr-1" /> Modify
-                  </Button>
+                  {(() => {
+                    const isSavedOrder = Boolean(order.is_saved || order.stage3_status === "Saved")
+                    const isReqModOrder = order.stage3_status === "Required Modification"
+                    const canEditOrder = isSavedOrder || isReqModOrder
+                    return (
+                      <Button
+                        size="sm"
+                        className={cn(
+                          "h-8",
+                          isReqModOrder
+                            ? "bg-amber-500 hover:bg-amber-600 text-white"
+                            : isSavedOrder
+                            ? "bg-blue-600 hover:bg-blue-700 text-white"
+                            : ""
+                        )}
+                        disabled={!canEditOrder || isReadOnly}
+                        title={
+                          isReadOnly
+                            ? "View only access"
+                            : !canEditOrder
+                            ? "Only Saved orders or orders marked 'Required Modification' at Stage 3 can be edited"
+                            : isSavedOrder
+                            ? "Edit saved order"
+                            : "Modify order"
+                        }
+                        onClick={() => setIsModifyOpen(true)}
+                      >
+                        <Pencil className="h-3.5 w-3.5 mr-1" /> {isSavedOrder ? "Edit" : "Modify"}
+                      </Button>
+                    )
+                  })()}
                 </>
               )}
             </div>
@@ -310,7 +450,10 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
                         return <TableCell key={`total-${col.id}`} className={cn("font-black text-slate-900 uppercase tracking-wider text-[11px]", alignClass)}>Total ({sortedItems.length})</TableCell>
                       }
                       if (TOTAL_ITEM_COLS.includes(col.id)) {
-                        return <TableCell key={`total-${col.id}`} className={cn("font-mono font-black text-blue-700", alignClass)}>{fmtNum(itemTotals[col.id], decOf(col.id))}</TableCell>
+                        const formatted = (col.id === "gst_amount" || col.id === "taxable_value")
+                          ? fmtAmount(itemTotals[col.id], 2)
+                          : fmtNum(itemTotals[col.id], decOf(col.id))
+                        return <TableCell key={`total-${col.id}`} className={cn("font-mono font-black text-blue-700", alignClass)}>{formatted}</TableCell>
                       }
                       return <TableCell key={`total-${col.id}`} className={cn("text-slate-400 font-normal", alignClass)}></TableCell>
                     })}
@@ -352,18 +495,168 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
         </CardContent>
       </Card>
 
-      {/* Ledger charges of this order (one set, counted once) */}
-      <OrderChargesPanel orderNos={order?.order_no ? [order.order_no] : []} />
+      {/* ── Ledger Details (Additional Charges) ── */}
+      <Card className="border border-slate-200/80 shadow-none bg-slate-50/50">
+        <CardHeader className="pb-3">
+          <div className="flex items-center justify-between gap-2">
+            <CardTitle className="text-base font-bold flex items-center gap-2">
+              <Receipt className="h-4 w-4 text-blue-600" />
+              Ledger Details
+            </CardTitle>
+            <span className="font-mono text-xs font-bold text-blue-700">
+              Total: ₹{fmtAmount(priceSummary.chargesTotal, 2)}
+            </span>
+          </div>
+          <CardDescription className="text-xs">Additional taxable ledger charges attached to this order.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {charges.length === 0 ? (
+            <p className="text-xs text-slate-500">No additional ledger charges added on this order.</p>
+          ) : (
+            <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+              <ul className="divide-y divide-slate-100 text-sm">
+                {charges.map((c: any) => (
+                  <li key={c.id} className="flex items-center justify-between px-4 py-2.5">
+                    <span className="font-medium text-slate-800">
+                      {c.ledger_name || `Ledger ${c.ledger_id}`}
+                      <span className="ml-2 rounded-full bg-amber-100 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-amber-700">
+                        No GST
+                      </span>
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900">
+                      ₹{fmtAmount(Number(c.amount) || 0, 2)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-2 text-xs">
+                <span className="font-bold uppercase tracking-wide text-slate-600">Ledger Charges Total (₹)</span>
+                <span className="font-mono font-black text-blue-700">₹{fmtAmount(priceSummary.chargesTotal, 2)}</span>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* ── Price Summary & Total Amount ── */}
+      <Card className="border border-slate-200/80 shadow-none bg-slate-50/50">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base font-bold flex items-center gap-2">
+            <IndianRupee className="h-4 w-4 text-blue-600" />
+            Price Summary &amp; Total Amount
+          </CardTitle>
+          <CardDescription className="text-xs">Order weight, quantity, taxable value, GST breakdown, and final rounded order amount.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {missingGstSkuNames.length > 0 && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+              <span className="font-bold">GST % not set in SKU Master</span> for{" "}
+              <span className="font-semibold">{missingGstSkuNames.join(", ")}</span> — GST is currently treated as 0% for those item(s); set the GST rate in SKU Master before confirming modifications.
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg border border-blue-100 bg-blue-50/80 px-4 py-3">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Total Order Weight (KG)</p>
+              <p className="font-mono text-sm font-bold text-blue-700">{fmtWeight(priceSummary.totalWeightKg, wd)}</p>
+            </div>
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Total Order Qty</p>
+              <p className="font-mono text-sm font-bold text-blue-700">{fmtNum(priceSummary.totalQty, 3)}</p>
+            </div>
+            <div className="sm:text-right">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Total Taxable Amount (₹)</p>
+              <p className="font-mono text-sm font-bold text-blue-700">₹{fmtAmount(priceSummary.totalTaxableValue, 2)}</p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs">
+              <span className={cn(
+                "rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide",
+                priceSummary.isInterState ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"
+              )}>
+                {priceSummary.isInterState ? "Other State (IGST)" : "Same State (CGST + SGST)"}
+              </span>
+              <span className="font-medium text-slate-600">
+                {order.depot_state_name || order.depot_name || "—"} <span className="text-slate-400">→</span> {order.customer_state_name || order.customer_state_short_name || "—"}
+              </span>
+            </div>
+            <div className="divide-y divide-slate-100 text-sm">
+              <div className="flex items-center justify-between px-4 py-2">
+                <span className="text-xs text-slate-600">Items Taxable Value (₹)</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.itemsTaxable, 2)}</span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-2">
+                <span className="text-xs text-slate-600">Additional Ledger Charges (₹)</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.chargesTotal, 2)}</span>
+              </div>
+              <div className="flex items-center justify-between bg-slate-50/70 px-4 py-2">
+                <span className="text-xs font-semibold text-slate-700">Total Taxable Value (₹)</span>
+                <span className="font-mono font-bold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.totalTaxableValue, 2)}</span>
+              </div>
+              {priceSummary.isInterState ? (
+                <div className="flex items-center justify-between px-4 py-2">
+                  <span className="text-xs text-slate-600">
+                    IGST{uniformGstRate != null ? ` @ ${fmtNum(uniformGstRate, 2)}%` : ""} (₹)
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.igst, 2)}</span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between px-4 py-2">
+                    <span className="text-xs text-slate-600">
+                      CGST{uniformGstRate != null ? ` @ ${fmtNum(uniformGstRate / 2, 2)}%` : ""} (₹)
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.cgst, 2)}</span>
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-2">
+                    <span className="text-xs text-slate-600">
+                      SGST{uniformGstRate != null ? ` @ ${fmtNum(uniformGstRate / 2, 2)}%` : ""} (₹)
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.sgst, 2)}</span>
+                  </div>
+                </>
+              )}
+              <div className="flex items-center justify-between px-4 py-2">
+                <span className="text-xs text-slate-600">Rounding Off (₹)</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-600">
+                  {priceSummary.roundingOff >= 0 ? "+" : "-"}{fmtAmount(Math.abs(priceSummary.roundingOff), 2)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between bg-blue-50 px-4 py-3">
+                <span className="text-sm font-extrabold uppercase tracking-wide text-blue-800">Total Order Amount (₹)</span>
+                <span className="font-mono text-base font-black tabular-nums text-blue-800">₹{fmtAmount(priceSummary.grandTotal, 2)}</span>
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
       </>
       )}
       </div>
 
-      <ModifyOrderDialog
-        order={order}
-        open={isModifyOpen}
-        onOpenChange={setIsModifyOpen}
-        onSaved={loadDetail}
-      />
+      <Dialog open={isModifyOpen} onOpenChange={(open) => { if (!open) setIsModifyOpen(false) }}>
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:!max-w-[95vw] max-h-[95dvh] overflow-y-auto p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle>
+              {order?.stage3_status === "Required Modification"
+                ? `Modify Order — ${order?.order_no}`
+                : `Edit Saved Order — ${order?.order_no}`}
+            </DialogTitle>
+            <DialogDescription>
+              {order?.stage3_status === "Required Modification"
+                ? "Update order details, save draft changes, or confirm the order to move it forward to approval."
+                : "Update saved order details, copy the WhatsApp message, or confirm the order to move it to approval."}
+            </DialogDescription>
+          </DialogHeader>
+          <OrderPunchForm
+            initialOrder={order}
+            onCancel={() => setIsModifyOpen(false)}
+            onSaved={() => loadDetail()}
+            onSuccess={() => { setIsModifyOpen(false); loadDetail() }}
+          />
+        </DialogContent>
+      </Dialog>
       </DialogContent>
     </Dialog>
   )
