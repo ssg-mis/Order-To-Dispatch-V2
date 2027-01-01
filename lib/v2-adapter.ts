@@ -256,7 +256,7 @@ export function flattenGroupedOrderApproval(row: any): Record<string, any> {
     order_punch_user: row.orderPunchUser ?? null,
     total_qty_box: row.totalQtyBox ?? 0,
     total_qty_kg: row.totalQtyKg ?? 0,
-    total_order_amount: row.totalOrderAmount ?? 0,
+    total_order_amount: row.totalOrderAmount ?? null,
     // Client spec: "Dispatch from" is the depot. The order_approvals.dispatchFrom
     // flag ('in-stock'/'production') is only a fallback when no depot is set.
     dispatch_from: d.depotName ?? row.dispatchFrom ?? null,

@@ -127,14 +127,27 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
   )
   const items: any[] = useMemo(() => {
     return rawItems.map((it) => {
-      const pct = Number(it.gst_rate_percent) || 0
+      const hasGstRate = it.gst_rate_percent != null && it.gst_rate_percent !== "" && Number.isFinite(Number(it.gst_rate_percent))
       const qty = Number(it.order_quantity) || 0
       const rate = Number(it.final_rate ?? it.rate_of_material) || 0
       const nos = Number(it.nos_per_main_uom) > 0 ? Number(it.nos_per_main_uom) : 1
+      const grossValue = it.gross_value != null ? Number(it.gross_value) : +(qty * rate * nos).toFixed(2)
+      if (!hasGstRate) {
+        return {
+          ...it,
+          has_gst_rate: false,
+          gross_value: grossValue,
+          taxable_value: null,
+          gst_amount: null,
+        }
+      }
+      const pct = Number(it.gst_rate_percent)
       const taxable = it.taxable_value != null ? Number(it.taxable_value) : calcInclusiveLineTaxable(rate, nos, qty, pct)
       const gstAmt = it.gst_amount != null ? Number(it.gst_amount) : +((taxable * pct) / 100).toFixed(2)
       return {
         ...it,
+        has_gst_rate: true,
+        gross_value: grossValue,
         taxable_value: taxable,
         gst_amount: gstAmt,
       }
@@ -145,11 +158,34 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
     const chargesTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0)
     const totalQty = items.reduce((s, it) => s + (Number(it.order_quantity) || 0), 0)
     const totalWeightKg = items.reduce((s, it) => s + (Number(it.alternate_qty_kg) || 0), 0)
+    const hasMissingGst = Boolean(order?.tax?.hasMissingGst) || items.some((it) => !it.has_gst_rate)
+    const grossTotal = Number(
+      order?.tax?.grossTotal ?? (+(items.reduce((s, it) => s + (Number(it.gross_value) || 0), 0) + chargesTotal).toFixed(2))
+    )
     const tax = order?.tax
+    if (hasMissingGst || tax?.hasMissingGst) {
+      return {
+        isInterState: Boolean(tax?.isInterState ?? isInterStateFallback),
+        hasMissingGst: true,
+        grossTotal,
+        totalQty,
+        totalWeightKg,
+        itemsTaxable: null as number | null,
+        chargesTotal,
+        totalTaxableValue: null as number | null,
+        cgst: null as number | null,
+        sgst: null as number | null,
+        igst: null as number | null,
+        roundingOff: null as number | null,
+        grandTotal: null as number | null,
+      }
+    }
     if (tax) {
       const itemsTaxable = +((tax.totalTaxableValue || 0) - chargesTotal).toFixed(2)
       return {
         isInterState: Boolean(tax.isInterState),
+        hasMissingGst: false,
+        grossTotal,
         totalQty,
         totalWeightKg,
         itemsTaxable,
@@ -182,6 +218,8 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
     const roundingOff = +(grandTotal - preRound).toFixed(2)
     return {
       isInterState: isInterStateFallback,
+      hasMissingGst: false,
+      grossTotal,
       totalQty,
       totalWeightKg,
       itemsTaxable,
@@ -291,9 +329,9 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
           </TableCell>
         )
       case "gst_amount":
-        return <TableCell key={colId} className={alignClass}>{fmtAmount(row.gst_amount, 2)}</TableCell>
+        return <TableCell key={colId} className={alignClass}>{row.gst_amount != null ? fmtAmount(row.gst_amount, 2) : "—"}</TableCell>
       case "taxable_value":
-        return <TableCell key={colId} className={cn(alignClass, "font-semibold text-slate-900")}>{fmtAmount(row.taxable_value, 2)}</TableCell>
+        return <TableCell key={colId} className={cn(alignClass, "font-semibold text-slate-900")}>{row.taxable_value != null ? fmtAmount(row.taxable_value, 2) : "—"}</TableCell>
       case "oil_type":
         return <TableCell key={colId} className={cn("px-4", widthClass)}>{row.oil_type || "—"}</TableCell>
       case "approval_status":
@@ -325,7 +363,9 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
                 <>
                   <div className="hidden sm:block text-right mr-2">
                     <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Total Order Amount</p>
-                    <p className="font-mono text-base font-black tabular-nums text-blue-700">₹ {fmtAmount(priceSummary.grandTotal, 2)}</p>
+                    <p className={cn("font-mono text-base font-black tabular-nums", priceSummary.hasMissingGst ? "text-red-600" : "text-blue-700")}>
+                      {priceSummary.grandTotal == null ? "—" : `₹ ${fmtAmount(priceSummary.grandTotal, 2)}`}
+                    </p>
                   </div>
                   <Button variant="outline" size="sm" onClick={loadDetail} disabled={isLoading} className="h-8 bg-white">
                     <RefreshCw className={cn("h-3.5 w-3.5 mr-1", isLoading && "animate-spin")} /> Refresh
@@ -450,8 +490,9 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
                         return <TableCell key={`total-${col.id}`} className={cn("font-black text-slate-900 uppercase tracking-wider text-[11px]", alignClass)}>Total ({sortedItems.length})</TableCell>
                       }
                       if (TOTAL_ITEM_COLS.includes(col.id)) {
-                        const formatted = (col.id === "gst_amount" || col.id === "taxable_value")
-                          ? fmtAmount(itemTotals[col.id], 2)
+                        const isTaxCol = col.id === "gst_amount" || col.id === "taxable_value"
+                        const formatted = isTaxCol
+                          ? (priceSummary.hasMissingGst ? "—" : fmtAmount(itemTotals[col.id], 2))
                           : fmtNum(itemTotals[col.id], decOf(col.id))
                         return <TableCell key={`total-${col.id}`} className={cn("font-mono font-black text-blue-700", alignClass)}>{formatted}</TableCell>
                       }
@@ -549,9 +590,9 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
         </CardHeader>
         <CardContent className="space-y-4">
           {missingGstSkuNames.length > 0 && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
-              <span className="font-bold">GST % not set in SKU Master</span> for{" "}
-              <span className="font-semibold">{missingGstSkuNames.join(", ")}</span> — GST is currently treated as 0% for those item(s); set the GST rate in SKU Master before confirming modifications.
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+              <span className="font-bold">GST rate not set in SKU Master</span> for{" "}
+              <span className="font-semibold">{missingGstSkuNames.join(", ")}</span> — Taxable Value, GST breakdown, and Total Order Amount cannot be calculated until set in SKU Master.
             </div>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg border border-blue-100 bg-blue-50/80 px-4 py-3">
@@ -565,7 +606,9 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
             </div>
             <div className="sm:text-right">
               <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Total Taxable Amount (₹)</p>
-              <p className="font-mono text-sm font-bold text-blue-700">₹{fmtAmount(priceSummary.totalTaxableValue, 2)}</p>
+              <p className={cn("font-mono text-sm font-bold", priceSummary.totalTaxableValue == null ? "text-red-600" : "text-blue-700")}>
+                {priceSummary.totalTaxableValue == null ? "—" : `₹${fmtAmount(priceSummary.totalTaxableValue, 2)}`}
+              </p>
             </div>
           </div>
 
@@ -582,9 +625,17 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
               </span>
             </div>
             <div className="divide-y divide-slate-100 text-sm">
+              {priceSummary.hasMissingGst && (
+                <div className="flex items-center justify-between bg-slate-50/70 px-4 py-2">
+                  <span className="text-xs text-slate-600">Gross Value (Qty × Rate + Charges, Incl. Taxes) (₹)</span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.grossTotal, 2)}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between px-4 py-2">
                 <span className="text-xs text-slate-600">Items Taxable Value (₹)</span>
-                <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.itemsTaxable, 2)}</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900">
+                  {priceSummary.itemsTaxable == null ? "—" : `₹${fmtAmount(priceSummary.itemsTaxable, 2)}`}
+                </span>
               </div>
               <div className="flex items-center justify-between px-4 py-2">
                 <span className="text-xs text-slate-600">Additional Ledger Charges (₹)</span>
@@ -592,14 +643,21 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
               </div>
               <div className="flex items-center justify-between bg-slate-50/70 px-4 py-2">
                 <span className="text-xs font-semibold text-slate-700">Total Taxable Value (₹)</span>
-                <span className="font-mono font-bold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.totalTaxableValue, 2)}</span>
+                <span className="font-mono font-bold tabular-nums text-slate-900">
+                  {priceSummary.totalTaxableValue == null ? "—" : `₹${fmtAmount(priceSummary.totalTaxableValue, 2)}`}
+                </span>
               </div>
-              {priceSummary.isInterState ? (
+              {priceSummary.hasMissingGst ? (
+                <div className="flex items-center justify-between px-4 py-2">
+                  <span className="text-xs text-slate-600">CGST / SGST / IGST (₹)</span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-400">—</span>
+                </div>
+              ) : priceSummary.isInterState ? (
                 <div className="flex items-center justify-between px-4 py-2">
                   <span className="text-xs text-slate-600">
                     IGST{uniformGstRate != null ? ` @ ${fmtNum(uniformGstRate, 2)}%` : ""} (₹)
                   </span>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.igst, 2)}</span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.igst || 0, 2)}</span>
                 </div>
               ) : (
                 <>
@@ -607,25 +665,29 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
                     <span className="text-xs text-slate-600">
                       CGST{uniformGstRate != null ? ` @ ${fmtNum(uniformGstRate / 2, 2)}%` : ""} (₹)
                     </span>
-                    <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.cgst, 2)}</span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.cgst || 0, 2)}</span>
                   </div>
                   <div className="flex items-center justify-between px-4 py-2">
                     <span className="text-xs text-slate-600">
                       SGST{uniformGstRate != null ? ` @ ${fmtNum(uniformGstRate / 2, 2)}%` : ""} (₹)
                     </span>
-                    <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.sgst, 2)}</span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900">₹{fmtAmount(priceSummary.sgst || 0, 2)}</span>
                   </div>
                 </>
               )}
               <div className="flex items-center justify-between px-4 py-2">
                 <span className="text-xs text-slate-600">Rounding Off (₹)</span>
                 <span className="font-mono font-semibold tabular-nums text-slate-600">
-                  {priceSummary.roundingOff >= 0 ? "+" : "-"}{fmtAmount(Math.abs(priceSummary.roundingOff), 2)}
+                  {priceSummary.roundingOff == null
+                    ? "—"
+                    : `${priceSummary.roundingOff >= 0 ? "+" : "-"}${fmtAmount(Math.abs(priceSummary.roundingOff), 2)}`}
                 </span>
               </div>
               <div className="flex items-center justify-between bg-blue-50 px-4 py-3">
                 <span className="text-sm font-extrabold uppercase tracking-wide text-blue-800">Total Order Amount (₹)</span>
-                <span className="font-mono text-base font-black tabular-nums text-blue-800">₹{fmtAmount(priceSummary.grandTotal, 2)}</span>
+                <span className={cn("font-mono text-base font-black tabular-nums", priceSummary.grandTotal == null ? "text-red-600" : "text-blue-800")}>
+                  {priceSummary.grandTotal == null ? "—" : `₹${fmtAmount(priceSummary.grandTotal, 2)}`}
+                </span>
               </div>
             </div>
           </div>

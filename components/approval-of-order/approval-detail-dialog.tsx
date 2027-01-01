@@ -114,7 +114,13 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
   )
   const commonUom = selectedUoms.length === 1 ? selectedUoms[0] : ""
   // One rate across all items -> show it next to the tax label (e.g. CGST @ 2.5%); mixed rates -> label only.
-  const gstRates = Array.from(new Set<number>((tax?.itemLines || []).map((l: any) => Number(l.gstPercent) || 0)))
+  const gstRates = Array.from(
+    new Set<number>(
+      (tax?.itemLines || [])
+        .filter((l: any) => l?.hasGstRate !== false && l?.gstPercent != null)
+        .map((l: any) => Number(l.gstPercent))
+    )
+  )
   const gstRate = gstRates.length === 1 ? gstRates[0] : null
   const rateTag = (divisor: number) => (gstRate == null ? "" : ` @ ${fmtNum(gstRate / divisor, 2)}%`)
 
@@ -132,13 +138,45 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
     })
   const toggleAll = () => setDeselected(selectedCount === items.length ? new Set(items.map((it: any) => it.orderItem.id)) : new Set())
 
+  const selectedMissingGstNames = useMemo(() => {
+    const names = new Set<string>()
+    items.forEach((it: any, i: number) => {
+      if (!isSelected(i)) return
+      const line = tax?.itemLines?.[i]
+      const hasRate = line?.hasGstRate !== undefined
+        ? Boolean(line.hasGstRate)
+        : (it.gstRatePercent != null && it.gstRatePercent !== "" && Number.isFinite(Number(it.gstRatePercent)))
+      if (!hasRate) names.add(String(it.sku?.skuName || it.orderItem?.oilType || "a product"))
+    })
+    return Array.from(names)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, tax, deselected])
+
   // Totals follow the ticked items; ledger charges belong to the order and always count.
   const previewTotals = useMemo(() => {
     if (!tax) return null
     const lines = (tax.itemLines || []).filter((_: any, i: number) => !deselected.has(items[i]?.orderItem?.id))
+    const hasMissingGst = lines.some((l: any) => l?.hasGstRate === false || l?.taxableValue == null)
+    const chargesTaxable = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0)
+    const grossTotal = +(
+      lines.reduce((s: number, l: any) => s + (Number(l.grossValue) || 0), 0) + chargesTaxable
+    ).toFixed(2)
+    if (hasMissingGst) {
+      return {
+        hasMissingGst: true,
+        grossTotal,
+        itemsTaxable: null as number | null,
+        totalTaxableValue: null as number | null,
+        cgst: null as number | null,
+        sgst: null as number | null,
+        igst: null as number | null,
+        totalGst: null as number | null,
+        roundingOff: null as number | null,
+        grandTotal: null as number | null,
+      }
+    }
     const sum = (k: string) => lines.reduce((s: number, l: any) => s + (Number(l[k]) || 0), 0)
     const itemsTaxable = sum("taxableValue")
-    const chargesTaxable = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0)
     const totalTaxableValue = itemsTaxable + chargesTaxable
     const cgst = sum("cgst")
     const sgst = sum("sgst")
@@ -147,7 +185,7 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
     const preRound = totalTaxableValue + cgst + sgst + igst
     const grandTotal = Math.round(preRound)
     const roundingOff = +(grandTotal - preRound).toFixed(2)
-    return { itemsTaxable, totalTaxableValue, cgst, sgst, igst, totalGst, roundingOff, grandTotal }
+    return { hasMissingGst: false, grossTotal, itemsTaxable, totalTaxableValue, cgst, sgst, igst, totalGst, roundingOff, grandTotal }
   }, [tax, charges, deselected, items])
 
   const handleSubmit = async (action: ApprovalAction) => {
@@ -260,7 +298,9 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
           {detail && (
             <div className="mr-8 hidden shrink-0 text-right sm:block">
               <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Order value</p>
-              <p className="font-mono text-xl font-black tabular-nums text-primary">₹ {fmtMoney(previewTotals?.grandTotal)}</p>
+              <p className={`font-mono text-xl font-black tabular-nums ${previewTotals?.hasMissingGst ? "text-red-600" : "text-primary"}`}>
+                {previewTotals?.grandTotal == null ? "—" : `₹ ${fmtMoney(previewTotals.grandTotal)}`}
+              </p>
             </div>
           )}
         </DialogHeader>
@@ -349,6 +389,12 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
                   {selectedCount === items.length ? `${items.length} item${items.length === 1 ? "" : "s"}` : `${selectedCount} of ${items.length} items`}{totalQty > 0 ? ` · ${fmtNum(totalQty, 3)}${commonUom ? ` ${commonUom}` : " Qty"}` : ""}{totalKgs > 0 ? ` · ${fmtWeight(totalKgs, wd)} KGF` : ""}
                 </span>
               </div>
+              {selectedMissingGstNames.length > 0 && (
+                <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">
+                  <span className="font-bold">GST rate not set in SKU Master</span> for{" "}
+                  <span className="font-semibold">{selectedMissingGstNames.join(", ")}</span> — Taxable Value, GST breakdown, and Total Order Amount cannot be calculated until set in SKU Master.
+                </div>
+              )}
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-sm">
                   <thead>
@@ -393,9 +439,21 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
                               <span className="ml-1 font-sans text-[10px] text-slate-400">×{Number(line?.nosPerMainUom ?? it.sku?.nosPerMainUom)}</span>
                             )}
                           </td>
-                          <td className="px-3 text-right font-mono tabular-nums text-slate-600">{fmtNum(Number(line?.gstPercent) || 0, 2)}</td>
-                          <td className="px-3 text-right font-mono tabular-nums text-slate-800">{fmtMoney((line?.cgst || 0) + (line?.sgst || 0) + (line?.igst || 0))}</td>
-                          <td className="px-4 text-right font-mono font-bold tabular-nums text-slate-900">{fmtMoney(line?.taxableValue)}</td>
+                          <td className="px-3 text-right font-mono tabular-nums text-slate-600">
+                            {line?.hasGstRate === false || line?.gstPercent == null
+                              ? <span className="font-sans text-[11px] font-semibold text-amber-700">Not set</span>
+                              : fmtNum(Number(line.gstPercent), 2)}
+                          </td>
+                          <td className="px-3 text-right font-mono tabular-nums text-slate-800">
+                            {line?.hasGstRate === false || line?.taxableValue == null
+                              ? "—"
+                              : fmtMoney((line?.cgst || 0) + (line?.sgst || 0) + (line?.igst || 0))}
+                          </td>
+                          <td className="px-4 text-right font-mono font-bold tabular-nums text-slate-900">
+                            {line?.hasGstRate === false || line?.taxableValue == null
+                              ? "—"
+                              : fmtMoney(line?.taxableValue)}
+                          </td>
                         </tr>
                       )
                     })}
@@ -426,14 +484,19 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
                       <td className="px-3 py-2.5" />
                       <td className="px-3 py-2.5" />
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-800">
-                        {fmtMoney(previewTotals?.totalGst)}
+                        {previewTotals?.hasMissingGst || previewTotals?.totalGst == null ? "—" : fmtMoney(previewTotals.totalGst)}
                       </td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-900">
-                        {fmtMoney(previewTotals?.itemsTaxable)}
+                        {previewTotals?.hasMissingGst || previewTotals?.itemsTaxable == null ? "—" : fmtMoney(previewTotals.itemsTaxable)}
                       </td>
                     </tr>
+                    {previewTotals?.hasMissingGst && (
+                      <SumRow label="Gross Value (Qty × Rate + Charges) (₹)" value={previewTotals?.grossTotal} />
+                    )}
                     <SumRow label="Total Taxable Value (₹)" value={previewTotals?.totalTaxableValue} />
-                    {tax?.isInterState ? (
+                    {previewTotals?.hasMissingGst ? (
+                      <SumRow label="CGST / SGST / IGST (₹)" value={null} />
+                    ) : tax?.isInterState ? (
                       <SumRow label={`IGST${rateTag(1)} (₹)`} value={previewTotals?.igst} />
                     ) : (
                       <>
@@ -444,7 +507,9 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
                     <SumRow label="Rounding Off (₹)" value={previewTotals?.roundingOff} />
                     <tr className="border-t border-primary/20 bg-primary/10">
                       <td colSpan={7} className="px-4 py-3 text-right text-sm font-extrabold uppercase tracking-wide text-primary">Total Order Amount (₹)</td>
-                      <td className="px-4 py-3 text-right text-base font-extrabold tabular-nums text-primary">{fmtAmount(previewTotals?.grandTotal || 0, 2)}</td>
+                      <td className={`px-4 py-3 text-right text-base font-extrabold tabular-nums ${previewTotals?.hasMissingGst ? "text-red-600" : "text-primary"}`}>
+                        {previewTotals?.grandTotal == null ? "—" : fmtAmount(previewTotals.grandTotal, 2)}
+                      </td>
                     </tr>
                   </tfoot>
                 </table>
@@ -532,7 +597,8 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
             </Button>
             <Button
               onClick={() => handleSubmit("approve")}
-              disabled={!!submittingAction || isReadOnly || isLoading || selectedCount === 0}
+              disabled={!!submittingAction || isReadOnly || isLoading || selectedCount === 0 || Boolean(previewTotals?.hasMissingGst)}
+              title={previewTotals?.hasMissingGst ? "Set GST rate in SKU Master for all selected items before approving" : undefined}
               className="w-full gap-1.5 sm:w-auto"
             >
               {submittingAction === "approve" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
@@ -558,7 +624,9 @@ function SumRow({ label, value }: { label: string; value: number | null | undefi
   return (
     <tr className="border-t border-slate-100 bg-slate-50/60">
       <td colSpan={7} className="px-4 py-2 text-right text-xs text-slate-500">{label}</td>
-      <td className="px-4 py-2 text-right text-sm font-semibold tabular-nums text-slate-900">{fmtAmount(Number(value) || 0, 2)}</td>
+      <td className="px-4 py-2 text-right text-sm font-semibold tabular-nums text-slate-900">
+        {value == null ? "—" : fmtAmount(Number(value), 2)}
+      </td>
     </tr>
   )
 }
