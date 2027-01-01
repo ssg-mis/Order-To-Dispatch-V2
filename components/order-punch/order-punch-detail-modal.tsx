@@ -437,17 +437,6 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
           <CardDescription>Stage 3 (Approval of Order) decision: {order.stage3_actual_at ? formatDateTime(order.stage3_actual_at) : "not yet decided"}</CardDescription>
         </CardHeader>
         <CardContent className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 text-sm">
-          <div className="col-span-2 sm:col-span-3 lg:col-span-4 rounded-lg border border-blue-100 bg-white px-3.5 py-2.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Customer Name</p>
-            <div className="mt-0.5 flex flex-wrap items-center gap-2">
-              <p className="text-base font-bold text-slate-900">{order.customer_name || "—"}</p>
-              {order.customer_code && (
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
-                  {order.customer_code}
-                </span>
-              )}
-            </div>
-          </div>
           <div><p className="text-muted-foreground text-xs">DO Date</p><p className="font-medium">{formatDate(order.party_so_date)}</p></div>
           <div><p className="text-muted-foreground text-xs">Manual Sauda No.</p><p className="font-medium">{order.manual_sauda_no || "—"}</p></div>
           <div><p className="text-muted-foreground text-xs">Dispatch From</p><p className="font-medium">{order.depot_name || "—"}</p></div>
