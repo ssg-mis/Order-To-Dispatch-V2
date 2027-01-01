@@ -405,8 +405,16 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
               )}
             </div>
           </div>
-          <DialogDescription className="text-xs text-slate-500 mt-0.5 ml-[calc(2rem+0.625rem)] text-left">
-            {order ? order.customer_name || "—" : ""}
+          <DialogDescription className="mt-1 ml-[calc(2rem+0.625rem)] flex flex-wrap items-center gap-2 text-left text-sm font-semibold text-slate-800">
+            <span>{order ? order.customer_name || "—" : ""}</span>
+            {order?.customer_code && (
+              <span className="rounded-md bg-blue-100/80 px-2 py-0.5 font-mono text-[11px] font-bold text-blue-700">
+                {order.customer_code}
+              </span>
+            )}
+            {order?.depot_name && (
+              <span className="text-xs font-medium text-slate-500">· {order.depot_name}</span>
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -429,12 +437,23 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
           <CardDescription>Stage 3 (Approval of Order) decision: {order.stage3_actual_at ? formatDateTime(order.stage3_actual_at) : "not yet decided"}</CardDescription>
         </CardHeader>
         <CardContent className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 text-sm">
+          <div className="col-span-2 sm:col-span-3 lg:col-span-4 rounded-lg border border-blue-100 bg-white px-3.5 py-2.5">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Customer Name</p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2">
+              <p className="text-base font-bold text-slate-900">{order.customer_name || "—"}</p>
+              {order.customer_code && (
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+                  {order.customer_code}
+                </span>
+              )}
+            </div>
+          </div>
           <div><p className="text-muted-foreground text-xs">DO Date</p><p className="font-medium">{formatDate(order.party_so_date)}</p></div>
           <div><p className="text-muted-foreground text-xs">Manual Sauda No.</p><p className="font-medium">{order.manual_sauda_no || "—"}</p></div>
           <div><p className="text-muted-foreground text-xs">Dispatch From</p><p className="font-medium">{order.depot_name || "—"}</p></div>
           <div><p className="text-muted-foreground text-xs">Broker</p><p className="font-medium">{order.broker_name || "—"}</p></div>
           <div><p className="text-muted-foreground text-xs">Order Punch By</p><p className="font-medium">{order.order_punch_by || "—"}</p></div>
-          <div><p className="text-muted-foreground text-xs">Actual Datetime</p><p className="font-medium">{formatDateTime(order.created_at)}</p></div>
+          <div><p className="text-muted-foreground text-xs">Actual Datetime</p><p className="font-medium">{formatDateTime(order.order_punch_at || order.created_at)}</p></div>
           <div><p className="text-muted-foreground text-xs">Expected Delivery Date</p><p className="font-medium">{formatDate(order.delivery_date)}</p></div>
           <div><p className="text-muted-foreground text-xs">Payment Terms</p><p className="font-medium">{order.payment_terms || "—"}</p></div>
           <div className="col-span-2 sm:col-span-3 lg:col-span-4"><p className="text-muted-foreground text-xs">Remarks</p><p className="font-medium">{order.order_punch_remarks || "—"}</p></div>
