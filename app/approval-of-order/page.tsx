@@ -71,7 +71,9 @@ const fmtNumber = (colId: string, v: unknown) =>
 function formatCell(colId: string, value: any) {
   if (colId === "order_datetime") return fmtDateTime(value)
   if (colId === "party_so_date" || colId === "actual_datetime") return fmtDate(value)
-  if (colId === "total_order_amount" || colId === "total_qty_box" || colId === "total_qty_kg") return fmtNumber(colId, value)
+  if (colId === "total_order_amount" || colId === "total_qty_box" || colId === "total_qty_kg") {
+    return value == null ? "—" : fmtNumber(colId, value)
+  }
   if (colId === "status") {
     if (!value) return "—";
     const status = String(value);
