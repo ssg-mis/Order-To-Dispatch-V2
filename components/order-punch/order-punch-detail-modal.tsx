@@ -405,8 +405,16 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
               )}
             </div>
           </div>
-          <DialogDescription className="text-xs text-slate-500 mt-0.5 ml-[calc(2rem+0.625rem)] text-left">
-            {order ? order.customer_name || "—" : ""}
+          <DialogDescription className="mt-1 ml-[calc(2rem+0.625rem)] flex flex-wrap items-center gap-2 text-left text-sm font-semibold text-slate-800">
+            <span>{order ? order.customer_name || "—" : ""}</span>
+            {order?.customer_code && (
+              <span className="rounded-md bg-blue-100/80 px-2 py-0.5 font-mono text-[11px] font-bold text-blue-700">
+                {order.customer_code}
+              </span>
+            )}
+            {order?.depot_name && (
+              <span className="text-xs font-medium text-slate-500">· {order.depot_name}</span>
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -434,7 +442,7 @@ export function OrderPunchDetailModal({ orderId, onClose }: { orderId: number | 
           <div><p className="text-muted-foreground text-xs">Dispatch From</p><p className="font-medium">{order.depot_name || "—"}</p></div>
           <div><p className="text-muted-foreground text-xs">Broker</p><p className="font-medium">{order.broker_name || "—"}</p></div>
           <div><p className="text-muted-foreground text-xs">Order Punch By</p><p className="font-medium">{order.order_punch_by || "—"}</p></div>
-          <div><p className="text-muted-foreground text-xs">Actual Datetime</p><p className="font-medium">{formatDateTime(order.created_at)}</p></div>
+          <div><p className="text-muted-foreground text-xs">Actual Datetime</p><p className="font-medium">{formatDateTime(order.order_punch_at || order.created_at)}</p></div>
           <div><p className="text-muted-foreground text-xs">Expected Delivery Date</p><p className="font-medium">{formatDate(order.delivery_date)}</p></div>
           <div><p className="text-muted-foreground text-xs">Payment Terms</p><p className="font-medium">{order.payment_terms || "—"}</p></div>
           <div className="col-span-2 sm:col-span-3 lg:col-span-4"><p className="text-muted-foreground text-xs">Remarks</p><p className="font-medium">{order.order_punch_remarks || "—"}</p></div>
