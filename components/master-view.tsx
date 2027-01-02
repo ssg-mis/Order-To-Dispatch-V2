@@ -2655,7 +2655,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
     hasNextPage: hasNextStockGroup,
     isFetchingNextPage: isFetchingNextStockGroup,
     isLoading: isStockGroupLoading,
-    refetch: refetchStockGroup,
+    refetch: refetchStockGroupTable,
   } = useInfiniteQuery({
     queryKey: ["master-stock-groups", searchTerm],
     queryFn: async ({ pageParam = 1 }) => {
@@ -2668,6 +2668,12 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
       return currentCount < (lastPage.pagination?.total || 0) ? allPages.length + 1 : undefined
     }
   })
+
+  // Keeps the form picker list (stock-group-options) in step with the Stock Group tab.
+  const refetchStockGroup = () => {
+    queryClient.invalidateQueries({ queryKey: ['stock-group-options'] })
+    return refetchStockGroupTable()
+  }
 
   // Units
   const {
@@ -5478,7 +5484,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
           rawMaterialForm={rawMaterialForm}
           setRawMaterialForm={setRawMaterialForm}
           unitOptions={activeUnits}
-          stockGroupOptions={stockGroupsList}
+          stockGroupOptions={stockGroupOptions}
           activeGstRates={activeGstRates}
           activeSacCodes={activeSacCodes}
           activeHsnCodes={activeHsnCodes}
@@ -5499,7 +5505,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
           semiFinishedGoodForm={semiFinishedGoodForm}
           setSemiFinishedGoodForm={setSemiFinishedGoodForm}
           unitOptions={activeUnits}
-          stockGroupOptions={stockGroupsList}
+          stockGroupOptions={stockGroupOptions}
           activeGstRates={activeGstRates}
           activeSacCodes={activeSacCodes}
           activeHsnCodes={activeHsnCodes}
@@ -6937,7 +6943,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                   initialSection={rawMaterialEffectiveDatesSection}
                   targetFieldName={rawMaterialEffectiveDatesTargetField || undefined}
                   unitOptions={activeUnits}
-                  stockGroupOptions={stockGroupsList}
+                  stockGroupOptions={stockGroupOptions}
                   activeGstRates={activeGstRates}
                   activeHsnCodes={activeHsnCodes}
                   activeSacCodes={activeSacCodes}
@@ -6993,7 +6999,7 @@ const { ref: customerEndRef, inView: customerInView } = useInView()
                   initialSection={semiFinishedGoodEffectiveDatesSection}
                   targetFieldName={semiFinishedGoodEffectiveDatesTargetField || undefined}
                   unitOptions={activeUnits}
-                  stockGroupOptions={stockGroupsList}
+                  stockGroupOptions={stockGroupOptions}
                   activeGstRates={activeGstRates}
                   activeHsnCodes={activeHsnCodes}
                   activeSacCodes={activeSacCodes}
