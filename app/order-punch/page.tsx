@@ -129,7 +129,7 @@ function getOrderStatusMeta(row: any): OrderStatusMeta {
       lockReason: "In Approval — only orders marked 'Required Modification' can be modified.",
     }
   }
-  if (gate === "approved" || st === "approved") {
+  if (gate === "approved") {
     return {
       label: "APPROVED",
       badgeClass: "bg-emerald-100 text-emerald-700 hover:bg-emerald-200/80",
@@ -289,12 +289,33 @@ function getOrderStatusMeta(row: any): OrderStatusMeta {
   }
 }
 
+function getOrderStatusBadges(row: any): OrderStatusMeta[] {
+  const st = String(row.stage3_status || "").toLowerCase()
+  const gate = String(row.gate_state || "").toLowerCase()
+  if (row.is_saved || st === "saved" || gate === "saved" || st === "required modification" || gate === "required_modification" || gate === "rejected" || st === "rejected") {
+    return [getOrderStatusMeta(row)]
+  }
+  const stages: string[] = Array.isArray(row.pending_stages) ? row.pending_stages.filter(Boolean) : []
+  if (stages.length > 0) {
+    const seen = new Set<string>()
+    return stages
+      .filter((s) => {
+        const k = String(s).toLowerCase()
+        if (seen.has(k)) return false
+        seen.add(k)
+        return true
+      })
+      .map((s) => getOrderStatusMeta({ ...row, gate_state: s }))
+  }
+  return [getOrderStatusMeta(row)]
+}
+
 const TOTAL_TONES: Record<string, string> = { total_qty_box: "emerald", total_qty_kgs: "blue", total_order_amount: "purple" }
 const STATUS_COL: StageColDef<any> = {
   id: "__status",
   label: "Status",
   type: "text",
-  accessor: (r: any) => getOrderStatusMeta(r).label,
+  accessor: (r: any) => getOrderStatusBadges(r).map((m) => m.label).join(", "),
 }
 const MODIFY_COL: StageColDef<any> = { id: "__modify", label: "Actions", type: "text", noFilter: true, noSort: true }
 const COL_CLASS: Record<string, string> = { ...PAGE_COL_WIDTH, __status: "min-w-[155px]", __modify: "w-24 text-center" }
@@ -623,7 +644,8 @@ export default function OrderPunchListPage() {
                     const isSavedRow = Boolean(row.is_saved || row.stage3_status === "Saved")
                     const isReqModRow = row.stage3_status === "Required Modification"
                     const canEditRow = isSavedRow || isReqModRow
-                    const statusMeta = getOrderStatusMeta(row)
+                    const statusBadges = getOrderStatusBadges(row)
+                    const statusMeta = statusBadges[0] || getOrderStatusMeta(row)
                     const editTooltip = isReadOnly
                       ? "View Only Access"
                       : isSavedRow
@@ -644,17 +666,22 @@ export default function OrderPunchListPage() {
                       onClick={() => setViewOrderId(row.id)}
                     >
                       {orderedVisibleCols.map((col) => renderCell(row, col.id))}
-                      <TableCell className="px-4 text-left whitespace-nowrap">
-                        <Badge
-                          variant="secondary"
-                          title={statusMeta.tooltip}
-                          className={cn(
-                            "font-black tracking-wider text-[10px] px-2.5 py-0.5 rounded-md border-0 whitespace-nowrap",
-                            statusMeta.badgeClass
-                          )}
-                        >
-                          {statusMeta.label}
-                        </Badge>
+                      <TableCell className="px-4 text-left">
+                        <div className="flex flex-wrap gap-1">
+                          {statusBadges.map((b) => (
+                            <Badge
+                              key={b.label}
+                              variant="secondary"
+                              title={b.tooltip}
+                              className={cn(
+                                "font-black tracking-wider text-[10px] px-2.5 py-0.5 rounded-md border-0 whitespace-nowrap",
+                                b.badgeClass
+                              )}
+                            >
+                              {b.label}
+                            </Badge>
+                          ))}
+                        </div>
                       </TableCell>
                       <TableCell className="px-4 text-center" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex items-center justify-center gap-1">

@@ -131,6 +131,12 @@ function base(row: any): Record<string, any> {
   r.broker_name = b.brokerName ?? null;
   r.salesperson_name = sp.salespersonName ?? null;
   r.truck_no = r.registration_no ?? null; // legacy name — pages read order.truck_no for Vehicle No.
+  if (!r.transporter_name) {
+    const own = String(vh.ownershipType || '').toLowerCase().trim();
+    if (own === 'company') r.transporter_name = 'Company Vehicle';
+    else if (own === 'party') r.transporter_name = 'Party Vehicle';
+    else if (own === 'attached') r.transporter_name = 'Attached Vehicle';
+  }
   r.driver_mobile_no = r.mobile_no ?? null; // legacy name — drivers.mobileNo snakeifies to mobile_no
   r.driver_contact_no = dr.mobileNo ?? r.mobile_no ?? null;
   r.driving_license_no = dr.drivingLicenceNo ?? r.driving_licence_no ?? null;

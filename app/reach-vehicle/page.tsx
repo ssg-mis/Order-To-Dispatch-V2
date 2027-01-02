@@ -42,6 +42,21 @@ import { stageColumnChips } from "@/components/stage-list-extras"
 import { StageTableHeaderRows } from "@/components/stage-table-header-rows"
 import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 
+const OWNERSHIP_LABELS: Record<string, string> = {
+  company: "Company Vehicle",
+  party: "Party Vehicle",
+  attached: "Attached Vehicle",
+}
+
+function resolveTransporterLabel(row: any): string {
+  if (row?.transporter?.transporterName) return row.transporter.transporterName
+  const rvOwn = String(row?.vehicle?.ownershipType || "").toLowerCase().trim()
+  if (OWNERSHIP_LABELS[rvOwn]) return OWNERSHIP_LABELS[rvOwn]
+  if (row?.dispatchTransporter?.transporterName) return row.dispatchTransporter.transporterName
+  const dOwn = String(row?.dispatchVehicle?.ownershipType || "").toLowerCase().trim()
+  return OWNERSHIP_LABELS[dOwn] || ""
+}
+
 // One list row per INVOICE: every product line / order of the same invoice reaches together.
 const RV_COLUMNS: StageColDef<any>[] = [
   { id: "invoiceNo", label: "Invoice No.", accessor: (r) => r.invoiceNo },
@@ -116,7 +131,7 @@ function PreviousStageDetails({ group }: { group: any }) {
           <p className={title}>Vehicle &amp; Driver Details</p>
           <div className="grid grid-cols-2 gap-3">
             <PrevField label="Vehicle No.">{vehicle.registrationNo || "—"}</PrevField>
-            <PrevField label="Transporter">{transporter.transporterName || "—"}</PrevField>
+            <PrevField label="Transporter">{resolveTransporterLabel(first) || "—"}</PrevField>
             <PrevField label="Driver">{driver.driverName || "—"}</PrevField>
             <PrevField label="Driver Mobile">{driver.mobileNo || "—"}</PrevField>
             <PrevField label="GPS Tracking">
@@ -318,7 +333,7 @@ export default function ReachVehiclePage() {
         ...g,
         vehicleNo: first.vehicle?.registrationNo || first.dispatchVehicle?.registrationNo || "",
         driverName: first.driver?.driverName || first.dispatchDriver?.driverName || "",
-        transporterName: first.transporter?.transporterName || first.dispatchTransporter?.transporterName || "",
+        transporterName: resolveTransporterLabel(first),
       }
     })
   }, [pendingData])
@@ -691,6 +706,10 @@ export default function ReachVehiclePage() {
                           <div>
                             <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Vehicle No.</p>
                             <p className="text-xs font-bold text-slate-700">{item.vehicleNo || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Transporter</p>
+                            <p className="text-xs font-bold text-slate-700">{item.transporterName || "—"}</p>
                           </div>
                         </div>
 

@@ -17,12 +17,14 @@ import {
 export function HistoryPendingBanner({
   masterType,
   recordId,
+  section,
   lockState: externalLockState,
   extraInvalidateKeys = [],
   onWithdrawn,
 }: {
   masterType: string
   recordId?: number | string | null
+  section?: string
   lockState?: HistoryLockState
   extraInvalidateKeys?: Array<readonly unknown[]>
   onWithdrawn?: () => void
@@ -32,7 +34,7 @@ export function HistoryPendingBanner({
   const queryClient = useQueryClient()
   const [withdrawing, setWithdrawing] = useState(false)
 
-  const fetched = useHistoryLockStatus(externalLockState ? "" : masterType, externalLockState ? null : recordId)
+  const fetched = useHistoryLockStatus(externalLockState ? "" : masterType, externalLockState ? null : recordId, section)
   const lockState = externalLockState || fetched.lockState
 
   if (!recordId) {

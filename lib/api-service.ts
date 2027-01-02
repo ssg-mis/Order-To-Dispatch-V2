@@ -2529,7 +2529,7 @@ export const masterHistoryApi = {
   getHistory: async (masterType: string, recordId: number | string): Promise<ApiResponse> => {
     return request(`/master-history/${masterType}/${recordId}`);
   },
-  logHistory: async (data: { masterType: string; recordId: number | string; fieldName: string; oldValue?: string; newValue?: string; applicableFrom?: string }): Promise<ApiResponse> => {
+  logHistory: async (data: { masterType: string; recordId: number | string; fieldName: string; oldValue?: string; newValue?: string; applicableFrom?: string; section?: string }): Promise<ApiResponse> => {
     return request(`/master-history/log`, {
       method: 'POST',
       body: JSON.stringify(data),
@@ -2538,6 +2538,7 @@ export const masterHistoryApi = {
   saveVersion: async (data: {
     masterType: string;
     recordId: number | string;
+    section?: string;
     applicableFrom?: string;
     entries: Array<{ fieldName: string; oldValue?: string; newValue?: string }>;
     deleteOldIds?: Array<number | string>;
