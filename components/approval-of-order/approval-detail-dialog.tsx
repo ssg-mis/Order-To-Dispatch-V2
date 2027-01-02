@@ -93,7 +93,7 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
 
   const tax = detail?.tax
   const items = detail?.items || []
-  // KGF = SKU master net weight per main unit x ordered qty (same rule as the Order Punch form); unknown weight -> null
+  // KGS = SKU master net weight per main unit x ordered qty (same rule as the Order Punch form); unknown weight -> null
   const kgs: (number | null)[] = items.map((it: any) => {
     const w = Number(it.sku?.skuWeight)
     const q = Number(it.orderItem?.orderQuantity)
@@ -386,7 +386,7 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
                   Order Items &amp; Invoice
                 </span>
                 <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-bold text-primary">
-                  {selectedCount === items.length ? `${items.length} item${items.length === 1 ? "" : "s"}` : `${selectedCount} of ${items.length} items`}{totalQty > 0 ? ` · ${fmtNum(totalQty, 3)}${commonUom ? ` ${commonUom}` : " Qty"}` : ""}{totalKgs > 0 ? ` · ${fmtWeight(totalKgs, wd)} KGF` : ""}
+                  {selectedCount === items.length ? `${items.length} item${items.length === 1 ? "" : "s"}` : `${selectedCount} of ${items.length} items`}
                 </span>
               </div>
               {selectedMissingGstNames.length > 0 && (
@@ -398,6 +398,27 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-sm">
                   <thead>
+                    <tr className="border-b border-blue-100 bg-blue-50/70 text-xs font-bold">
+                      <th className="w-10 py-1.5 pl-4 pr-0" />
+                      <th className="px-3 py-1.5 text-left text-[11px] font-black uppercase tracking-wider text-slate-900">
+                        Total ({selectedCount} item{selectedCount === 1 ? "" : "s"})
+                      </th>
+                      <th className="px-3 py-1.5 text-right font-mono font-black tabular-nums text-blue-700 whitespace-nowrap">
+                        {fmtNum(totalQty, 3)}
+                        <span className="ml-1 inline-block w-10 text-left font-sans text-xs font-semibold text-slate-500">{commonUom}</span>
+                      </th>
+                      <th className="px-3 py-1.5 text-right font-mono font-black tabular-nums text-purple-700 whitespace-nowrap">
+                        {fmtWeight(totalKgs, wd)}
+                      </th>
+                      <th className="px-3 py-1.5" />
+                      <th className="px-3 py-1.5" />
+                      <th className="px-3 py-1.5 text-right font-mono font-black tabular-nums text-slate-800 whitespace-nowrap">
+                        {previewTotals?.hasMissingGst || previewTotals?.totalGst == null ? "—" : fmtMoney(previewTotals.totalGst)}
+                      </th>
+                      <th className="px-4 py-1.5 text-right font-mono font-black tabular-nums text-emerald-700 whitespace-nowrap">
+                        {previewTotals?.hasMissingGst || previewTotals?.itemsTaxable == null ? "—" : fmtMoney(previewTotals.itemsTaxable)}
+                      </th>
+                    </tr>
                     <tr className="border-b border-slate-200 bg-primary/5 text-[11px] font-bold uppercase tracking-wide text-slate-600">
                       <th className="w-10 py-2.5 pl-4 pr-0">
                         <Checkbox
@@ -408,7 +429,7 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
                       </th>
                       <th className="px-3 py-2.5 text-left">Product / SKU</th>
                       <th className="px-3 py-2.5 text-right">Qty<span className="ml-1 inline-block w-10" /></th>
-                      <th className="px-3 py-2.5 text-right">KGF</th>
+                      <th className="px-3 py-2.5 text-right">KGS</th>
                       <th className="px-3 py-2.5 text-right">Rate (₹)</th>
                       <th className="px-3 py-2.5 text-right">GST (%)</th>
                       <th className="px-3 py-2.5 text-right">GST Amt (₹)</th>
@@ -506,7 +527,21 @@ export function ApprovalDetailDialog({ orderId, open, onOpenChange, onSubmitted 
                     )}
                     <SumRow label="Rounding Off (₹)" value={previewTotals?.roundingOff} />
                     <tr className="border-t border-primary/20 bg-primary/10">
-                      <td colSpan={7} className="px-4 py-3 text-right text-sm font-extrabold uppercase tracking-wide text-primary">Total Order Amount (₹)</td>
+                      <td className="w-10 pl-4 pr-0" />
+                      <td className="px-3 py-3 text-left text-xs font-extrabold uppercase tracking-wide text-primary">
+                        Total ({selectedCount} item{selectedCount === 1 ? "" : "s"})
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-sm font-extrabold tabular-nums text-primary whitespace-nowrap">
+                        {fmtNum(totalQty, 3)}
+                        <span className="ml-1 inline-block w-10 text-left font-sans text-xs font-semibold text-primary/80">
+                          {commonUom || "Qty"}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-sm font-extrabold tabular-nums text-primary whitespace-nowrap">
+                        {fmtWeight(totalKgs, wd)}
+                        <span className="ml-1 font-sans text-xs font-semibold text-primary/80">KGS</span>
+                      </td>
+                      <td colSpan={3} className="px-4 py-3 text-right text-sm font-extrabold uppercase tracking-wide text-primary whitespace-nowrap">Total Order Amount (₹)</td>
                       <td className={`px-4 py-3 text-right text-base font-extrabold tabular-nums ${previewTotals?.hasMissingGst ? "text-red-600" : "text-primary"}`}>
                         {previewTotals?.grandTotal == null ? "—" : fmtAmount(previewTotals.grandTotal, 2)}
                       </td>

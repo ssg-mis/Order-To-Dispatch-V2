@@ -25,7 +25,9 @@ import { isStaleWriteError } from "@/lib/stale-write"
 import { extractErrorMessage } from "@/lib/error-message"
 import { generateDispatchSlipPdf } from "@/lib/dispatch-slip-pdf-lazy"
 import { pickLatestAuditTrail } from "@/lib/dispatch-slip-pdf"
-import { dedupeAddressText } from "@/lib/address"
+import { dedupeAddressText, formatAddressForPrint } from "@/lib/address"
+import { useStatesMap } from "@/hooks/use-states-map"
+import { useCustomerAddresses, formatCustomerAddress, type CustomerAddressOption } from "@/hooks/use-customer-addresses"
 import { cn } from "@/lib/utils"
 import { OrderChargesPanel, useOrderCharges } from "@/components/order-punch/order-charges-panel"
 import { useAuth } from "@/hooks/use-auth"
@@ -43,7 +45,8 @@ import { useStageTable, type StageColDef } from "@/hooks/use-stage-table"
 import { StageTimestampBar } from "@/components/workflow/stage-timestamp-bar"
 import {
   StageListHeader, StageToolbar, StageFilterSelect, StageColumnsMenu, StageDivider,
-  StageActiveChips, StageHeadCell, StageTotalsRow, type StageTotalTone, StagePagination, StageDecisionFooter, StageActionFooter } from "@/components/stage-list"
+  StageActiveChips, StageHeadCell, StageTotalsRow, type StageTotalTone, StagePagination, StageDecisionFooter, StageActionFooter
+} from "@/components/stage-list"
 
 // Formatted display strings ("1,234.50", "₹1,234.50", "—") -> number.
 const parseDisplayNumber = (v: unknown): number => {
@@ -82,6 +85,7 @@ export default function DispatchMaterialPage() {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const wd = useWeightDecimals()
+  const statesById = useStatesMap()
   const { isReadOnly, user, isAdmin, isFeatureEnabled, role } = useAuth()
   const [activeTab, setActiveTab] = useState<"pending" | "history">("pending")
   const [pendingPage, setPendingPage] = useState(1);
@@ -127,8 +131,8 @@ export default function DispatchMaterialPage() {
     deliveryFrom?: string,
     transfer?: string,
     transferData?: {
-      billTo: { company: string; address: string };
-      shipTo: { company: string; address: string };
+      billTo: { company: string; address: string; customerId?: number | null; addressCode?: string };
+      shipTo: { company: string; address: string; customerId?: number | null; addressCode?: string };
       freightRate: string;
     }
   }>>({})
@@ -138,6 +142,7 @@ export default function DispatchMaterialPage() {
   const [allCustomers, setAllCustomers] = useState<any[]>([])
   const [isTransferPopupOpen, setIsTransferPopupOpen] = useState(false)
   const [currentTransferRowKey, setCurrentTransferRowKey] = useState<string | null>(null)
+  const [resolvedTransferCustomerIds, setResolvedTransferCustomerIds] = useState<{ bill: number | null; ship: number | null }>({ bill: null, ship: null })
   const [precloseInputs, setPrecloseInputs] = useState<Record<number, string>>({})
   const [openPrecloseId, setOpenPrecloseId] = useState<number | null>(null)
   const [precloseDialogOpen, setPrecloseDialogOpen] = useState(false)
@@ -254,7 +259,7 @@ export default function DispatchMaterialPage() {
             <span className="font-bold text-slate-900 text-xs truncate max-w-[200px]" title={prod.productName}>{prod.productName || "Product"}</span>
             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 shrink-0">GST {pct}%</span>
           </div>
-          
+
           <div className="space-y-1.5 text-slate-600 text-[11px]">
             <div className="flex justify-between">
               <span className="text-slate-500">Plan Qty:</span>
@@ -278,7 +283,7 @@ export default function DispatchMaterialPage() {
             </div>
             <div className="flex justify-between border-t border-dashed pt-1.5">
               <span className="text-slate-500">Ex-GST Base Rate:</span>
-              <span className="font-mono text-slate-700">₹{fmtAmount(rate, 2)} ÷ {1 + pct/100} = ₹{fmtAmount(rateWoGst, 4)}</span>
+              <span className="font-mono text-slate-700">₹{fmtAmount(rate, 2)} ÷ {1 + pct / 100} = ₹{fmtAmount(rateWoGst, 4)}</span>
             </div>
             <div className="flex justify-between items-center bg-amber-50 px-2 py-1.5 rounded-lg border border-amber-200 text-amber-900 font-bold">
               <span>Taxable Amount:</span>
@@ -723,6 +728,16 @@ export default function DispatchMaterialPage() {
     }
   }
 
+  // Approved, Remaining and Plan Qty totals of the ticked rows (shown above and below the popup table).
+  const getSelectedQtyTotals = (products: any[]): number[] => {
+    const selected = products.filter((p: any) => dialogSelectedProducts.includes(p._rowKey))
+    return [
+      (p: any) => p.approvalQty,
+      (p: any) => p.remainingDispatchQty ?? p.approvalQty,
+      (p: any) => dispatchDetails[p._rowKey]?.qty ?? p.remainingDispatchQty ?? p.approvalQty,
+    ].map((getQty) => selected.reduce((sum: number, p: any) => sum + (Number(getQty(p)) || 0), 0))
+  }
+
   const toggleSelectDialogProduct = (key: string) => {
     if (dialogSelectedProducts.includes(key)) {
       setDialogSelectedProducts(prev => prev.filter(k => k !== key))
@@ -735,6 +750,157 @@ export default function DispatchMaterialPage() {
   const allProductsFromSelectedGroups = useMemo(() => {
     return selectedItems.flatMap(group => group._allProducts || [])
   }, [selectedItems])
+
+  // Active row inside the Transfer Details modal + resolved Bill To / Ship To customer IDs and addresses
+  const currentTransferProd = useMemo(
+    () => (currentTransferRowKey ? allProductsFromSelectedGroups.find(p => p._rowKey === currentTransferRowKey) : undefined),
+    [currentTransferRowKey, allProductsFromSelectedGroups]
+  );
+  const currentTransferRowData = currentTransferRowKey ? dispatchDetails[currentTransferRowKey]?.transferData : undefined;
+  const activeBillCompanyVal = isTransferPopupOpen ? (currentTransferRowData?.billTo?.company ?? currentTransferProd?.bill_company_name ?? "") : "";
+  const activeShipCompanyVal = isTransferPopupOpen ? (currentTransferRowData?.shipTo?.company ?? currentTransferProd?.ship_company_name ?? "") : "";
+  const activeBillAddressVal = isTransferPopupOpen ? (currentTransferRowData?.billTo?.address ?? currentTransferProd?.bill_address ?? "") : "";
+  const activeShipAddressVal = isTransferPopupOpen ? (currentTransferRowData?.shipTo?.address ?? currentTransferProd?.ship_address ?? "") : "";
+
+  const effectiveBillCustomerId = currentTransferRowData?.billTo?.customerId ?? resolvedTransferCustomerIds.bill;
+  const effectiveShipCustomerId = currentTransferRowData?.shipTo?.customerId ?? resolvedTransferCustomerIds.ship;
+
+  const { addresses: billAddressOptions, isLoading: isBillAddrsLoading } = useCustomerAddresses(
+    isTransferPopupOpen ? effectiveBillCustomerId : null,
+    statesById
+  );
+  const { addresses: shipAddressOptions, isLoading: isShipAddrsLoading } = useCustomerAddresses(
+    isTransferPopupOpen ? effectiveShipCustomerId : null,
+    statesById
+  );
+
+  // Resolve Bill To / Ship To customer IDs when opening Transfer Details with pre-filled company names
+  useEffect(() => {
+    if (!isTransferPopupOpen || !currentTransferRowKey) {
+      setResolvedTransferCustomerIds({ bill: null, ship: null });
+      return;
+    }
+    let cancelled = false;
+    const findCustomerId = async (companyVal: string, savedAddress: string): Promise<number | null> => {
+      const [rawName, gstinPart = ""] = String(companyVal || "").split("|");
+      const cleanName = rawName.trim();
+      if (!cleanName) return null;
+
+      const pickMatch = (list: any[]) => {
+        if (!Array.isArray(list) || list.length === 0) return null;
+        if (gstinPart) {
+          const exactGst = list.find((c: any) => c.customer_name === cleanName && (c.gstin || "") === gstinPart);
+          if (exactGst) return exactGst.id;
+        }
+        const byName = list.filter((c: any) => c.customer_name === cleanName);
+        if (byName.length === 1) return byName[0].id;
+        if (byName.length > 1 && savedAddress) {
+          const normSaved = savedAddress.toLowerCase();
+          const byAddr = byName.find((c: any) => {
+            const printed = formatAddressForPrint(c).toLowerCase();
+            return printed === normSaved || (c.address_line_1 && normSaved.includes(String(c.address_line_1).toLowerCase()));
+          });
+          if (byAddr) return byAddr.id;
+        }
+        return (byName[0] || list[0])?.id ?? null;
+      };
+
+      const localHit = pickMatch(allCustomers);
+      if (localHit) return localHit;
+      try {
+        const res = await customerApi.getAll({ search: cleanName, limit: 25 });
+        return pickMatch(res?.data?.customers || []);
+      } catch {
+        return null;
+      }
+    };
+
+    (async () => {
+      const [bill, ship] = await Promise.all([
+        currentTransferRowData?.billTo?.customerId ? Promise.resolve(currentTransferRowData.billTo.customerId) : findCustomerId(activeBillCompanyVal, activeBillAddressVal),
+        currentTransferRowData?.shipTo?.customerId ? Promise.resolve(currentTransferRowData.shipTo.customerId) : findCustomerId(activeShipCompanyVal, activeShipAddressVal),
+      ]);
+      if (!cancelled) setResolvedTransferCustomerIds({ bill, ship });
+    })();
+
+    return () => { cancelled = true; };
+  }, [isTransferPopupOpen, currentTransferRowKey, activeBillCompanyVal, activeShipCompanyVal, currentTransferRowData?.billTo?.customerId, currentTransferRowData?.shipTo?.customerId, allCustomers]);
+
+  const matchTransferAddressOption = useCallback((options: CustomerAddressOption[], addressText: string, addressCode?: string): CustomerAddressOption | undefined => {
+    if (!options.length) return undefined;
+    if (addressCode) {
+      const byCode = options.find((a) => a.addressCode === addressCode);
+      if (byCode) return byCode;
+    }
+    const clean = dedupeAddressText(addressText).toLowerCase();
+    if (!clean) return undefined;
+    return options.find((a) => formatCustomerAddress(a).toLowerCase() === clean)
+      || options.find((a) => a.addressLine1 && clean.includes(a.addressLine1.trim().toLowerCase()) && (!a.pincode || clean.includes(String(a.pincode).trim().toLowerCase())));
+  }, []);
+
+  // Auto-select Registered Address (Default) when a company is chosen and no address is set yet
+  useEffect(() => {
+    if (!isTransferPopupOpen || !currentTransferRowKey || billAddressOptions.length === 0) return;
+    const matched = matchTransferAddressOption(billAddressOptions, activeBillAddressVal, currentTransferRowData?.billTo?.addressCode);
+    if (!matched && !activeBillAddressVal) {
+      const first = billAddressOptions[0];
+      const formatted = formatCustomerAddress(first);
+      setDispatchDetails((prev) => {
+        const existing = prev[currentTransferRowKey] || { qty: "0" };
+        const prevData = existing.transferData || {
+          billTo: { company: currentTransferProd?.bill_company_name || "", address: "" },
+          shipTo: { company: currentTransferProd?.ship_company_name || "", address: currentTransferProd?.ship_address || "" },
+          freightRate: currentTransferProd?.freight_rate?.toString() || "0.00",
+        };
+        return {
+          ...prev,
+          [currentTransferRowKey]: {
+            ...existing,
+            transferData: {
+              ...prevData,
+              billTo: { ...prevData.billTo, address: formatted, customerId: effectiveBillCustomerId, addressCode: first.addressCode },
+            },
+          },
+        };
+      });
+    }
+  }, [isTransferPopupOpen, currentTransferRowKey, billAddressOptions, activeBillAddressVal, currentTransferRowData?.billTo?.addressCode, matchTransferAddressOption]);
+
+  useEffect(() => {
+    if (!isTransferPopupOpen || !currentTransferRowKey || shipAddressOptions.length === 0) return;
+    const matched = matchTransferAddressOption(shipAddressOptions, activeShipAddressVal, currentTransferRowData?.shipTo?.addressCode);
+    if (!matched && !activeShipAddressVal) {
+      const first = shipAddressOptions[0];
+      const formatted = formatCustomerAddress(first);
+      setDispatchDetails((prev) => {
+        const existing = prev[currentTransferRowKey] || { qty: "0" };
+        const prevData = existing.transferData || {
+          billTo: { company: currentTransferProd?.bill_company_name || "", address: currentTransferProd?.bill_address || "" },
+          shipTo: { company: currentTransferProd?.ship_company_name || "", address: "" },
+          freightRate: currentTransferProd?.freight_rate?.toString() || "0.00",
+        };
+        return {
+          ...prev,
+          [currentTransferRowKey]: {
+            ...existing,
+            transferData: {
+              ...prevData,
+              shipTo: { ...prevData.shipTo, address: formatted, customerId: effectiveShipCustomerId, addressCode: first.addressCode },
+            },
+          },
+        };
+      });
+    }
+  }, [isTransferPopupOpen, currentTransferRowKey, shipAddressOptions, activeShipAddressVal, currentTransferRowData?.shipTo?.addressCode, matchTransferAddressOption]);
+
+  const selectedBillAddressOption = useMemo(
+    () => matchTransferAddressOption(billAddressOptions, activeBillAddressVal, currentTransferRowData?.billTo?.addressCode),
+    [billAddressOptions, activeBillAddressVal, currentTransferRowData?.billTo?.addressCode, matchTransferAddressOption]
+  );
+  const selectedShipAddressOption = useMemo(
+    () => matchTransferAddressOption(shipAddressOptions, activeShipAddressVal, currentTransferRowData?.shipTo?.addressCode),
+    [shipAddressOptions, activeShipAddressVal, currentTransferRowData?.shipTo?.addressCode, matchTransferAddressOption]
+  );
 
   // Ledger charges of the orders in the dialog (one set per order, counted once)
   const dialogOrderNos = useMemo(
@@ -1224,14 +1390,14 @@ export default function DispatchMaterialPage() {
         const rate = parseFloat(p.rate) || 0;
         const nos = getNosPerMainUom(p);
         totalOrderAmount += qty * nos * rate;
-        
+
         const uom = String(p.uom || "").toUpperCase();
         if (["BOX", "TIN", "CARTON", "PCS", "JAR", "BOTTLE"].some(u => uom.includes(u))) {
           totalQtyBox += qty;
         } else if (uom.includes("KG")) {
           totalQtyKgs += qty;
         }
-        
+
         // Also add alt qty if exists
         const altQty = parseFloat(p.altQty || p.alt_qty) || 0;
         const altUom = String(p.altUom || p.alt_uom || "").toUpperCase();
@@ -1412,195 +1578,195 @@ export default function DispatchMaterialPage() {
           />
         </StageListHeader>
         <CardContent className="p-0">
-        <div className="hidden overflow-x-auto md:block">
-        <Table>
-          <TableHeader className="bg-slate-50 border-b">
-            <TableRow>
-              <ColumnDragProvider columnIds={orderedVisibleCols.map(c => c.id)} onReorder={handleColumnReorder} disabled={!isAdmin && !isFeatureEnabled('can_reorder_columns')}>
-                {orderedVisibleCols.map((col) => (
-                  <StageHeadCell key={col.id} col={DISPATCH_TABLE_COLUMNS.find(c => c.id === col.id)!} table={table} align={DISPATCH_RIGHT_ALIGN.has(col.id) ? "right" : "left"} />
-                ))}
-              </ColumnDragProvider>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <StageTotalsRow
-              columns={totalsColumns}
-              totals={table.totals}
-              count={sortedDisplayRows.length}
-              format={(n, id) => (isAmountCol(id) ? fmtAmount(n, DISPATCH_NUM_DECIMALS[id] ?? 2) : fmtNum(n, id === "totalQtyKgs" ? wd : (DISPATCH_NUM_DECIMALS[id] ?? 4)))}
-              unit=""
-              tones={DISPATCH_TOTAL_TONES}
-              align={totalsAlign}
-            />
+          <div className="hidden overflow-x-auto md:block">
+            <Table>
+              <TableHeader className="bg-slate-50 border-b">
+                <TableRow>
+                  <ColumnDragProvider columnIds={orderedVisibleCols.map(c => c.id)} onReorder={handleColumnReorder} disabled={!isAdmin && !isFeatureEnabled('can_reorder_columns')}>
+                    {orderedVisibleCols.map((col) => (
+                      <StageHeadCell key={col.id} col={DISPATCH_TABLE_COLUMNS.find(c => c.id === col.id)!} table={table} align={DISPATCH_RIGHT_ALIGN.has(col.id) ? "right" : "left"} />
+                    ))}
+                  </ColumnDragProvider>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <StageTotalsRow
+                  columns={totalsColumns}
+                  totals={table.totals}
+                  count={sortedDisplayRows.length}
+                  format={(n, id) => (isAmountCol(id) ? fmtAmount(n, DISPATCH_NUM_DECIMALS[id] ?? 2) : fmtNum(n, id === "totalQtyKgs" ? wd : (DISPATCH_NUM_DECIMALS[id] ?? 4)))}
+                  unit=""
+                  tones={DISPATCH_TOTAL_TONES}
+                  align={totalsAlign}
+                />
+                {isPendingLoading && pendingOrders.length === 0 ? (
+                  [...Array(5)].map((_, i) => (
+                    <TableRow key={i} className="opacity-40 border-b border-slate-50">
+                      {orderedVisibleCols.map(col => (
+                        <TableCell key={col.id} className="px-4 py-4">
+                          <div className={cn(
+                            "h-3 bg-slate-200 animate-pulse rounded-full",
+                            col.id === 'customerName' ? "w-32" : col.id === 'orderNo' ? "w-24" : "w-16"
+                          )} />
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))
+                ) : displayRows.length > 0 && sortedDisplayRows.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={orderedVisibleCols.length || 1} className="text-center py-12 text-muted-foreground">
+                      <p className="font-medium text-slate-500">No matching records found</p>
+                      <button onClick={clearAllFilters} className="text-xs text-blue-600 hover:underline mt-1 font-semibold">Clear Filters</button>
+                    </TableCell>
+                  </TableRow>
+                ) : displayRows.length > 0 ? (
+                  sortedDisplayRows.map((row: any) => {
+                    const isSelected = selectedItems.some(i => i._rowKey === row._rowKey);
+
+                    return (
+                      <TableRow
+                        key={row._rowKey}
+                        className="cursor-pointer hover:bg-slate-50 transition-colors"
+                        onClick={() => {
+                          setSelectedItems([row]);
+                          setDialogSelectedProducts(row._allProducts.map((p: any) => p._rowKey));
+                          setExpandedOrders(Object.keys(row._ordersMap));
+                          setIsDialogOpen(true);
+                        }}
+                      >
+                        {orderedVisibleCols.map((col) => (
+                          <TableCell key={col.id} className={cn(
+                            "whitespace-nowrap text-xs px-4",
+                            DISPATCH_RIGHT_ALIGN.has(col.id) ? "text-right font-mono tabular-nums" : "text-left",
+                            col.id === 'orderNo' ? "text-blue-700 font-bold" : "text-slate-600"
+                          )}>
+                            {col.id === "status" ? (
+                              <div className="flex items-center gap-2">
+                                <Badge className="bg-orange-100 text-orange-700">Pending</Badge>
+                                {row._productCount > 1 && (
+                                  <span className="text-[10px] text-slate-500 font-medium">({row._productCount} Items)</span>
+                                )}
+                              </div>
+                            ) : col.id === "productName" ? (
+                              <div className="flex items-center gap-2">
+                                <span className="font-medium text-slate-700">{row._allProducts[0]?.productName}</span>
+                                {row._productCount > 1 && (
+                                  <span className="text-[10px] text-slate-500">+ {row._productCount - 1} more types</span>
+                                )}
+                              </div>
+                            ) : (
+                              row[col.id as keyof typeof row] || "—"
+                            )}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                    )
+                  })
+                ) : (
+                  <TableRow>
+                    <TableCell colSpan={orderedVisibleCols.length || 1} className="text-center py-8 text-muted-foreground">
+                      No orders pending for dispatch
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
+          <div className="space-y-3 p-3 md:hidden">
             {isPendingLoading && pendingOrders.length === 0 ? (
               [...Array(5)].map((_, i) => (
-                <TableRow key={i} className="opacity-40 border-b border-slate-50">
-                  {orderedVisibleCols.map(col => (
-                    <TableCell key={col.id} className="px-4 py-4">
-                      <div className={cn(
-                        "h-3 bg-slate-200 animate-pulse rounded-full",
-                        col.id === 'customerName' ? "w-32" : col.id === 'orderNo' ? "w-24" : "w-16"
-                      )} />
-                    </TableCell>
-                  ))}
-                </TableRow>
+                <div key={i} className="rounded-lg border p-4 space-y-3 opacity-60">
+                  <div className="h-4 w-32 bg-slate-200 animate-pulse rounded" />
+                  <div className="grid grid-cols-2 gap-3">
+                    {[...Array(6)].map((__, j) => <div key={j} className="h-10 bg-slate-100 animate-pulse rounded" />)}
+                  </div>
+                </div>
               ))
             ) : displayRows.length > 0 && sortedDisplayRows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={orderedVisibleCols.length || 1} className="text-center py-12 text-muted-foreground">
-                  <p className="font-medium text-slate-500">No matching records found</p>
-                  <button onClick={clearAllFilters} className="text-xs text-blue-600 hover:underline mt-1 font-semibold">Clear Filters</button>
-                </TableCell>
-              </TableRow>
+              <div className="py-10 text-center text-muted-foreground">
+                <p className="font-medium text-slate-500">No matching records found</p>
+                <button onClick={clearAllFilters} className="text-xs text-blue-600 hover:underline mt-1 font-semibold">Clear Filters</button>
+              </div>
             ) : displayRows.length > 0 ? (
               sortedDisplayRows.map((row: any) => {
-                const isSelected = selectedItems.some(i => i._rowKey === row._rowKey);
-
+                const display = buildDispatchDisplayRow(row)
+                const isSelected = selectedItems.some(i => i._rowKey === row._rowKey)
                 return (
-                  <TableRow 
-                    key={row._rowKey} 
-                    className="cursor-pointer hover:bg-slate-50 transition-colors"
-                    onClick={() => {
-                      setSelectedItems([row]);
-                      setDialogSelectedProducts(row._allProducts.map((p: any) => p._rowKey));
-                      setExpandedOrders(Object.keys(row._ordersMap));
-                      setIsDialogOpen(true);
-                    }}
+                  <div
+                    key={row._rowKey}
+                    className={cn("rounded-lg border bg-white p-4 shadow-sm", isSelected && "border-blue-200 bg-blue-50")}
                   >
-                    {orderedVisibleCols.map((col) => (
-                      <TableCell key={col.id} className={cn(
-                        "whitespace-nowrap text-xs px-4",
-                        DISPATCH_RIGHT_ALIGN.has(col.id) ? "text-right font-mono tabular-nums" : "text-left",
-                        col.id === 'orderNo' ? "text-blue-700 font-bold" : "text-slate-600"
-                      )}>
-                        {col.id === "status" ? (
-                          <div className="flex items-center gap-2">
-                            <Badge className="bg-orange-100 text-orange-700">Pending</Badge>
-                            {row._productCount > 1 && (
-                              <span className="text-[10px] text-slate-500 font-medium">({row._productCount} Items)</span>
-                            )}
-                          </div>
-                        ) : col.id === "productName" ? (
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium text-slate-700">{row._allProducts[0]?.productName}</span>
-                            {row._productCount > 1 && (
-                              <span className="text-[10px] text-slate-500">+ {row._productCount - 1} more types</span>
-                            )}
-                          </div>
-                        ) : (
-                          row[col.id as keyof typeof row] || "—"
-                        )}
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                )
-              })
-            ) : (
-              <TableRow>
-                <TableCell colSpan={orderedVisibleCols.length || 1} className="text-center py-8 text-muted-foreground">
-                  No orders pending for dispatch
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-        </div>
-        <div className="space-y-3 p-3 md:hidden">
-          {isPendingLoading && pendingOrders.length === 0 ? (
-            [...Array(5)].map((_, i) => (
-              <div key={i} className="rounded-lg border p-4 space-y-3 opacity-60">
-                <div className="h-4 w-32 bg-slate-200 animate-pulse rounded" />
-                <div className="grid grid-cols-2 gap-3">
-                  {[...Array(6)].map((__, j) => <div key={j} className="h-10 bg-slate-100 animate-pulse rounded" />)}
-                </div>
-              </div>
-            ))
-          ) : displayRows.length > 0 && sortedDisplayRows.length === 0 ? (
-            <div className="py-10 text-center text-muted-foreground">
-              <p className="font-medium text-slate-500">No matching records found</p>
-              <button onClick={clearAllFilters} className="text-xs text-blue-600 hover:underline mt-1 font-semibold">Clear Filters</button>
-            </div>
-          ) : displayRows.length > 0 ? (
-            sortedDisplayRows.map((row: any) => {
-              const display = buildDispatchDisplayRow(row)
-              const isSelected = selectedItems.some(i => i._rowKey === row._rowKey)
-              return (
-                <div
-                  key={row._rowKey}
-                  className={cn("rounded-lg border bg-white p-4 shadow-sm", isSelected && "border-blue-200 bg-blue-50")}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="font-mono text-sm font-black text-blue-700 break-all">{display.orderNo}</p>
-                      <p className="mt-1 text-xs font-semibold text-slate-500">{display.partySoDate}</p>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-mono text-sm font-black text-blue-700 break-all">{display.orderNo}</p>
+                        <p className="mt-1 text-xs font-semibold text-slate-500">{display.partySoDate}</p>
+                      </div>
+                      <Checkbox checked={isSelected} onCheckedChange={() => toggleSelectItem(row)} />
                     </div>
-                    <Checkbox checked={isSelected} onCheckedChange={() => toggleSelectItem(row)} />
-                  </div>
 
-                  <div className="mt-3">
-                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Customer Name</p>
-                    <p className="text-sm font-bold text-slate-900 break-words">{display.customerName}</p>
-                  </div>
+                    <div className="mt-3">
+                      <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Customer Name</p>
+                      <p className="text-sm font-bold text-slate-900 break-words">{display.customerName}</p>
+                    </div>
 
-                  <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
-                    {/* <div className="rounded-md bg-slate-50 p-2">
+                    <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
+                      {/* <div className="rounded-md bg-slate-50 p-2">
                       <p className="text-[10px] font-black uppercase text-slate-400">Manual Sauda No.</p>
                       <p className="mt-1 font-bold break-words">{display.processId}</p>
                     </div> */}
-                    <div className="rounded-md bg-slate-50 p-2">
-                      <p className="text-[10px] font-black uppercase text-slate-400">Products</p>
-                      <p className="mt-1 font-bold">{display.productCount} items</p>
+                      <div className="rounded-md bg-slate-50 p-2">
+                        <p className="text-[10px] font-black uppercase text-slate-400">Products</p>
+                        <p className="mt-1 font-bold">{display.productCount} items</p>
+                      </div>
+                      <div className="rounded-md bg-slate-50 p-2">
+                        <p className="text-[10px] font-black uppercase text-slate-400">Product</p>
+                        <p className="mt-1 font-semibold break-words">{display.productName}</p>
+                      </div>
+                      <div className="rounded-md bg-slate-50 p-2">
+                        <p className="text-[10px] font-black uppercase text-slate-400">Transport</p>
+                        <p className="mt-1 font-semibold break-words">{display.transportType}</p>
+                      </div>
+                      <div className="rounded-md bg-slate-50 p-2">
+                        <p className="text-[10px] font-black uppercase text-slate-400">Approval Qty</p>
+                        <p className="mt-1 font-mono font-bold">{fmtNum(display.approvalQty, 4)}</p>
+                      </div>
+                      <div className="rounded-md bg-slate-50 p-2">
+                        <p className="text-[10px] font-black uppercase text-slate-400">Remaining</p>
+                        <p className="mt-1 font-mono font-bold">{fmtNum(display.remainingQty, 4)}</p>
+                      </div>
                     </div>
-                    <div className="rounded-md bg-slate-50 p-2">
-                      <p className="text-[10px] font-black uppercase text-slate-400">Product</p>
-                      <p className="mt-1 font-semibold break-words">{display.productName}</p>
-                    </div>
-                    <div className="rounded-md bg-slate-50 p-2">
-                      <p className="text-[10px] font-black uppercase text-slate-400">Transport</p>
-                      <p className="mt-1 font-semibold break-words">{display.transportType}</p>
-                    </div>
-                    <div className="rounded-md bg-slate-50 p-2">
-                      <p className="text-[10px] font-black uppercase text-slate-400">Approval Qty</p>
-                      <p className="mt-1 font-mono font-bold">{fmtNum(display.approvalQty, 4)}</p>
-                    </div>
-                    <div className="rounded-md bg-slate-50 p-2">
-                      <p className="text-[10px] font-black uppercase text-slate-400">Remaining</p>
-                      <p className="mt-1 font-mono font-bold">{fmtNum(display.remainingQty, 4)}</p>
-                    </div>
+
+                    {display.orderPunchRemarks !== "—" && (
+                      <div className="mt-3 rounded-md bg-amber-50 p-3 text-xs">
+                        <span className="font-black text-amber-800">Order Remarks:</span> {display.orderPunchRemarks}
+                      </div>
+                    )}
+                    {display.revertDispatchRemarks !== "—" && (
+                      <div className="mt-3 rounded-md bg-red-50 p-3 text-xs">
+                        <span className="font-black text-red-800">Revert Remarks:</span> {display.revertDispatchRemarks}
+                      </div>
+                    )}
+                    <Badge className="mt-3 bg-orange-100 text-orange-700 hover:bg-orange-100">Pending</Badge>
                   </div>
+                )
+              })
+            ) : (
+              <div className="py-10 text-center text-muted-foreground">
+                No orders pending for dispatch
+              </div>
+            )}
+          </div>
 
-                  {display.orderPunchRemarks !== "—" && (
-                    <div className="mt-3 rounded-md bg-amber-50 p-3 text-xs">
-                      <span className="font-black text-amber-800">Order Remarks:</span> {display.orderPunchRemarks}
-                    </div>
-                  )}
-                  {display.revertDispatchRemarks !== "—" && (
-                    <div className="mt-3 rounded-md bg-red-50 p-3 text-xs">
-                      <span className="font-black text-red-800">Revert Remarks:</span> {display.revertDispatchRemarks}
-                    </div>
-                  )}
-                  <Badge className="mt-3 bg-orange-100 text-orange-700 hover:bg-orange-100">Pending</Badge>
-                </div>
-              )
-            })
-          ) : (
-            <div className="py-10 text-center text-muted-foreground">
-              No orders pending for dispatch
-            </div>
-          )}
-        </div>
-
-        <StagePagination
-          page={pendingPage}
-          totalPages={pendingData?.pagination?.totalPages || 1}
-          total={pendingData?.pagination?.total || 0}
-          noun="Orders"
-          onPrev={() => setPendingPage(p => Math.max(1, p - 1))}
-          onNext={() => setPendingPage(p => p + 1)}
-          prevDisabled={pendingPage === 1 || isPendingLoading}
-          nextDisabled={isPendingLoading || pendingPage >= (pendingData?.pagination?.totalPages || 1)}
-        />
+          <StagePagination
+            page={pendingPage}
+            totalPages={pendingData?.pagination?.totalPages || 1}
+            total={pendingData?.pagination?.total || 0}
+            noun="Orders"
+            onPrev={() => setPendingPage(p => Math.max(1, p - 1))}
+            onNext={() => setPendingPage(p => p + 1)}
+            prevDisabled={pendingPage === 1 || isPendingLoading}
+            nextDisabled={isPendingLoading || pendingPage >= (pendingData?.pagination?.totalPages || 1)}
+          />
         </CardContent>
       </Card>
 
@@ -1851,17 +2017,19 @@ export default function DispatchMaterialPage() {
                               <TableHead colSpan={3} className="px-4 text-left font-black text-slate-900">
                                 Total ({allProducts.filter((p: any) => dialogSelectedProducts.includes(p._rowKey)).length})
                               </TableHead>
-                              <TableHead className="px-4" />
-                              <TableHead className="px-4" />
-                              <TableHead className="px-4" />
+                              {getSelectedQtyTotals(allProducts).map((total, i) => (
+                                <TableHead key={i} className="px-4 text-right font-mono tabular-nums font-bold text-slate-900">
+                                  {fmtNum(total, 4)}
+                                </TableHead>
+                              ))}
                               <TableHead className="px-4" />
                               <TableHead className="px-4 text-right font-mono tabular-nums font-bold text-amber-700">
-                                {fmtNum(allProducts.filter((p: any) => dialogSelectedProducts.includes(p._rowKey)).reduce((sum: number, p: any) => {
-                                    const rowKey = p._rowKey;
-                                    const maxLimit = p.remainingDispatchQty !== undefined ? p.remainingDispatchQty : p.approvalQty;
-                                    const currentDispatchQty = dispatchDetails[rowKey]?.qty !== undefined ? dispatchDetails[rowKey].qty : maxLimit;
-                                    return sum + getProductTaxableAmt(p, currentDispatchQty);
-                                  }, 0), 2)}
+                                {fmtAmount(allProducts.filter((p: any) => dialogSelectedProducts.includes(p._rowKey)).reduce((sum: number, p: any) => {
+                                  const rowKey = p._rowKey;
+                                  const maxLimit = p.remainingDispatchQty !== undefined ? p.remainingDispatchQty : p.approvalQty;
+                                  const currentDispatchQty = dispatchDetails[rowKey]?.qty !== undefined ? dispatchDetails[rowKey].qty : maxLimit;
+                                  return sum + getProductTaxableAmt(p, currentDispatchQty);
+                                }, 0), 2)}
                               </TableHead>
                             </TableRow>
                             <TableRow className="bg-slate-50 hover:bg-slate-50">
@@ -2125,7 +2293,15 @@ export default function DispatchMaterialPage() {
                                   <TableCell className="px-4 py-1.5 text-right font-mono tabular-nums text-sm font-medium text-slate-600">{fmtAmount(roundingOff, 2)}</TableCell>
                                 </TableRow>
                                 <TableRow className="bg-blue-50/50">
-                                  <TableCell colSpan={7} className="py-3 pr-4 text-right"><span className="text-sm font-bold text-blue-900 tracking-wider">Total Order Amount (₹):</span></TableCell>
+                                  <TableCell colSpan={3} className="px-4 py-3 text-left text-sm font-black text-slate-900">
+                                    Total ({allProducts.filter((p: any) => dialogSelectedProducts.includes(p._rowKey)).length})
+                                  </TableCell>
+                                  {getSelectedQtyTotals(allProducts).map((total, i) => (
+                                    <TableCell key={i} className="px-4 py-3 text-right font-mono tabular-nums text-sm font-bold text-slate-900">
+                                      {fmtNum(total, 4)}
+                                    </TableCell>
+                                  ))}
+                                  <TableCell className="py-3 pr-4 text-right"><span className="text-sm font-bold text-blue-900 tracking-wider">Total Order Amount (₹):</span></TableCell>
                                   <TableCell className="px-4 py-3 text-right font-mono tabular-nums text-base font-bold text-blue-700">{fmtAmount(roundedTotal, 2)}</TableCell>
                                 </TableRow>
                               </tfoot>
@@ -2271,11 +2447,11 @@ export default function DispatchMaterialPage() {
               extraActions={
                 role === 'super_admin'
                   ? [{
-                      label: isProcessing ? "Processing..." : `Cancel Order (${dialogSelectedProducts.length})`,
-                      onClick: handleCancel,
-                      disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
-                      className: "border-red-300 text-red-700 hover:bg-red-50",
-                    }]
+                    label: isProcessing ? "Processing..." : `Cancel Order (${dialogSelectedProducts.length})`,
+                    onClick: handleCancel,
+                    disabled: isProcessing || dialogSelectedProducts.length === 0 || isReadOnly || !revertRemarks.trim(),
+                    className: "border-red-300 text-red-700 hover:bg-red-50",
+                  }]
                   : []
               }
               onCancel={() => setIsDialogOpen(false)}
@@ -2320,12 +2496,8 @@ export default function DispatchMaterialPage() {
                   <AsyncCombobox
                     placeholder="Select Company"
                     searchPlaceholder="Search customers..."
-                    value={
-                      currentTransferRowKey
-                        ? (dispatchDetails[currentTransferRowKey]?.transferData?.billTo?.company ??
-                          allProductsFromSelectedGroups.find(p => p._rowKey === currentTransferRowKey)?.bill_company_name ?? "")
-                        : ""
-                    }
+                    value={activeBillCompanyVal}
+                    displayLabel={activeBillCompanyVal ? activeBillCompanyVal.split('|')[0] : ""}
                     fetchOptions={async (search: string, page: number) => {
                       const res = await customerApi.getAll({ search, page, limit: 20 });
                       const customers = res.data.customers || [];
@@ -2334,84 +2506,101 @@ export default function DispatchMaterialPage() {
                         hasMore: (customers.length + (page - 1) * 20) < (res.data.pagination?.total || 0)
                       };
                     }}
-                    onValueChange={async (val) => {
+                      onSelectOption = {(opt) => {
                       if (!currentTransferRowKey) return;
-
-                      // Match the exact customer by name + GST, then use that record's address
-                      const [cleanName, gstinPart = ''] = val.split('|');
-                      let autoAddress: string | null = null;
-                      try {
-                        const res = await customerApi.getAll({ search: cleanName, all: "true" });
-                        const list = res.data?.customers || [];
-                        const match =
-                          list.find((c: any) => c.customer_name === cleanName && (c.gstin || '') === gstinPart) ||
-                          list.find((c: any) => c.customer_name === cleanName) ||
-                          list[0];
-                        if (match) {
-                          autoAddress = [
-                            match.address_line_1,
-                            match.address_line_2,
-                            match.state,
-                            match.pincode
-                          ].filter(Boolean).join(", ");
-                        }
-                      } catch (error) {
-                        console.error("[DISPATCH] Failed to fetch bill-to address:", error);
-                      }
-
-                      const prevData = dispatchDetails[currentTransferRowKey]?.transferData || {
-                        billTo: { company: "", address: "" },
-                        shipTo: { company: "", address: "" },
-                        freightRate: "0.00"
-                      };
+                      const prodFallback = allProductsFromSelectedGroups.find(p => p._rowKey === currentTransferRowKey);
+                      setDispatchDetails(prev => {
+                        const rowKey = currentTransferRowKey!;
+                  const rowDetail = prev[rowKey] || {qty: "0" };
+                  const prevData = rowDetail.transferData || {
+                    billTo: {company: prodFallback?.bill_company_name || "", address: prodFallback?.bill_address || "" },
+                  shipTo: {company: prodFallback?.ship_company_name || "", address: prodFallback?.ship_address || "" },
+                  freightRate: prodFallback?.freight_rate?.toString() || "0.00"
+                        };
+                  return {
+                    ...prev,
+                    [rowKey]: {
+                    ...rowDetail,
+                    transferData: {
+                    ...prevData,
+                  billTo: {
+                    company: opt?.value || "",
+                  address: "",
+                  customerId: opt?.original?.id ?? null,
+                  addressCode: undefined,
+                              }
+                            }
+                          }
+                        };
+                      });
+                    }}
+                  className="h-10 text-xs rounded-xl"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-slate-700">Address</Label>
+                  <Select
+                    clearable={false}
+                    disabled={!effectiveBillCustomerId || isBillAddrsLoading || billAddressOptions.length === 0}
+                    value={selectedBillAddressOption ? String(selectedBillAddressOption.id) : ""}
+                    onValueChange={(addrIdStr) => {
+                      if (!currentTransferRowKey) return;
+                      const picked = billAddressOptions.find((a) => String(a.id) === addrIdStr);
+                      if (!picked) return;
+                      const prodFallback = allProductsFromSelectedGroups.find(p => p._rowKey === currentTransferRowKey);
                       setDispatchDetails(prev => {
                         const rowKey = currentTransferRowKey!;
                         const rowDetail = prev[rowKey] || { qty: "0" };
+                        const prevData = rowDetail.transferData || {
+                          billTo: { company: activeBillCompanyVal, address: "" },
+                          shipTo: { company: activeShipCompanyVal || prodFallback?.ship_company_name || "", address: activeShipAddressVal || prodFallback?.ship_address || "" },
+                          freightRate: prodFallback?.freight_rate?.toString() || "0.00"
+                        };
                         return {
                           ...prev,
                           [rowKey]: {
                             ...rowDetail,
                             transferData: {
                               ...prevData,
-                              billTo: { ...prevData.billTo, company: val, address: autoAddress !== null ? autoAddress : prevData.billTo.address }
+                              billTo: {
+                                ...prevData.billTo,
+                                customerId: effectiveBillCustomerId,
+                                address: formatCustomerAddress(picked),
+                                addressCode: picked.addressCode,
+                              }
                             }
                           }
                         };
                       });
                     }}
-                    className="h-10 text-xs rounded-xl"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-bold text-slate-700">Address</Label>
+                  >
+                    <SelectTrigger className="h-10 text-xs font-medium rounded-xl border-slate-200 bg-white">
+                      <SelectValue
+                        placeholder={
+                          !effectiveBillCustomerId
+                            ? "Select company first"
+                            : isBillAddrsLoading
+                              ? "Loading addresses..."
+                              : billAddressOptions.length === 0
+                                ? "No addresses found"
+                                : "Select Bill-To address"
+                        }
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {billAddressOptions.map((a) => (
+                        <SelectItem key={String(a.id)} value={String(a.id)} className="text-xs">
+                          {a.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   <Input
-                    placeholder="Enter Address"
-                    className="h-10 text-xs font-medium rounded-xl border-slate-200"
-                    value={
-                      currentTransferRowKey
-                        ? (dispatchDetails[currentTransferRowKey]?.transferData?.billTo?.address ||
-                          allProductsFromSelectedGroups.find(p => p._rowKey === currentTransferRowKey)?.bill_address || "")
-                        : ""
-                    }
-                    onChange={(e) => {
-                      if (!currentTransferRowKey) return;
-                      const prevData = dispatchDetails[currentTransferRowKey]?.transferData || {
-                        billTo: { company: "", address: "" },
-                        shipTo: { company: "", address: "" },
-                        freightRate: "0.00"
-                      };
-                      setDispatchDetails(prev => {
-                        const rowKey = currentTransferRowKey!;
-                        const rowDetail = prev[rowKey] || { qty: "0" };
-                        return {
-                          ...prev,
-                          [rowKey]: {
-                            ...rowDetail,
-                            transferData: { ...prevData, billTo: { ...prevData.billTo, address: e.target.value } }
-                          }
-                        };
-                      });
-                    }}
+                    readOnly
+                    disabled
+                    placeholder="Selected Bill-To address"
+                    className="h-10 text-xs font-medium rounded-xl border-slate-200 bg-slate-100 text-slate-700 cursor-not-allowed"
+                    value={activeBillAddressVal}
                   />
                 </div>
                 <div className="space-y-1.5 pt-2">
@@ -2462,12 +2651,8 @@ export default function DispatchMaterialPage() {
                   <AsyncCombobox
                     placeholder="Select Company"
                     searchPlaceholder="Search customers..."
-                    value={
-                      currentTransferRowKey
-                        ? (dispatchDetails[currentTransferRowKey]?.transferData?.shipTo?.company ||
-                          allProductsFromSelectedGroups.find(p => p._rowKey === currentTransferRowKey)?.ship_company_name || "")
-                        : ""
-                    }
+                    value={activeShipCompanyVal}
+                    displayLabel={activeShipCompanyVal ? activeShipCompanyVal.split('|')[0] : ""}
                     fetchOptions={async (search: string, page: number) => {
                       const res = await customerApi.getAll({ search, page, limit: 20 });
                       const customers = res.data.customers || [];
@@ -2476,84 +2661,101 @@ export default function DispatchMaterialPage() {
                         hasMore: (customers.length + (page - 1) * 20) < (res.data.pagination?.total || 0)
                       };
                     }}
-                    onValueChange={async (val) => {
+                      onSelectOption = {(opt) => {
                       if (!currentTransferRowKey) return;
-
-                      // Match the exact customer by name + GST, then use that record's address
-                      const [cleanName, gstinPart = ''] = val.split('|');
-                      let autoAddress: string | null = null;
-                      try {
-                        const res = await customerApi.getAll({ search: cleanName, all: "true" });
-                        const list = res.data?.customers || [];
-                        const match =
-                          list.find((c: any) => c.customer_name === cleanName && (c.gstin || '') === gstinPart) ||
-                          list.find((c: any) => c.customer_name === cleanName) ||
-                          list[0];
-                        if (match) {
-                          autoAddress = [
-                            match.address_line_1,
-                            match.address_line_2,
-                            match.state,
-                            match.pincode
-                          ].filter(Boolean).join(", ");
-                        }
-                      } catch (error) {
-                        console.error("[DISPATCH] Failed to fetch ship-to address:", error);
-                      }
-
-                      const prevData = dispatchDetails[currentTransferRowKey]?.transferData || {
-                        billTo: { company: "", address: "" },
-                        shipTo: { company: "", address: "" },
-                        freightRate: "0.00"
-                      };
+                      const prodFallback = allProductsFromSelectedGroups.find(p => p._rowKey === currentTransferRowKey);
+                      setDispatchDetails(prev => {
+                        const rowKey = currentTransferRowKey!;
+                  const rowDetail = prev[rowKey] || {qty: "0" };
+                  const prevData = rowDetail.transferData || {
+                    billTo: {company: prodFallback?.bill_company_name || "", address: prodFallback?.bill_address || "" },
+                  shipTo: {company: prodFallback?.ship_company_name || "", address: prodFallback?.ship_address || "" },
+                  freightRate: prodFallback?.freight_rate?.toString() || "0.00"
+                        };
+                  return {
+                    ...prev,
+                    [rowKey]: {
+                    ...rowDetail,
+                    transferData: {
+                    ...prevData,
+                  shipTo: {
+                    company: opt?.value || "",
+                  address: "",
+                  customerId: opt?.original?.id ?? null,
+                  addressCode: undefined,
+                              }
+                            }
+                          }
+                        };
+                      });
+                    }}
+                  className="h-10 text-xs rounded-xl"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-slate-700">Address</Label>
+                  <Select
+                    clearable={false}
+                    disabled={!effectiveShipCustomerId || isShipAddrsLoading || shipAddressOptions.length === 0}
+                    value={selectedShipAddressOption ? String(selectedShipAddressOption.id) : ""}
+                    onValueChange={(addrIdStr) => {
+                      if (!currentTransferRowKey) return;
+                      const picked = shipAddressOptions.find((a) => String(a.id) === addrIdStr);
+                      if (!picked) return;
+                      const prodFallback = allProductsFromSelectedGroups.find(p => p._rowKey === currentTransferRowKey);
                       setDispatchDetails(prev => {
                         const rowKey = currentTransferRowKey!;
                         const rowDetail = prev[rowKey] || { qty: "0" };
+                        const prevData = rowDetail.transferData || {
+                          billTo: { company: activeBillCompanyVal || prodFallback?.bill_company_name || "", address: activeBillAddressVal || prodFallback?.bill_address || "" },
+                          shipTo: { company: activeShipCompanyVal, address: "" },
+                          freightRate: prodFallback?.freight_rate?.toString() || "0.00"
+                        };
                         return {
                           ...prev,
                           [rowKey]: {
                             ...rowDetail,
                             transferData: {
                               ...prevData,
-                              shipTo: { ...prevData.shipTo, company: val, address: autoAddress !== null ? autoAddress : prevData.shipTo.address }
+                              shipTo: {
+                                ...prevData.shipTo,
+                                customerId: effectiveShipCustomerId,
+                                address: formatCustomerAddress(picked),
+                                addressCode: picked.addressCode,
+                              }
                             }
                           }
                         };
                       });
                     }}
-                    className="h-10 text-xs rounded-xl"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-bold text-slate-700">Address</Label>
+                  >
+                    <SelectTrigger className="h-10 text-xs font-medium rounded-xl border-slate-200 bg-white">
+                      <SelectValue
+                        placeholder={
+                          !effectiveShipCustomerId
+                            ? "Select company first"
+                            : isShipAddrsLoading
+                              ? "Loading addresses..."
+                              : shipAddressOptions.length === 0
+                                ? "No addresses found"
+                                : "Select Ship-To address"
+                        }
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {shipAddressOptions.map((a) => (
+                        <SelectItem key={String(a.id)} value={String(a.id)} className="text-xs">
+                          {a.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   <Input
-                    placeholder="Enter Address"
-                    className="h-10 text-xs font-medium rounded-xl border-slate-200"
-                    value={
-                      currentTransferRowKey
-                        ? (dispatchDetails[currentTransferRowKey]?.transferData?.shipTo?.address ||
-                          allProductsFromSelectedGroups.find(p => p._rowKey === currentTransferRowKey)?.ship_address || "")
-                        : ""
-                    }
-                    onChange={(e) => {
-                      if (!currentTransferRowKey) return;
-                      const prevData = dispatchDetails[currentTransferRowKey]?.transferData || {
-                        billTo: { company: "", address: "" },
-                        shipTo: { company: "", address: "" },
-                        freightRate: "0.00"
-                      };
-                      setDispatchDetails(prev => {
-                        const rowKey = currentTransferRowKey!;
-                        const rowDetail = prev[rowKey] || { qty: "0" };
-                        return {
-                          ...prev,
-                          [rowKey]: {
-                            ...rowDetail,
-                            transferData: { ...prevData, shipTo: { ...prevData.shipTo, address: e.target.value } }
-                          }
-                        };
-                      });
-                    }}
+                    readOnly
+                    disabled
+                    placeholder="Selected Ship-To address"
+                    className="h-10 text-xs font-medium rounded-xl border-slate-200 bg-slate-100 text-slate-700 cursor-not-allowed"
+                    value={activeShipAddressVal}
                   />
                 </div>
               </div>
