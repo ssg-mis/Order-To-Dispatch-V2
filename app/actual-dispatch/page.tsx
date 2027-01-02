@@ -1454,6 +1454,14 @@ export default function ActualDispatchPage() {
     selectedDialogProducts.every((p: any) =>
       isDepotSale(p.depo_name || p.depoName || selectedDepoTab, p.order_category ?? p.orderCategory))
 
+  // Where "Revert" sends these lines. Depot sales have no Gate In, so they go back to Plan Vehicle (as the backend does).
+  const getRevertTargetLabel = (lines: any[]) =>
+    lines.some((p: any) => p.has_prior_dispatch) ||
+    (lines.length > 0 && lines.every((p: any) =>
+      isDepotSale(p.depo_name || p.depoName || selectedDepoTab, p.order_category ?? p.orderCategory)))
+      ? "Plan Vehicle"
+      : "Gate In"
+
   const performDispatchConfirmation = async () => {
     // A rejected load must not move on to the next stage.
     if (loadData.checkStatus === "Reject") {
@@ -1757,7 +1765,7 @@ export default function ActualDispatchPage() {
       }
 
       if (successfulReverts.length > 0) {
-        const targetText = Array.from(targetNames).join(" / ") || (itemsToRevert.some((p: any) => p.has_prior_dispatch) ? "Plan Vehicle" : "Gate In");
+        const targetText = Array.from(targetNames).join(" / ") || getRevertTargetLabel(itemsToRevert);
         toast({
           title: "Revert Successful",
           description: `${successfulReverts.length} item(s) reverted to ${targetText}.`,
@@ -2677,6 +2685,12 @@ export default function ActualDispatchPage() {
                           )}
                         </div>
 
+                        <div className="space-y-1.5">
+                          <Label className="text-[10px] font-black uppercase text-slate-500 tracking-widest ml-1">Transporter</Label>
+                          {/* Also fixed at Plan Vehicle - read-only here. */}
+                          <Input className="h-12 border-2 border-slate-200 rounded-xl px-3 sm:px-4 font-black text-sm uppercase bg-slate-50" value={planVehicleInfo.transporterName || "---"} readOnly />
+                        </div>
+
                         {/* Vehicle Details Badges */}
                         <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2">
                           <div className="bg-white border-2 border-slate-100 rounded-xl px-3 py-1.5 shadow-sm">
@@ -3076,7 +3090,7 @@ export default function ActualDispatchPage() {
               const allProds = selectedGroups.flatMap((g: any) => g._allProducts || [])
               const chosen = allProds.filter((p: any) => dialogSelectedProducts.includes(p._rowKey))
               const checkList = chosen.length > 0 ? chosen : allProds
-              const prevStageLabel = checkList.some((p: any) => p.has_prior_dispatch) ? "Plan Vehicle" : "Gate In"
+              const prevStageLabel = getRevertTargetLabel(checkList)
               return (
                 <StageDecisionFooter
                   remarks={revertRemarks}
